@@ -636,12 +636,16 @@ end
 function Manager:CreateAppearancePage()
   local page = CreateFrame("Frame", nil, self.content)
   page:SetAllPoints()
+  -- The page scrolls: themes and texture choices made it taller than the window.
+  local scroll = W.Scroll(page)
+  scroll:SetAllPoints()
+  local host = scroll.content
   local y = 0
   local rows = {}
   local function row(labelText, build)
-    local r = CreateFrame("Frame", nil, page)
+    local r = CreateFrame("Frame", nil, host)
     r:SetPoint("TOPLEFT", 0, -y)
-    r:SetPoint("RIGHT", page, "RIGHT")
+    r:SetPoint("RIGHT", host, "RIGHT", -12, 0)
     r:SetHeight(Theme:M("row") + 6)
     local label = W.Text(r, "body", "text2")
     label:SetPoint("LEFT", 0, 0)
@@ -662,6 +666,31 @@ function Manager:CreateAppearancePage()
     end, function(v) Theme:SetUI("theme", v) Manager:Refresh() end)
   end)
   themeRow.control:SetWidth(200)
+
+  -- Texture and font overrides: "" = the theme's own choice.
+  local mediaRows = {}
+  for _, def in ipairs({
+    { key = "panelBackground", label = "Panel background", mediatype = "background" },
+    { key = "panelBorder", label = "Panel border", mediatype = "border" },
+    { key = "statusbar", label = "Bar texture", mediatype = "statusbar" },
+    { key = "font", label = "Font", mediatype = "font" },
+  }) do
+    local r = row(def.label, function(parent)
+      return W.Dropdown(parent, function()
+        local items = { { value = "", text = "Theme default" } }
+        for _, name in ipairs(ns.Media:List(def.mediatype)) do items[#items + 1] = { value = name, text = name } end
+        return items
+      end, function(v) Theme:SetUI(def.key, v ~= "" and v or nil) end)
+    end)
+    r.control:SetWidth(240)
+    mediaRows[def.key] = r
+  end
+
+  local artRow = row("Panel art", function(parent)
+    return W.Button(parent, "Choose...", "default", function() ns.ArtBrowser:Show() end)
+  end)
+  local artName = W.Text(artRow, "body", "text2")
+  artName:SetPoint("LEFT", artRow.control, "RIGHT", 10, 0)
 
   local accentRow = row("Accent", function(r)
     return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
@@ -756,8 +785,9 @@ function Manager:CreateAppearancePage()
   end)
   presetDelete:SetPoint("LEFT", presetBox, "RIGHT", 6, 0)
 
-  local buttons = CreateFrame("Frame", nil, page)
+  local buttons = CreateFrame("Frame", nil, host)
   buttons:SetPoint("TOPLEFT", 0, -(y + 6))
+  local contentHeight = y + 6 + 40
   buttons:SetSize(600, 30)
   local mover = W.Button(buttons, "Mover mode", "default", function()
     Manager.frame:Hide()
@@ -774,7 +804,16 @@ function Manager:CreateAppearancePage()
   share:SetPoint("LEFT", test, "RIGHT", 8, 0)
 
   function page.Refresh()
+    scroll:SetContentHeight(contentHeight)
     themeRow.control:SetValue(Theme:Name())
+    for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
+    local art = ui().panelArt
+    if art == false then artName:SetText("none")
+    elseif type(art) == "table" then artName:SetText(ns.ArtBrowser.LabelFor(art) .. (ns.Media:ArtAvailable(art) and "" or "  (not on this client: theme default used)"))
+    else
+      local themeArt = Theme:PanelArt()
+      artName:SetText("theme default" .. (themeArt and (": " .. ns.ArtBrowser.LabelFor(themeArt)) or " (none)"))
+    end
     accentRow.control:SetSelected(ui().accentMode)
     swatch:Refresh()
     densityRow.control:SetSelected(ui().density)

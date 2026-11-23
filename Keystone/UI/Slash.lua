@@ -17,6 +17,7 @@ local HELP = {
   "/ks plan - pending reload actions and conflicts  ·  /ks apply - apply them and reload",
   "/ks get <plugin.key> | set <plugin.key> <value> | reset <plugin.key>",
   "/ks profile [name] - show or switch profile (new names copy the current one)",
+  "/ks art [known|none|default] - pick panel art (open the spellbook or a profession first to use its art)",
   "/ks theme <name> | accent <theme|class|RRGGBB> | density <comfortable|compact> | feedback <off|subtle|normal|expressive>",
   "/ks move - mover mode  ·  /ks reset <panel-id> - reset a panel position",
   "/ks layout [save|load|delete <name>] - layout presets (no argument lists them)",
@@ -178,6 +179,12 @@ handlers.export = function(...)
 end
 
 handlers.import = function() ns.Manager:ShowShare("import") end
+
+handlers.art = function(sub)
+  if sub == "none" then ns.ArtBrowser:Pick(false)
+  elseif sub == "default" then ns.ArtBrowser:Pick(nil)
+  else ns.ArtBrowser:Show(sub == "known" and "known" or nil) end
+end
 handlers.diag = function() ns.Manager:Toggle("diagnostics") end
 handlers.report = function() ns.Manager:ShowCopyBox(Telemetry:Report(ns.Manager:ReportExtra())) end
 handlers.telemetry = function(sub)

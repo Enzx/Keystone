@@ -43,24 +43,59 @@ function W.SetRole(fs, role)
 end
 
 -- Backdrops --------------------------------------------------------------------------------------
-local function backdropFor(frame, edge)
-  local px = W.Px(frame, edge or 1)
-  return { bgFile = WHITE, edgeFile = WHITE, edgeSize = px, insets = { left = px, right = px, top = px, bottom = px } }
+-- kind picks the theme's frame style: "panel", "toast", "control" (default), "small", "bar", or "flat"
+-- (always a 1 px solid frame, for overlays).
+local function backdropFor(frame, style)
+  if style.pixel then
+    local px = W.Px(frame, 1)
+    return { bgFile = style.bgFile, edgeFile = WHITE, edgeSize = px, insets = { left = px, right = px, top = px, bottom = px } }
+  end
+  local i = style.inset
+  return {
+    bgFile = style.bgFile, edgeFile = style.edgeFile, edgeSize = style.edgeSize, tile = style.tile, tileSize = style.tileSize,
+    insets = { left = i, right = i, top = i, bottom = i },
+  }
 end
 
-function W.Backdrop(f, bg, border, bgAlpha)
+local function backdropColors(o)
+  local style = o._ksStyle
+  local transparent = o._bg == "transparent"
+  if o._ksArt then
+    o:SetBackdropColor(0, 0, 0, 0) -- panel art covers the background
+  elseif style.tintBg or transparent then
+    o:SetBackdropColor(Theme:C(o._bg, o._bgAlpha))
+  else
+    -- Untinted art: show the texture's own colors, at the panel opacity when asked for.
+    local a = o._bgAlpha == "panel" and (Theme:UI().alpha or 0.94) or (type(o._bgAlpha) == "number" and o._bgAlpha or 1)
+    o:SetBackdropColor(1, 1, 1, a)
+  end
+  if not o._border then
+    o:SetBackdropBorderColor(0, 0, 0, 0)
+  elseif style.tintBorder then
+    o:SetBackdropBorderColor(Theme:C(o._border))
+  else
+    o:SetBackdropBorderColor(1, 1, 1, 1)
+  end
+end
+
+function W.Backdrop(f, bg, border, bgAlpha, kind)
   f._bg, f._border, f._bgAlpha = bg, border, bgAlpha
+  f._kind = kind or f._kind or "control"
   if not f._ksBackdropStyled then
     f._ksBackdropStyled = true
     Theme:Style(f, function(o)
-      o:SetBackdrop(backdropFor(o, 1))
-      o:SetBackdropColor(Theme:C(o._bg, o._bgAlpha))
-      if o._border then o:SetBackdropBorderColor(Theme:C(o._border)) else o:SetBackdropBorderColor(0, 0, 0, 0) end
+      o._ksStyle = Theme:FrameStyle(o._kind)
+      o:SetBackdrop(backdropFor(o, o._ksStyle))
+      backdropColors(o)
     end)
   else
-    f:SetBackdropColor(Theme:C(bg, bgAlpha))
-    if border then f:SetBackdropBorderColor(Theme:C(border)) else f:SetBackdropBorderColor(0, 0, 0, 0) end
+    if kind and kind ~= f._ksStyleKind then
+      f._ksStyle = Theme:FrameStyle(f._kind)
+      f:SetBackdrop(backdropFor(f, f._ksStyle))
+    end
+    backdropColors(f)
   end
+  f._ksStyleKind = f._kind
 end
 
 function W.Fill(parent, token, layer, alpha)
@@ -122,13 +157,35 @@ function W.Panel(parent, opts)
   shadow:SetBackdrop({ edgeFile = WHITE, edgeSize = 3 })
   shadow:SetBackdropBorderColor(0, 0, 0, 0.35)
   f.shadow = shadow
+  Theme:Style(shadow, function(o) o:SetShown(Theme:Chrome("shadow")) end)
 
-  W.Backdrop(f, "surface1", "borderSubtle", "panel")
+  local kind = opts.kind or "panel"
+  f._panelKind = kind
+  W.Backdrop(f, "surface1", "borderSubtle", "panel", kind)
+
+  -- Panel art: a picture stretched inside the frame art (quest log paper, parchment, spellbook pages).
+  local art = f:CreateTexture(nil, "BACKGROUND", nil, 7)
+  f.art = art
+  Theme:Style(art, function(o)
+    local spec = kind == "panel" and Theme:PanelArt()
+    local inset = Theme:FrameInset(kind)
+    o:ClearAllPoints()
+    o:SetPoint("TOPLEFT", inset, -inset)
+    o:SetPoint("BOTTOMRIGHT", -inset, inset)
+    local shown = spec and Media:ApplyArt(o, spec) or false
+    if shown then
+      o:SetVertexColor(1, 1, 1)
+      o:SetAlpha(Theme:UI().alpha or 0.94)
+    end
+    o:SetShown(shown)
+    if f._ksArt ~= shown then
+      f._ksArt = shown
+      if f._ksStyle then backdropColors(f) end
+    end
+  end)
 
   if opts.title ~= false then
     local head = CreateFrame("Frame", nil, f)
-    head:SetPoint("TOPLEFT", 1, -1)
-    head:SetPoint("TOPRIGHT", -1, -1)
     local bg = W.Fill(head, "surface2", "BACKGROUND")
     bg:SetAllPoints()
     local line = W.Divider(head)
@@ -137,16 +194,29 @@ function W.Panel(parent, opts)
     local gem = W.Fill(head, "accent", "ARTWORK")
     gem:SetSize(7, 7)
     gem:SetRotation(math.rad(45))
-    local title = W.Text(head, "title", "text")
+    local title = W.Text(head, "title", "title")
     title:SetPoint("RIGHT", head, "RIGHT", -34, 0)
     title:SetJustifyH("LEFT")
     f.head, f.title, f.gem = head, title, gem
     Theme:Style(head, function(h)
+      -- Textured frames (dialog borders) need the title bar inside their art.
+      local inset = Theme:FrameInset(kind)
+      local filled, showGem = Theme:Chrome("header"), Theme:Chrome("gem")
+      h:ClearAllPoints()
+      h:SetPoint("TOPLEFT", inset, -inset)
+      h:SetPoint("TOPRIGHT", -inset, -inset)
       h:SetHeight(Theme:M("titlebar"))
+      bg:SetShown(filled)
+      line:SetShown(filled)
+      gem:SetShown(showGem)
       gem:ClearAllPoints()
       gem:SetPoint("LEFT", h, "LEFT", Theme:M("pad"), 0)
       title:ClearAllPoints()
-      title:SetPoint("LEFT", gem, "RIGHT", 8, 0)
+      if showGem then
+        title:SetPoint("LEFT", gem, "RIGHT", 8, 0)
+      else
+        title:SetPoint("LEFT", h, "LEFT", Theme:M("pad"), 0)
+      end
       title:SetPoint("RIGHT", h, "RIGHT", -34, 0)
     end)
     title:SetText(opts.title or "")
@@ -175,9 +245,15 @@ function W.Panel(parent, opts)
   f.body = body
   Theme:Style(body, function(b)
     local pad = Theme:M("pad")
+    local inset = Theme:FrameInset(kind)
+    local edge = pad + inset - 1
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", f.head or f, f.head and "BOTTOMLEFT" or "TOPLEFT", pad - (f.head and 1 or 0), -pad)
-    b:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -pad, pad)
+    if f.head then
+      b:SetPoint("TOPLEFT", f.head, "BOTTOMLEFT", pad - 1, -pad)
+    else
+      b:SetPoint("TOPLEFT", f, "TOPLEFT", edge, -edge)
+    end
+    b:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -edge, edge)
   end)
 
   function f:SetTitle(text) if self.title then self.title:SetText(text) end end
@@ -289,7 +365,7 @@ function W.Toggle(parent, onChange)
   t.checked = false
   function t:Refresh()
     local on = self.checked
-    W.Backdrop(self, on and "accent" or "surface4", on and "accent" or "borderStrong")
+    W.Backdrop(self, on and "accent" or "surface4", on and "accent" or "borderStrong", nil, "small")
     W.SetFill(knob, on and "textInverse" or "text2")
     knob:ClearAllPoints()
     if on then knob:SetPoint("RIGHT", -3, 0) else knob:SetPoint("LEFT", 3, 0) end
@@ -395,7 +471,7 @@ function W.ColorSwatch(parent, getHex, setHex)
   local sw = b:CreateTexture(nil, "ARTWORK")
   sw:SetPoint("TOPLEFT", 1, -1)
   sw:SetPoint("BOTTOMRIGHT", -1, 1)
-  W.Backdrop(b, "surface3", "borderStrong")
+  W.Backdrop(b, "surface3", "borderStrong", nil, "small")
   function b:Refresh() sw:SetColorTexture(Util.HexToRGB(getHex() or "FFFFFF")) end
   b:SetScript("OnClick", function()
     local r, g, bb = Util.HexToRGB(getHex() or "FFFFFF")
@@ -607,10 +683,14 @@ end
 -- Status bar ------------------------------------------------------------------------------------------------------
 function W.StatusBar(parent)
   local holder = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-  W.Backdrop(holder, "surface0", "borderSubtle")
+  W.Backdrop(holder, "surface0", "borderSubtle", nil, "bar")
   local bar = CreateFrame("StatusBar", nil, holder)
-  bar:SetPoint("TOPLEFT", 1, -1)
-  bar:SetPoint("BOTTOMRIGHT", -1, 1)
+  Theme:Style(bar, function(o)
+    local i = Theme:FrameInset("bar") -- inside the bar frame's art (1 px for flat themes)
+    o:ClearAllPoints()
+    o:SetPoint("TOPLEFT", i, -i)
+    o:SetPoint("BOTTOMRIGHT", -i, i)
+  end)
   bar:SetMinMaxValues(0, 1)
   bar:SetValue(0)
   Theme:Style(bar, function(o) o:SetStatusBarTexture(Theme:Texture("statusbar")) end)

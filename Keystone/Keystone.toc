@@ -40,6 +40,7 @@ UI\Settings.lua
 UI\Skins.lua
 UI\OptionsGen.lua
 UI\Manager.lua
+UI\ArtBrowser.lua
 UI\Slash.lua
 
 Core\Boot.lua

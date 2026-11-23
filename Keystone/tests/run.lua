@@ -16,6 +16,9 @@ for _, f in ipairs({
   "Keystone/Core/Util.lua",
   "Keystone/Core/Share.lua",
   "Keystone/UI/Skins.lua",
+  "Keystone/UI/Theme.lua",
+  "Keystone/UI/Media.lua",
+  "Keystone/UI/ArtBrowser.lua",
   "Keystone/Core/Storage.lua",
   "Keystone/Core/Semver.lua",
   "Keystone/Core/Manifest.lua",
@@ -33,6 +36,7 @@ for _, f in ipairs({
   "Keystone_Dev/Specs/Skins.lua",
   "Keystone_Dev/Specs/Docking.lua",
   "Keystone_Dev/Specs/Storage.lua",
+  "Keystone_Dev/Specs/Themes.lua",
   "Keystone/tests/specs/Analyze.lua", -- offline-only (the analyzer runs outside the game)
 }) do assert(loadfile(root .. f))() end
 

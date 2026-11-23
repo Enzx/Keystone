@@ -83,7 +83,9 @@ K:NewAdapter("adapter.questie", {
           set = function(v) Questie.db.profile[key] = v end,
         }
       end
-      local r, g, b = theme:C("surface1")
+      -- Questie draws light text: on light themes (Parchment) keep its background dark.
+      local r, g, b
+      if theme.Tone and theme:Tone() == "light" then r, g, b = 0.11, 0.08, 0.055 else r, g, b = theme:C("surface1") end
       local round = function(x) return math.floor(x * 1000 + 0.5) / 1000 end
       local bg = { r = round(r), g = round(g), b = round(b), a = round(math.min(0.8, theme:UI().alpha or 0.8)) }
       local titleFace, bodyFace = theme:FontFace("title"), theme:FontFace("body")

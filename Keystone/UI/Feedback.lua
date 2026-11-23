@@ -237,8 +237,8 @@ local ICONS = {
 }
 
 local function newToast()
-  local t = W.Panel(Feedback.anchor, { title = false, width = TOAST_W, height = 40, strata = "DIALOG" })
-  W.Backdrop(t, "surface2", "borderSubtle")
+  local t = W.Panel(Feedback.anchor, { title = false, width = TOAST_W, height = 40, strata = "DIALOG", kind = "toast" })
+  W.Backdrop(t, "surface2", "borderSubtle", nil, "toast")
   t.body:Hide()
   t.iconBg = W.Circle(t, 18, "info", "ARTWORK")
   t.iconBg:SetPoint("LEFT", 10, 0)

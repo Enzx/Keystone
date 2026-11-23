@@ -306,7 +306,10 @@ Supported types: `toggle`, `range`, `select`, `multiselect`, `color`, `media`, `
 - Themes inherit from each other, and a profile can override single tokens.
 - Dynamic tokens: `classColor` (respects `CUSTOM_CLASS_COLORS`), `reactionColor`, `powerColor`.
 - Switching sends `ThemeChanged`; everything registered with `ctx:Themed` re-applies its tokens.
-- Built-in themes: **Modern Dark** (default, §8), Blizzard-like, High Contrast.
+- Built-in themes: **Modern Dark** (default, §8), Graphite, High Contrast, and three Blizzard looks built from client art: **Blizzard** (dialog background and metal dialog border, Friz Quadrata, gold titles, classic status bar), **Blizzard Dark** (dark dialog background with the silver tooltip border), and **Tooltip** (navy GameTooltip).
+- Besides tokens, a theme has **frame styles** per kind (`panel`, `toast`, `control`, `small`, `bar`; `flat` is always 1 px). Each style names a background and a border by their LibSharedMedia names, plus edge size, inset and tiling, and says whether the art is tinted with the color tokens or shown in its own colors. It also has **chrome** flags (filled title bar, accent gem, shadow).
+- **Panel art** is a picture stretched over a panel (not tiled), the way the spellbook and the quest log draw their pages. A theme can list candidates, and the first one the client has wins: **Quest Log** uses the quest log's dark paper, **Parchment** uses quest parchment or a spellbook page, with ink text and light controls (`tone = "light"`). The art browser (`/ks art`) reads the large textures straight off Blizzard windows that are open (spellbook, professions, quest log, character, any `UIPanelWindows` entry). It also checks a list of known backgrounds against the client (atlases through `C_Texture.GetAtlasInfo`; files by `SetTexture` returning `false`). Clicking one saves it as `ui.panelArt`; `false` means no art, and nil means the theme's.
+- The user can override the panel background, panel border, bar texture and font on any theme (Appearance tab). The lists come from LibSharedMedia, so media other addons register appears too. Art only later clients ship (Garrison, Collections, Achievement folders) is hidden on classic.
 - Accessibility: global font scale, minimum font size, colorblind-safe palette, reduced motion.
 
 ### 7.4 Media
@@ -472,7 +475,8 @@ Where the code differs from the design above, and why:
 
 - **Safe mode is not automatic after a client crash.** SavedVariables are written only on logout or reload, so a "boot in progress" flag can't survive a crash. Instead, a Lua error during boot switches that session to safe mode, and `/ks safe on` arms it for the next login.
 - **Hooks are installed once per (object, method)** and call a list of functions that teardown clears. This makes re-enabling safe even when a plugin passes a fresh closure each time; the leak test checks it.
-- **No custom textures yet.** Everything is drawn by tinting `WHITE8X8`, with circle masks for dots and knobs. The texture atlas and soft shadows from §8.5 are deferred.
+- **No custom textures yet.** Modern Dark is drawn by tinting `WHITE8X8`, with circle masks for dots and knobs, and the Blizzard looks use client art. The texture atlas and soft shadows from §8.5 are deferred.
+- **The Blizzard themes use only client textures that other addons already use on this 16001 client:** dialog background, dark dialog background and border; tooltip background and border; and `TargetingFrame\UI-StatusBar`. `Keystone_Media` registers those under their LibSharedMedia names too, so the themes still work if another addon brings an older LibSharedMedia.
 - **Fonts are optional.** `Keystone_Media` registers Inter / JetBrains Mono only if the `.ttf` files load; otherwise Arial Narrow (or the localized client font) is used.
 - **Import/export strings** (`Core/Share.lua`) look like `!KS1!<payload>`. The payload is a strict data-only serialization (booleans, finite numbers, strings up to 4 KB, tables with string or number keys; never `loadstring`), with a checksum, DEFLATE compression (embedded LibDeflate) and a printable encoding. The parser caps input size, nesting depth and value count. A schema then keeps only known profile keys with valid values and lists everything it skipped. Plugin settings are checked against the plugin's option schema at import, or when the plugin next loads if it isn't loaded yet (`Settings:SanitizeStored`).
 - **Parts** are Appearance, Panel positions, Layout presets, Plugin settings, Plugins/providers/skins, and Third-party addon choices. Importing a part replaces it wholesale (defaults fill any gaps), shows a value-by-value diff first, and offers Undo afterwards. Exports never contain character names, chat or free-form plugin data. Third-party addon choices only set the desired state; the usual reload plan (`/ks apply`) does the rest.
@@ -489,12 +493,15 @@ Where the code differs from the design above, and why:
 ## 11. Verification status
 
 - Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
-- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 51 passed, 0 failed, 229 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
+- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 61 passed, 0 failed, 304 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
 - In-game (first report, 2026-11-23): boot resolves every plugin and adapter with no errors, and the self-test ran. Keystone's own boot work (discover through ready) took about 5.5 ms.
 - In-game (second report, 2026-11-23): flavor detected as `classic`; boot phases take 0.4–2.6 ms each (about 5 ms in total, after a 5.5 s loading screen). `/ks export` and `/ks import` work.
 - Mover mode and layout presets (save and load) work in-game.
 - Questie tracker skin: applying it works in-game. The first in-game test found that reverting didn't restore an original of `false` (the background setting), because of an `a and b or c` pattern in `Skins.Plan`. That is fixed and has a spec, and the user confirmed it in-game.
 - Edge docking works in-game.
+- Blizzard, Blizzard Dark and Tooltip themes and the texture and font overrides work in-game.
+- Panel art, the art browser (`/ks art`) and the Quest Log theme work in-game; the user picked the profession window backgrounds. (A broken profession window seen while testing turned out to be the character being dead, not Keystone; the scan still skips regions whose layout is not settled.)
+- Not yet run in-game: the Parchment and Professions themes.
 
 ## 12. Open questions
 

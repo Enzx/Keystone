@@ -26,5 +26,5 @@ read_globals = {
   "WOW_PROJECT_CATACLYSM_CLASSIC", "WOW_PROJECT_MISTS_CLASSIC", "CUSTOM_CLASS_COLORS", "RAID_CLASS_COLORS",
   "STANDARD_TEXT_FONT", "ACCEPT", "CANCEL", "BugGrabber", "Prat", "Chattynator", "Questie", "QuestieLoader",
   "hooksecurefunc", "debugprofilestop", "debugstack", "geterrorhandler", "date", "time", "wipe", "tinsert",
-  "unpack", "_G", "LibDeflate",
+  "unpack", "_G", "LibDeflate", "C_Texture", "UIPanelWindows",
 }

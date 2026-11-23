@@ -296,6 +296,39 @@ function V.map(keyCheck, valueCheck, maxEntries)
   end
 end
 
+-- Panel art: false (none) or { atlas } / { file = Interface path or fileID, coords = 8 numbers }, plus a name.
+function V.art()
+  local nameCheck = V.str(64)
+  return function(v, p, warn)
+    if v == false then return true, false end
+    if type(v) ~= "table" then return false, "expected panel art or false" end
+    local out = {}
+    if v.atlas ~= nil then
+      if type(v.atlas) ~= "string" or #v.atlas > 128 or not v.atlas:find("^[%w_%-%.!:]+$") then return false, "bad atlas name" end
+      out.atlas = v.atlas
+    elseif type(v.file) == "number" then
+      if v.file < 1 or v.file ~= math.floor(v.file) then return false, "bad file id" end
+      out.file = v.file
+    elseif type(v.file) == "string" then
+      if #v.file > 200 or not v.file:find("^[Ii][Nn][Tt][Ee][Rr][Ff][Aa][Cc][Ee][\\/][%w_%-\\/%.]+$") then return false, "file must be an Interface\\ path" end
+      out.file = v.file
+    else
+      return false, "needs an atlas or a file"
+    end
+    if v.coords ~= nil and out.file then
+      local c = v.coords
+      local ok = type(c) == "table" and #c == 8
+      for i = 1, 8 do ok = ok and type(c[i]) == "number" and c[i] >= -1 and c[i] <= 2 end
+      if ok then out.coords = { c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] } else warn(p .. ".coords", "ignored (expected 8 numbers)") end
+    end
+    if v.name ~= nil then
+      local ok, n = nameCheck(v.name)
+      if ok then out.name = n else warn(p .. ".name", n) end
+    end
+    return true, out
+  end
+end
+
 local POINTS = { "CENTER", "TOP", "BOTTOM", "LEFT", "RIGHT", "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }
 local id64 = V.str(64, ID)
 local key64 = V.str(64, KEY)
@@ -316,6 +349,9 @@ Share.SCHEMA = {
     alpha = V.num(0.5, 1),
     fontScale = V.num(0.8, 1.4),
     reducedMotion = V.bool(), sound = V.bool(), colorblind = V.bool(),
+    -- LibSharedMedia names; a name that isn't installed here falls back to the theme's choice.
+    panelBackground = name64, panelBorder = name64, statusbar = name64, font = name64,
+    panelArt = V.art(),
   }),
   layout = layout,
   layoutPresets = V.map(V.str(32), V.record({ layout = layout, saved = V.num(0, 2 ^ 40) }), 50),

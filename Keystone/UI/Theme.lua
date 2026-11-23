@@ -15,8 +15,18 @@ Theme.themes["Modern Dark"] = {
     borderSubtle = "2A2F3A", borderStrong = "3A4150",
     text = "E7E9EE", text2 = "A3A9B5", textMuted = "6E7583", textInverse = "0B0C10",
     accent = "5B8CFF", success = "3DDC97", warning = "FFB547", danger = "FF5C6A", info = "5CC8FF",
-    shadow = "000000",
+    shadow = "000000", title = "E7E9EE",
   },
+  -- Frame styles by kind (panel, toast, control, small, bar). bg/border are LibSharedMedia names.
+  -- pixel: 1 physical pixel edge. tintBg/tintBorder = false shows a texture's own colors (art) instead of
+  -- multiplying it with the color tokens.
+  frame = {
+    panel = { bg = "Solid", border = "Solid", pixel = true },
+    control = { bg = "Solid", border = "Solid", pixel = true },
+    small = { bg = "Solid", border = "Solid", pixel = true },
+  },
+  -- Panel chrome: filled title bar with divider, accent gem, soft shadow.
+  chrome = { header = true, gem = true, shadow = true },
   font = {
     title = { face = "Keystone Sans SemiBold", size = 14 },
     body = { face = "Keystone Sans", size = 12 },
@@ -45,6 +55,102 @@ Theme.themes["Graphite"] = {
   color = {
     surface0 = "0D0D0D", surface1 = "141414", surface2 = "1B1B1B", surface3 = "232323", surface4 = "2E2E2E",
     borderSubtle = "2C2C2C", borderStrong = "3D3D3D", accent = "E0A458",
+  },
+}
+
+-- Blizzard looks, built only from textures the classic client ships (and other addons use on it).
+local FRIZ = "Friz Quadrata TT"
+Theme.themes["Blizzard"] = {
+  inherits = "Modern Dark",
+  color = {
+    surface0 = "000000", surface1 = "000000", surface2 = "1A1712", surface3 = "241F18", surface4 = "352D22",
+    borderSubtle = "5C4D33", borderStrong = "8C7853",
+    text = "FFFFFF", text2 = "E8DCC0", textMuted = "A09378", textInverse = "1A1205", title = "FFD100",
+    accent = "FFD100", success = "1EFF00", warning = "FF8000", danger = "FF2020", info = "71D5FF",
+  },
+  font = {
+    title = { face = FRIZ, size = 14 },
+    body = { face = FRIZ, size = 12 },
+    small = { face = FRIZ, size = 10 },
+    number = { face = "Arial Narrow", size = 13 },
+    overlay = { face = FRIZ, size = 12, flags = "OUTLINE" },
+  },
+  texture = { statusbar = "Blizzard" },
+  frame = {
+    panel = { bg = "Blizzard Dialog Background", border = "Blizzard Dialog", edge = 32, inset = 11, tile = true, tileSize = 32, tintBg = false, tintBorder = false },
+    toast = { bg = "Blizzard Tooltip", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
+    control = { bg = "Solid", border = "Blizzard Tooltip", edge = 10, inset = 2 },
+    bar = { bg = "Solid", border = "Blizzard Tooltip", edge = 8, inset = 2 },
+  },
+  chrome = { header = false, gem = false, shadow = false },
+}
+
+Theme.themes["Blizzard Dark"] = {
+  inherits = "Blizzard",
+  color = {
+    surface2 = "16161A", surface3 = "202026", surface4 = "2C2C34",
+    borderSubtle = "4A4A52", borderStrong = "7A7A84", text2 = "D0D0D6", textMuted = "8A8A94",
+  },
+  frame = {
+    panel = { bg = "Blizzard Dialog Background Dark", border = "Blizzard Tooltip", edge = 16, inset = 4, tile = true, tileSize = 32, tintBg = false, tintBorder = false },
+  },
+}
+
+-- GameTooltip: navy background (tinted), silver border.
+Theme.themes["Tooltip"] = {
+  inherits = "Blizzard",
+  color = {
+    surface0 = "05050D", surface1 = "171730", surface2 = "1C1C3A", surface3 = "242448", surface4 = "30305A",
+    borderSubtle = "4A4A70", borderStrong = "8080A8", text2 = "D2D2E6", textMuted = "8C8CA8", title = "FFFFFF",
+  },
+  frame = {
+    panel = { bg = "Blizzard Tooltip", border = "Blizzard Tooltip", edge = 16, inset = 5, tintBorder = false },
+  },
+}
+
+-- Quest log: the dark paper of the modern quest log (an atlas this client has; OpenMap uses it too).
+Theme.themes["Quest Log"] = {
+  inherits = "Blizzard",
+  color = {
+    surface1 = "1C150E", surface2 = "241B12", surface3 = "2E2318", surface4 = "3B2E20",
+    borderSubtle = "5A4630", borderStrong = "8A6E48", text2 = "E3D3B0", textMuted = "A8916C",
+  },
+  frame = {
+    panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
+      art = { { atlas = "QuestLog-main-background" }, { file = "Interface\\FrameGeneral\\UI-Background-Rock" } } },
+  },
+}
+
+-- Professions: the modern profession window's backgrounds (picked in-game with /ks art on this client).
+-- The first candidate the client has wins; the summary list is known to exist here.
+Theme.themes["Professions"] = {
+  inherits = "Quest Log",
+  frame = {
+    panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
+      art = { { atlas = "Professions-Background-Overview" }, { atlas = "Profession-Background-Overview" },
+              { atlas = "Professions-background-summarylist" }, { atlas = "QuestLog-main-background" } } },
+  },
+}
+
+-- Parchment: light pages with ink text (spellbook / quest pages). Controls are leather-brown with light text.
+-- Everything is light here (inputs and buttons too), so ink text reads on every surface.
+Theme.themes["Parchment"] = {
+  inherits = "Blizzard",
+  tone = "light",
+  color = {
+    surface0 = "BFA672", surface1 = "E8D9B5", surface2 = "DCC89E", surface3 = "F4E8CC", surface4 = "E6D2A6",
+    borderSubtle = "9C7E4C", borderStrong = "6B4F2A",
+    text = "2A1A0B", text2 = "4A3218", textMuted = "765C3A", title = "3D1F00",
+    textInverse = "F5E6C4", accent = "8B1A1A", success = "1E7B1E", warning = "A65200", danger = "A01010", info = "1F4E8C",
+  },
+  font = {
+    title = { face = "Morpheus", size = 17 },
+  },
+  frame = {
+    panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
+      art = { { atlas = "questbg-parchment" }, { atlas = "QuestDetailsBackgrounds" },
+              { file = "Interface\\QuestFrame\\QuestBG" }, { file = "Interface\\Spellbook\\Spellbook-Page-1" } } },
+    toast = { bg = "Solid", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
   },
 }
 
@@ -104,20 +210,106 @@ function Theme:C(token, alpha)
   return r, g, b, a
 end
 
+-- The user's font override (Appearance > Font) replaces every role's face except numbers.
+local function faceFor(self, role, f)
+  local override = self:UI().font
+  if override and override ~= "" and role ~= "number" and ns.Media:Fetch("font", override) then return override end
+  return f.face
+end
+
 function Theme:Font(role)
   local f = lookup(self:Name(), "font", role) or lookup("Modern Dark", "font", "body")
   local scale = self:UI().fontScale or 1
   local size = math.max(9, math.floor(f.size * scale + 0.5))
-  return ns.Media:FontPath(f.face, role == "number"), size, f.flags or ""
+  return ns.Media:FontPath(faceFor(self, role, f), role == "number"), size, f.flags or ""
 end
 
 -- LibSharedMedia name and size of a role's font, for skinning addons that pick fonts by name.
 -- Returns nil when that font isn't registered (font pack missing), so skins leave the target's font alone.
 function Theme:FontFace(role)
   local f = lookup(self:Name(), "font", role) or lookup("Modern Dark", "font", "body")
-  if not ns.Media:Fetch("font", f.face) then return nil end
+  local face = faceFor(self, role, f)
+  if not ns.Media:Fetch("font", face) then return nil end
   local scale = self:UI().fontScale or 1
-  return f.face, math.max(9, math.floor(f.size * scale + 0.5))
+  return face, math.max(9, math.floor(f.size * scale + 0.5))
+end
+
+-- Frame styles ------------------------------------------------------------------------------------------------
+local FRAME_FALLBACK = { toast = "control", bar = "small", panel = "control", small = "control" }
+local PIXEL = { bg = "Solid", border = "Solid", pixel = true }
+
+-- Resolved style for a frame kind: { bgFile, edgeFile, edgeSize, inset, tile, tileSize, tintBg, tintBorder, pixel }.
+-- Panels and toasts take the user's background/border overrides (LibSharedMedia names).
+function Theme:FrameStyle(kind)
+  local s
+  if kind ~= "flat" then
+    local k, seen = kind or "control", 0
+    while k and not s and seen < 4 do
+      s = lookup(self:Name(), "frame", k)
+      k, seen = FRAME_FALLBACK[k], seen + 1
+    end
+  end
+  s = s or PIXEL
+  local ui = self:UI()
+  local bg, border = s.bg, s.border
+  local overridden = false
+  if kind == "panel" or kind == "toast" then
+    if ui.panelBackground and ui.panelBackground ~= "" then bg, overridden = ui.panelBackground, true end
+    if ui.panelBorder and ui.panelBorder ~= "" then border, overridden = ui.panelBorder, true end
+  end
+  local Media = ns.Media
+  local bgFile = Media:Fetch("background", bg) or Media:Fetch("statusbar", bg) or Media.WHITE
+  local edgeFile = Media:Fetch("border", border) or Media.WHITE
+  local pixel = s.pixel == true and not overridden
+  local edge = s.edge or 1
+  if overridden and border ~= s.border then
+    -- A chosen border texture needs room: thin styles get a standard 16 px edge, "Solid" stays 1 px.
+    if edgeFile == Media.WHITE then edge, pixel = 1, true else edge = math.max(edge, 12) end
+  end
+  return {
+    bgFile = bgFile, edgeFile = edgeFile, pixel = pixel, edgeSize = edge,
+    inset = pixel and 1 or (s.inset or math.floor(edge / 3)),
+    tile = s.tile or (overridden and bgFile ~= Media.WHITE) or false, tileSize = s.tileSize or 32,
+    tintBg = s.tintBg ~= false and not (overridden and bg ~= s.bg and bgFile ~= Media.WHITE),
+    tintBorder = s.tintBorder ~= false and not (overridden and border ~= s.border and edgeFile ~= Media.WHITE),
+  }
+end
+
+-- Space a panel's frame art takes on each side (content starts inside it).
+function Theme:FrameInset(kind)
+  local s = self:FrameStyle(kind or "panel")
+  return s.pixel and 1 or s.inset
+end
+
+function Theme:Chrome(key)
+  local v = lookup(self:Name(), "chrome", key)
+  return v == nil or v
+end
+
+-- "light" for themes with light surfaces and dark text (Parchment); "dark" otherwise.
+function Theme:Tone()
+  local name, depth = self:Name(), 0
+  while name and depth < 8 do
+    local t = self.themes[name]
+    if not t then break end
+    if t.tone then return t.tone end
+    name, depth = t.inherits, depth + 1
+  end
+  return "dark"
+end
+
+-- Picture for panel backgrounds: the user's choice (Appearance > Panel art) if the client has it, else the
+-- theme's first available candidate, else nil (plain backdrop). available(spec) defaults to Media:ArtAvailable.
+function Theme:PanelArt(available)
+  available = available or function(spec) return ns.Media:ArtAvailable(spec) end
+  local ui = self:UI()
+  if ui.panelArt == false then return nil end -- explicitly "none"
+  if type(ui.panelArt) == "table" and available(ui.panelArt) then return ui.panelArt end
+  local style = lookup(self:Name(), "frame", "panel")
+  for _, spec in ipairs(style and style.art or {}) do
+    if available(spec) then return spec end
+  end
+  return nil
 end
 
 function Theme:M(key)
@@ -133,7 +325,10 @@ function Theme:Motion(key)
 end
 
 function Theme:Texture(key)
-  return ns.Media:Fetch("statusbar", lookup(self:Name(), "texture", key) or "Keystone Flat")
+  local name = lookup(self:Name(), "texture", key) or "Keystone Flat"
+  local override = key == "statusbar" and self:UI().statusbar
+  if override and override ~= "" and ns.Media:Fetch("statusbar", override) then name = override end
+  return ns.Media:Fetch("statusbar", name) or ns.Media.WHITE
 end
 
 -- Value of a theme-bound option default: "accent" / "color.accent" -> hex, "font.body.size" -> number.

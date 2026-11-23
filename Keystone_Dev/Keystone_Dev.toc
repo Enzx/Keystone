@@ -15,4 +15,5 @@ Specs\Share.lua
 Specs\Skins.lua
 Specs\Docking.lua
 Specs\Storage.lua
+Specs\Themes.lua
 Sandbox.lua
