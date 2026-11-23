@@ -30,6 +30,43 @@ Storage.PROFILE_DEFAULTS = {
   },
 }
 
+-- Key of this character's slot in KeystoneDB.chars.
+-- WoW: Forever (regional unique names) has no realms: a character is its name and surname, unique per
+-- region, and GetRealmName() is empty or names whichever server is behind the megaserver. Elsewhere the
+-- key is name-realm. Pure, so the specs can cover it.
+function Storage.CharKey(name, surname, uniqueNames, realm)
+  name = name or "?"
+  if uniqueNames then
+    return (surname and surname ~= "") and (name .. "-" .. surname) or name
+  end
+  return name .. "-" .. ((realm and realm ~= "") and realm or "?")
+end
+
+-- Keys written by Keystone 0.1.0 before CharKey existed: name-GetRealmName(), which is "name-" here.
+function Storage.LegacyCharKeys(name, realm)
+  local keys = { (name or "?") .. "-" .. (realm or "?") }
+  if realm ~= "" then keys[#keys + 1] = (name or "?") .. "-" end
+  return keys
+end
+
+-- Moves a 0.1.0 record to the new key once (never over an existing record). Returns the key it moved from.
+function Storage.MigrateCharKey(chars, key, legacyKeys)
+  if chars[key] then return nil end
+  for _, old in ipairs(legacyKeys) do
+    if old ~= key and chars[old] then
+      chars[key], chars[old] = chars[old], nil
+      return old
+    end
+  end
+end
+
+local function currentCharKey()
+  local name, surname = (UnitNameUnmodified or UnitName)("player")
+  local unique = RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() or false
+  local realm = GetNormalizedRealmName and GetNormalizedRealmName() or GetRealmName()
+  return Storage.CharKey(name, surname, unique, realm), Storage.LegacyCharKeys(UnitName("player"), GetRealmName())
+end
+
 function Storage:Init()
   if type(KeystoneDB) ~= "table" then KeystoneDB = {} end
   local db = KeystoneDB
@@ -40,7 +77,9 @@ function Storage:Init()
   db.global.data = db.global.data or {}
   db.global.settings = db.global.settings or {}
   self.db = db
-  self.charKey = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+  local legacy
+  self.charKey, legacy = currentCharKey()
+  self.migratedFrom = Storage.MigrateCharKey(db.chars, self.charKey, legacy)
   db.chars[self.charKey] = db.chars[self.charKey] or {}
   self.char = db.chars[self.charKey]
   self.char.profile = self.char.profile or "Default"

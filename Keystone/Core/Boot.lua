@@ -29,6 +29,9 @@ Bus:RegisterEvent(nil, "ADDON_LOADED", function(_, name)
   if name ~= ADDON then return end
   Storage:Init()
   Telemetry:Init()
+  if Storage.migratedFrom then
+    Telemetry:Log("INFO", "core", ("character data moved from key %q to %q"):format(Storage.migratedFrom, Storage.charKey))
+  end
   ns.Media:Init()
   ns.Layout:Init()
   ns.Feedback:Init()

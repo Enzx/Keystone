@@ -17,7 +17,7 @@ read_globals = {
   "NUM_CHAT_WINDOWS", "SOUNDKIT", "PlaySound", "PixelUtil", "Settings", "SettingsPanel", "InterfaceOptions_AddCategory",
   "InterfaceOptionsFrame", "InterfaceOptionsFrame_OpenToCategory", "ColorPickerFrame", "StaticPopup_Show",
   "HideUIPanel", "ReloadUI", "InCombatLockdown", "UnitAffectingCombat", "UnitName", "UnitClass", "UnitLevel",
-  "UnitXP", "UnitXPMax", "UnitExists", "GetXPExhaustion", "GetRealmName", "GetBuildInfo", "GetLocale", "GetTime",
+  "UnitXP", "UnitXPMax", "UnitExists", "UnitNameUnmodified", "RegionalUniqueNamesEnabled", "GetNormalizedRealmName", "GetXPExhaustion", "GetRealmName", "GetBuildInfo", "GetLocale", "GetTime",
   "IsInGroup", "IsInRaid", "IsInInstance", "IsMounted", "IsResting", "IsModifierKeyDown", "IsAltKeyDown",
   "IsShiftKeyDown", "IsControlKeyDown", "IsPlayerAtEffectiveMaxLevel", "GetMaxLevelForPlayerExpansion",
   "GetMaxPlayerLevel", "GetNumAddOns", "GetAddOnInfo", "GetAddOnMetadata", "IsAddOnLoaded", "IsAddOnLoadOnDemand",
