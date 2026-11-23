@@ -50,7 +50,8 @@ end
 --   provides = { "chat.frame@1" }, requires = { "x@^1" },
 --   detect() -> bool, activate(ctx) -> { [cap] = impl }, deactivate(ctx),
 --   features = table or function() -> { key = { label, get(), set(on) } },
---   skin(theme, ctx)
+--   skin = { entries(theme, ctx) -> { { key, get(), set(v), want } }, refresh(ctx) }  (see UI/Skins.lua)
+--          or skin(theme, ctx) for frame styling that can't be reverted without a reload
 function Registry:NewAdapter(id, def)
   assert(type(id) == "string" and id ~= "", "adapter id required")
   assert(type(def) == "table", "adapter definition required")

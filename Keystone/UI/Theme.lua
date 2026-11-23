@@ -111,6 +111,15 @@ function Theme:Font(role)
   return ns.Media:FontPath(f.face, role == "number"), size, f.flags or ""
 end
 
+-- LibSharedMedia name and size of a role's font, for skinning addons that pick fonts by name.
+-- Returns nil when that font isn't registered (font pack missing), so skins leave the target's font alone.
+function Theme:FontFace(role)
+  local f = lookup(self:Name(), "font", role) or lookup("Modern Dark", "font", "body")
+  if not ns.Media:Fetch("font", f.face) then return nil end
+  local scale = self:UI().fontScale or 1
+  return f.face, math.max(9, math.floor(f.size * scale + 0.5))
+end
+
 function Theme:M(key)
   local density = self:UI().density == "compact" and "compact" or "comfortable"
   local m = lookup(self:Name(), "metric", density)

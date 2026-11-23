@@ -12,4 +12,5 @@ Specs\Manifest.lua
 Specs\Resolver.lua
 Specs\Visibility.lua
 Specs\Share.lua
+Specs\Skins.lua
 Sandbox.lua

@@ -72,4 +72,53 @@ K:NewAdapter("adapter.questie", {
     wipe(listeners)
     wipe(readyListeners)
   end,
+  -- Tracker skin through Questie's own settings: Keystone fonts (by LibSharedMedia name, only when the
+  -- font pack is installed; sizes stay yours) and a Modern Dark background without the white border.
+  skin = {
+    entries = function(theme)
+      local function setting(key, want)
+        return {
+          key = key, want = want,
+          get = function() return Questie.db.profile[key] end,
+          set = function(v) Questie.db.profile[key] = v end,
+        }
+      end
+      local r, g, b = theme:C("surface1")
+      local round = function(x) return math.floor(x * 1000 + 0.5) / 1000 end
+      local bg = { r = round(r), g = round(g), b = round(b), a = round(math.min(0.8, theme:UI().alpha or 0.8)) }
+      local titleFace, bodyFace = theme:FontFace("title"), theme:FontFace("body")
+      return {
+        setting("trackerFontHeader", titleFace),
+        setting("trackerFontZone", titleFace),
+        setting("trackerFontQuest", bodyFace),
+        setting("trackerFontObjective", bodyFace),
+        setting("trackerBackdropEnabled", true),
+        setting("currentBackdropEnabled", true),
+        setting("trackerBorderEnabled", false),
+        setting("currentBorderEnabled", false),
+        setting("trackerBackdropColor", bg),
+      }
+    end,
+    -- Same steps Questie's own options take after these settings change.
+    refresh = function()
+      local db = Questie.db.profile
+      local base = QuestieLoader:ImportModule("TrackerBaseFrame").baseFrame
+      if base then
+        local c = db.trackerBackdropColor
+        if db.trackerBackdropEnabled and not db.trackerBackdropFader then
+          base:SetBackdropColor(c.r, c.g, c.b, c.a)
+        else
+          base:SetBackdropColor(0, 0, 0, 0)
+        end
+        if db.trackerBorderEnabled and not db.trackerBackdropFader then
+          base:SetBackdropBorderColor(1, 1, 1, c.a)
+        else
+          base:SetBackdropBorderColor(1, 1, 1, 0)
+        end
+      end
+      local tracker = QuestieLoader:ImportModule("QuestieTracker")
+      tracker:UpdateFormatting()
+      tracker:Update()
+    end,
+  },
 })

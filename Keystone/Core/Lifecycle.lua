@@ -201,8 +201,12 @@ function L:EnableNode(id)
       end
     end
     self:ApplyAdapterFeatures(id)
-    if def.skin and Storage.profile.skins[id] ~= false then
-      ctx:Themed(nil, function(theme) def.skin(theme, ctx) end)
+    if def.skin then
+      if Storage.profile.skins[id] ~= false then
+        ctx:Themed(nil, function(theme) ns.Skins:Run(ctx, def.skin, theme) end)
+      else
+        ns.Skins:Revert(ctx, def.skin) -- skin was switched off (possibly on another profile or session)
+      end
     end
   else
     local plugin = Registry.plugins[id]
@@ -258,6 +262,8 @@ function L:DisableNode(id, why)
   elseif ctx.def and ctx.def.deactivate then
     Guard:Try(ctx, "deactivate", ctx.def.deactivate, ctx)
   end
+  -- The target addon keeps running without its adapter: hand its settings back.
+  if ctx.def and ctx.def.skin then ns.Skins:Revert(ctx, ctx.def.skin) end
   ctx:Teardown()
   self.active[id] = nil
   Bus:Send("KS_NODE_STATE", id, "disabled", why)

@@ -15,6 +15,7 @@ LibDeflate = assert(loadfile(root .. "Keystone/Libs/LibDeflate/LibDeflate.lua"))
 for _, f in ipairs({
   "Keystone/Core/Util.lua",
   "Keystone/Core/Share.lua",
+  "Keystone/UI/Skins.lua",
   "Keystone/Core/Semver.lua",
   "Keystone/Core/Manifest.lua",
   "Keystone/Core/Resolver.lua",
@@ -28,6 +29,7 @@ for _, f in ipairs({
   "Keystone_Dev/Specs/Resolver.lua",
   "Keystone_Dev/Specs/Visibility.lua",
   "Keystone_Dev/Specs/Share.lua",
+  "Keystone_Dev/Specs/Skins.lua",
 }) do assert(loadfile(root .. f))() end
 
 local passed, failed, failures, asserts = KeystoneDevRunner.Run(ns, false)

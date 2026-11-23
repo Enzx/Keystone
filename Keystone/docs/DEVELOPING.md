@@ -93,11 +93,27 @@ K:NewAdapter("adapter.someaddon", {
   activate = function(ctx) return { ["chat.frame"] = impl } end,
   deactivate = function(ctx) end,
   features = function() return { key = { label = "Feature", get = fn, set = fn } } end,
-  skin = function(theme, ctx) end,
+  skin = {
+    entries = function(theme, ctx)
+      return { { key = "font", want = theme:FontFace("body"),
+        get = function() return SomeAddon.db.font end, set = function(v) SomeAddon.db.font = v end } }
+    end,
+    refresh = function(ctx) SomeAddon:Redraw() end,
+  },
 })
 ```
 
 `detect` runs for every installed adapter and must be cheap. `activate` runs only for the adapter the resolver selects. If the target's `## Version` is outside `versions`, the adapter is blocked and none of its code runs.
+
+### Skins
+
+Prefer a **settings skin** (the table form above): it changes values through the target addon's own settings, so the target keeps drawing itself. Keystone does the bookkeeping:
+
+- It re-applies on every theme change, and calls `refresh` only when something was actually written.
+- It keeps each value's original per character. Turning the skin off, or disabling the adapter, writes the originals back.
+- If the user changes a managed value in the target addon, that value becomes theirs, and Keystone stops touching it. A `want` of `nil` means "nothing to apply"; for example, `theme:FontFace(role)` returns `nil` when the font pack isn't installed, and the original is put back.
+
+A plain `skin = function(theme, ctx)` that restyles frames directly still works, but it can't be undone without a reload; use it only on non-secure frames.
 
 ## Testing
 

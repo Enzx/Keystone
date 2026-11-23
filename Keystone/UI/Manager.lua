@@ -501,7 +501,9 @@ function Manager:RefreshDetail(page)
     local def = Registry.adapters[n.id]
     if def and def.skin then
       local r = extraRow(lastAnchor, 14)
-      r.label:SetText("Apply Keystone theme to " .. (def.target or "this addon"))
+      local _, userOwned = ns.Skins:Summary(n.id)
+      r.label:SetText("Apply Keystone theme to " .. (def.target or "this addon")
+        .. (userOwned > 0 and ("  (" .. userOwned .. " setting" .. (userOwned == 1 and "" or "s") .. " you changed are left alone)") or ""))
       r.toggle:SetChecked(Storage.profile.skins[n.id] ~= false)
       r.toggle:SetScript("OnClick", function(t)
         t:SetChecked(not t:GetChecked())

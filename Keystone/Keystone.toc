@@ -37,6 +37,7 @@ UI\Widgets.lua
 UI\Feedback.lua
 UI\Layout.lua
 UI\Settings.lua
+UI\Skins.lua
 UI\OptionsGen.lua
 UI\Manager.lua
 UI\Slash.lua
