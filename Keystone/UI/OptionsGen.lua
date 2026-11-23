@@ -5,6 +5,8 @@ local OptionsGen = { pages = {} }
 ns.OptionsGen = OptionsGen
 
 local LABEL_W, CONTROL_X = 150, 160
+-- Below this width the label column shrinks (the detail pane next to the plugin list can be narrow).
+local WIDE = 460
 
 local function makeRow(page, opt, pluginId, y)
   local rowH = Theme:M("row")
@@ -93,10 +95,32 @@ local function makeRow(page, opt, pluginId, y)
     function row:Load() end
   end
   row.control = c
-
-  note:SetPoint("TOPLEFT", CONTROL_X, -(rowH + 3))
+  note:SetWordWrap(false)
+  err:SetWordWrap(false)
   reset:SetPoint("LEFT", note, "RIGHT", 6, 0)
   err:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -3)
+
+  -- Lays the row out for the page's width: the label column shrinks on narrow pages, and controls and
+  -- notes stay inside the page (a note that still doesn't fit ends in "...").
+  local controlY = select(5, c:GetPoint(1)) or 0
+  local baseWidth = c:GetWidth()
+  function row:Fit(width)
+    if not width or width <= 0 then return end
+    local x = width >= WIDE and CONTROL_X or math.max(104, math.floor(width * 0.36))
+    label:SetWidth(x - 10)
+    c:ClearAllPoints()
+    c:SetPoint("TOPLEFT", x, controlY)
+    if t == "select" or t == "media" or t == "text" or t == "range" then
+      c:SetWidth(math.max(80, math.min(baseWidth, width - x - (t == "range" and 50 or 8))))
+    end
+    note:ClearAllPoints()
+    note:SetPoint("TOPLEFT", x, -(rowH + 3))
+    self.noteMax = math.max(60, width - x - 60)
+    err:SetWidth(math.max(60, width - x - 8))
+    if self.noteText then
+      note:SetWidth(math.max(20, math.min(note:GetStringWidth() + 2, self.noteMax)))
+    end
+  end
 
   function row:Refresh()
     if self.Load then self:Load() end
@@ -114,8 +138,10 @@ local function makeRow(page, opt, pluginId, y)
       W.SetTextColor(note, "text2")
     end
     if opt.hint then text = text .. "  ·  " .. opt.hint end
+    self.noteText = text
+    note:SetWidth(2000)
     note:SetText(text)
-    note:SetWidth(math.max(60, math.min(note:GetStringWidth() + 2, 340)))
+    note:SetWidth(math.max(20, math.min(note:GetStringWidth() + 2, self.noteMax or 340)))
     reset:SetShown(not inherited)
   end
 
@@ -159,7 +185,15 @@ function OptionsGen:Page(parent, pluginId)
   end
   build(Settings:Options(pluginId))
   page:SetHeight(math.max(1, y))
-  function page:Refresh() for _, r in ipairs(self.rows) do r:Refresh() end end
+  function page:Fit()
+    local w = self:GetWidth()
+    for _, r in ipairs(self.rows) do r:Fit(w) end
+  end
+  function page:Refresh()
+    self:Fit()
+    for _, r in ipairs(self.rows) do r:Refresh() end
+  end
+  page:SetScript("OnSizeChanged", function(self) self:Fit() end)
   ns.Bus:Listen(nil, "KS_SETTING_CHANGED", function(_, id)
     if id == pluginId and page:IsVisible() then page:Refresh() end
   end)

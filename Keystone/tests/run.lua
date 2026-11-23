@@ -19,6 +19,7 @@ for _, f in ipairs({
   "Keystone/UI/Theme.lua",
   "Keystone/UI/Media.lua",
   "Keystone/UI/ArtBrowser.lua",
+  "Keystone/UI/Widgets.lua",
   "Keystone/Core/Storage.lua",
   "Keystone/Core/Semver.lua",
   "Keystone/Core/Manifest.lua",

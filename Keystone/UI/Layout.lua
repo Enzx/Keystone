@@ -191,7 +191,7 @@ function Layout:CreatePanel(ctx, id, spec)
   if spec.chrome == false then
     f = CreateFrame("Frame", nil, UIParent)
   else
-    f = W.Panel(UIParent, { title = spec.chrome ~= "bare" and (spec.title or id) or false, strata = spec.strata })
+    f = W.Panel(UIParent, { title = spec.chrome ~= "bare" and (spec.title or id) or false, strata = spec.strata, bare = spec.chrome == "bare" })
   end
   f:SetFrameStrata(spec.strata or "MEDIUM")
   f:SetClampedToScreen(true)

@@ -503,7 +503,7 @@ Feature ideas taken from XPForever's design and rebuilt: segment dividers, a spa
 
 **Phases**
 
-1. Advanced expander, and the theme gallery on the Appearance tab.
+1. Advanced expander, and the theme gallery on the Appearance tab. **Built.** Each gallery card draws its theme as it ships (`Theme:Describe`): its real frame or Blizzard window, art, title font, colors, a button and a bar, at full size scaled to 62% so border art keeps its proportions. Clicking a card switches the theme, with Undo. Advanced (controls, window frame, panel art, opacity, textures, font, and "Reset advanced to theme") is collapsed by default, remembered per account, and shows "N changed" on its header.
 2. Element style data, plus the mover popover (looks, options, advanced, reset, undo).
 3. XP bar looks and the new XP bar features.
 4. First-run style prompt.
@@ -515,6 +515,13 @@ Where the code differs from the design above, and why:
 - **Safe mode is not automatic after a client crash.** SavedVariables are written only on logout or reload, so a "boot in progress" flag can't survive a crash. Instead, a Lua error during boot switches that session to safe mode, and `/ks safe on` arms it for the next login.
 - **Hooks are installed once per (object, method)** and call a list of functions that teardown clears. This makes re-enabling safe even when a plugin passes a fresh closure each time; the leak test checks it.
 - **No custom textures yet.** Modern Dark is drawn by tinting `WHITE8X8`, with circle masks for dots and knobs, and the Blizzard looks use client art. The texture atlas and soft shadows from §8.5 are deferred.
+- **Frames are drawn the way the game draws them.** The first version handed the old border images (`UI-DialogBox-Border`, `UI-Tooltip-Border`) to the backdrop system with sizes picked by hand. On the XP bar this broke visibly. The bar was shorter than two of the border's corners, so the side pieces got a negative length and stuck out above and below the bar (seen in-game, 2026-11-23). Now:
+  - Panels and toasts wear the game's nine-slice layouts when the client has them: `Dialog` (Blizzard; content 11 px in, as Chattynator uses it), `TooltipDefaultLayout` (Blizzard Dark, Tooltip, toasts; 4 px, as Mappy uses it), and `ButtonFrameTemplateNoPortrait` (the window with a title bar). Their own center stays hidden, and Keystone draws the background: art, the theme's tiled texture, or its color.
+  - Backdrop art is only the fallback (clients without a layout, or a border the user picked). `W.FitStyle` gives any frame smaller than two corners a 1 px border, re-checked on resize.
+  - Controls and bars on the classic themes have 1 px borders in the theme's border color.
+  - Small elements aren't framed like windows. On the classic themes, status bars wear the game's own bar art (`UI-HUD-ExperienceBar-Frame`, `-Background`, and `-Fill-Prediction` for rested XP), drawn the way Bartender4 does and XPForever's Classic style uses it. The fill is a solid color 3 px in from the pointed ends. A "bare" panel holding such an element (the XP bar) draws no frame on textured themes.
+  - `/ks report` lists which layouts and bar atlases the client has, so how a theme draws can be checked against evidence.
+  - Gallery previews draw layout pieces unsnapped (`SetSnapToPixelGrid(false)`, as Questie does), so they line up at 62% scale.
 - **The Blizzard themes use only client textures that other addons already use on this 16001 client:** dialog background, dark dialog background and border; tooltip background and border; and `TargetingFrame\UI-StatusBar`. `Keystone_Media` registers those under their LibSharedMedia names too, so the themes still work if another addon brings an older LibSharedMedia.
 - **Fonts are optional.** `Keystone_Media` registers Inter / JetBrains Mono only if the `.ttf` files load; otherwise Arial Narrow (or the localized client font) is used.
 - **Import/export strings** (`Core/Share.lua`) look like `!KS1!<payload>`. The payload is a strict data-only serialization (booleans, finite numbers, strings up to 4 KB, tables with string or number keys; never `loadstring`), with a checksum, DEFLATE compression (embedded LibDeflate) and a printable encoding. The parser caps input size, nesting depth and value count. A schema then keeps only known profile keys with valid values and lists everything it skipped. Plugin settings are checked against the plugin's option schema at import, or when the plugin next loads if it isn't loaded yet (`Settings:SanitizeStored`).
@@ -532,15 +539,17 @@ Where the code differs from the design above, and why:
 ## 11. Verification status
 
 - Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
-- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 63 passed, 0 failed, 321 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
+- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 67 passed, 0 failed, 364 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
 - In-game (first report, 2026-11-23): boot resolves every plugin and adapter with no errors, and the self-test ran. Keystone's own boot work (discover through ready) took about 5.5 ms.
 - In-game (second report, 2026-11-23): flavor detected as `classic`; boot phases take 0.4–2.6 ms each (about 5 ms in total, after a 5.5 s loading screen). `/ks export` and `/ks import` work.
 - Mover mode and layout presets (save and load) work in-game.
+- Confirmed in-game (2026-11-23): the Quest Log theme in the Blizzard window (bronze frame, centered title, Blizzard close button), Blizzard controls, the category list, section headers, and the XP bar in Blizzard's bar art. `/ks report` showed `Dialog`, `TooltipDefaultLayout` and `ButtonFrameTemplateNoPortrait` and all bar atlases present on this client.
+- The Keystone window opens at 1080 x 620 with the category list (860 x 560 without) and resizes from its bottom-right corner (size saved). Option rows fit their pane: the label column shrinks on narrow panes and notes stay inside it.
 - Questie tracker skin: applying it works in-game. The first in-game test found that reverting didn't restore an original of `false` (the background setting), because of an `a and b or c` pattern in `Skins.Plan`. That is fixed and has a spec, and the user confirmed it in-game.
 - Edge docking works in-game.
 - Blizzard, Blizzard Dark and Tooltip themes and the texture and font overrides work in-game.
 - Panel art, the art browser (`/ks art`) and the Quest Log theme work in-game; the user picked the profession window backgrounds. (A broken profession window seen while testing turned out to be the character being dead, not Keystone; the scan still skips regions whose layout is not settled.)
-- Not yet run in-game: the Parchment and Professions themes, the Blizzard window frame, Blizzard controls, section headers and the category list.
+- Not yet run in-game: the Parchment and Professions themes, the Blizzard window frame, Blizzard controls, section headers, the category list, the theme gallery and the Advanced section.
 
 ## 12. Open questions
 

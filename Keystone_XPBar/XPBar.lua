@@ -83,8 +83,15 @@ function P:ApplyColor(ctx)
   if not self.bar then return end
   local r, g, b = hexToRGB(ctx:Get("color"))
   self.bar:SetColor(r, g, b)
-  local ir, ig, ib = ctx:Theme():C("info")
-  self.rested:SetColorTexture(ir, ig, ib, 0.35)
+  -- With the Blizzard bar look, rested XP uses Blizzard's own prediction fill, as the default bar does.
+  local art = ctx:UI().BAR_ART
+  if self.bar.BlizzardLook and self.bar:BlizzardLook() and art and C_Texture and C_Texture.GetAtlasInfo(art.prediction) then
+    self.rested:SetAtlas(art.prediction)
+    self.rested:SetVertexColor(1, 1, 1, 1)
+  else
+    local ir, ig, ib = ctx:Theme():C("info")
+    self.rested:SetColorTexture(ir, ig, ib, 0.35)
+  end
 end
 
 function P:ApplyVisibility(ctx)

@@ -15,19 +15,40 @@ end
 -- Window ---------------------------------------------------------------------------------------------
 function Manager:Create()
   if self.frame then return self.frame end
+  -- With the category column (Blizzard controls) the window needs more room for three columns.
+  local defaultW, defaultH = W.IsNative() and 1080 or 860, W.IsNative() and 620 or 560
+  local saved = Storage.profile.layout["keystone.manager"]
+  local function savePlace(frame)
+    local point, _, relPoint, x, y = frame:GetPoint(1)
+    Storage.profile.layout["keystone.manager"] = { point = point, relPoint = relPoint, x = x, y = y,
+      w = math.floor(frame:GetWidth() + 0.5), h = math.floor(frame:GetHeight() + 0.5) }
+  end
   local f = W.Panel(UIParent, {
-    name = "KeystoneManager", title = "Keystone", width = 860, height = 560, strata = "HIGH",
-    closable = true, movable = true,
-    onMoved = function(frame)
-      local point, _, relPoint, x, y = frame:GetPoint(1)
-      Storage.profile.layout["keystone.manager"] = { point = point, relPoint = relPoint, x = x, y = y }
-    end,
+    name = "KeystoneManager", title = "Keystone",
+    width = saved and saved.w or defaultW, height = saved and saved.h or defaultH, strata = "HIGH",
+    closable = true, movable = true, onMoved = savePlace,
   })
   tinsert(UISpecialFrames, "KeystoneManager")
   f:SetToplevel(true)
   f:EnableMouse(true)
-  local pos = Storage.profile.layout["keystone.manager"]
-  if pos then f:SetPoint(pos.point, UIParent, pos.relPoint, pos.x, pos.y) else f:SetPoint("CENTER") end
+  if saved then f:SetPoint(saved.point, UIParent, saved.relPoint, saved.x, saved.y) else f:SetPoint("CENTER") end
+
+  -- Resizable from the bottom-right corner (the chat window's size grabber art).
+  f:SetResizable(true)
+  ns.Compat.SetResizeBounds(f, 820, 480, 1800, 1200)
+  local grip = CreateFrame("Button", nil, f)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", -3, 3)
+  grip:SetFrameLevel(f:GetFrameLevel() + 30)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    savePlace(f)
+  end)
+  W.Tip(grip, "Resize", "Drag to resize the Keystone window.")
   f:Hide()
   self.frame = f
   local body = f.body
@@ -643,96 +664,287 @@ function Manager:RefreshThirdParty(page)
   page.list:SetContentHeight(#addons * 42 + 8)
 end
 
+-- Theme gallery cards ----------------------------------------------------------------------------------
+-- Each card draws its theme as it ships (frame, art, title font and colors, a button and a bar), at full
+-- size and scaled down so border art keeps its proportions. Cards are built once: theme definitions don't
+-- change at runtime; only the selection ring follows the current theme.
+local CARD_W, CARD_H, CARD_GAP, CARD_COLS = 196, 132, 12, 3
+local PREVIEW_SCALE = 0.62
+
+local function rgb(hex, a)
+  local r, g, b = Util.HexToRGB(hex)
+  return r, g, b, a or 1
+end
+
+local function previewFont(fs, face, size, mono)
+  local path = ns.Media:FontPath(face, mono)
+  if not fs:SetFont(path, size, "") then fs:SetFont(ns.Media:FallbackFont(), size, "") end
+end
+
+function Manager:ThemeCard(parent, name, onPick)
+  local d = Theme:Describe(name)
+  local c = CreateFrame("Button", nil, parent, "BackdropTemplate")
+  c:SetSize(CARD_W, CARD_H)
+  c.themeName = name
+  local hl = c:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetPoint("TOPLEFT", 1, -1)
+  hl:SetPoint("BOTTOMRIGHT", -1, 1)
+  hl:SetColorTexture(1, 1, 1, 0.05)
+
+  -- Preview, drawn at full size and scaled down.
+  local pv = CreateFrame("Frame", nil, c, "BackdropTemplate")
+  pv:SetScale(PREVIEW_SCALE)
+  local pw, ph = (CARD_W - 10) / PREVIEW_SCALE, (CARD_H - 44) / PREVIEW_SCALE
+  pv:SetSize(pw, ph)
+  pv:SetPoint("TOPLEFT", c, "TOPLEFT", 5 / PREVIEW_SCALE, -5 / PREVIEW_SCALE)
+  pv:EnableMouse(false)
+
+  local f, l, t, r, b = d.frame, 1, 1, 1, 1
+  -- The Blizzard window, else the theme's own nine-slice layout (Dialog, tooltip border), else a backdrop.
+  local window = d.window or f.layout
+  local titleBar = false
+  if window then
+    local ok, nine = pcall(CreateFrame, "Frame", nil, pv, "NineSlicePanelTemplate")
+    if ok and nine and pcall(NineSliceUtil.ApplyLayoutByName, nine, window) then
+      nine:SetAllPoints()
+      if nine.Center then nine.Center:Hide() end
+      -- Scaled down, snapped pieces round differently and drift apart; draw them unsnapped (as Questie does).
+      for _, region in ipairs({ nine:GetRegions() }) do
+        if region.SetSnapToPixelGrid then
+          region:SetSnapToPixelGrid(false)
+          region:SetTexelSnappingBias(0)
+        end
+      end
+      local g = Theme.WINDOWS[window]
+      l, t, r, b = g.l, g.t, g.r, g.b
+      titleBar = g.titleBar == true
+    else
+      window = nil
+    end
+  end
+  if not window then
+    local i = f.pixel and 1 or f.inset
+    l, t, r, b = i, i, i, i
+    if f.pixel then
+      pv:SetBackdrop({ bgFile = ns.Media.WHITE, edgeFile = ns.Media.WHITE, edgeSize = 1, insets = { left = 1, right = 1, top = 1, bottom = 1 } })
+    else
+      pv:SetBackdrop({ bgFile = f.bgFile, edgeFile = f.edgeFile, edgeSize = f.edgeSize, tile = f.tile, tileSize = f.tileSize,
+        insets = { left = i, right = i, top = i, bottom = i } })
+    end
+    if f.tintBg then pv:SetBackdropColor(rgb(d.hex("surface1"), 0.96)) else pv:SetBackdropColor(1, 1, 1, 1) end
+    if f.tintBorder then pv:SetBackdropBorderColor(rgb(d.hex("borderSubtle"))) else pv:SetBackdropBorderColor(1, 1, 1, 1) end
+  end
+  local inner = { l = l, t = t, r = r, b = b }
+  local function inside(tex)
+    tex:SetPoint("TOPLEFT", pv, "TOPLEFT", inner.l, -inner.t)
+    tex:SetPoint("BOTTOMRIGHT", pv, "BOTTOMRIGHT", -inner.r, inner.b)
+  end
+  local art = pv:CreateTexture(nil, "BACKGROUND", nil, 7)
+  inside(art)
+  local hasArt = d.art and ns.Media:ApplyArt(art, d.art) or false
+  art:SetShown(hasArt)
+  if hasArt and not window then pv:SetBackdropColor(0, 0, 0, 0) end
+  if window and not hasArt then
+    local fill = pv:CreateTexture(nil, "BACKGROUND", nil, 6)
+    inside(fill)
+    if f.tintBg or f.bgFile == ns.Media.WHITE then
+      fill:SetColorTexture(rgb(d.hex("surface1"), 0.96))
+    else
+      fill:SetTexture(f.bgFile, "REPEAT", "REPEAT")
+      fill:SetHorizTile(true)
+      fill:SetVertTile(true)
+    end
+  end
+
+  -- Title: centered in a Blizzard window's title bar, else in the theme's header strip.
+  local title = pv:CreateFontString(nil, "OVERLAY")
+  previewFont(title, d.titleFace, d.titleSize + 2)
+  title:SetTextColor(rgb(d.hex("title")))
+  title:SetText(name)
+  local top = inner.t
+  if titleBar then
+    title:SetPoint("TOP", pv, "TOP", 0, -3)
+  else
+    local headH = 30
+    if d.chrome.header then
+      local strip = pv:CreateTexture(nil, "BORDER")
+      strip:SetPoint("TOPLEFT", inner.l, -inner.t)
+      strip:SetPoint("TOPRIGHT", -inner.r, -inner.t)
+      strip:SetHeight(headH)
+      strip:SetColorTexture(rgb(d.hex("surface2")))
+    end
+    local x = inner.l + 12
+    if d.chrome.gem then
+      local gem = pv:CreateTexture(nil, "ARTWORK")
+      gem:SetSize(9, 9)
+      gem:SetRotation(math.rad(45))
+      gem:SetColorTexture(rgb(d.hex("accent")))
+      gem:SetPoint("LEFT", pv, "TOPLEFT", x, -(inner.t + headH / 2))
+      x = x + 18
+    end
+    title:SetPoint("LEFT", pv, "TOPLEFT", x, -(inner.t + headH / 2))
+    top = inner.t + headH
+  end
+
+  -- Sample content: a line of text, a button and a bar.
+  local text = pv:CreateFontString(nil, "OVERLAY")
+  previewFont(text, d.bodyFace, 15)
+  text:SetTextColor(rgb(d.hex("text")))
+  text:SetText("Rested  ·  Level 42")
+  text:SetPoint("TOPLEFT", pv, "TOPLEFT", inner.l + 14, -(top + 14))
+  local sub = pv:CreateFontString(nil, "OVERLAY")
+  previewFont(sub, d.bodyFace, 13)
+  sub:SetTextColor(rgb(d.hex("text2")))
+  sub:SetText("Sample text in this theme")
+  sub:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -5)
+
+  local button = pv:CreateTexture(nil, "ARTWORK")
+  button:SetColorTexture(rgb(d.hex("accent")))
+  button:SetSize(92, 26)
+  button:SetPoint("BOTTOMLEFT", pv, "BOTTOMLEFT", inner.l + 14, inner.b + 14)
+  local label = pv:CreateFontString(nil, "OVERLAY")
+  previewFont(label, d.bodyFace, 13)
+  label:SetTextColor(rgb(d.hex("textInverse")))
+  label:SetText("Button")
+  label:SetPoint("CENTER", button, "CENTER", 0, 0)
+
+  local track = pv:CreateTexture(nil, "ARTWORK")
+  track:SetColorTexture(rgb(d.hex("surface0"), 0.9))
+  track:SetHeight(12)
+  track:SetPoint("LEFT", button, "RIGHT", 14, 0)
+  track:SetPoint("RIGHT", pv, "RIGHT", -(inner.r + 14), 0)
+  local bar = pv:CreateTexture(nil, "OVERLAY")
+  bar:SetTexture(d.statusbar)
+  bar:SetVertexColor(rgb(d.hex("accent")))
+  bar:SetPoint("TOPLEFT", track, "TOPLEFT")
+  bar:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT")
+  C_Timer.After(0, function() bar:SetWidth(math.max(1, track:GetWidth() * 0.62)) end)
+
+  -- Name and one-line description under the preview (in the current theme's own text style).
+  local nameText = W.Text(c, "body", "text")
+  nameText:SetPoint("BOTTOMLEFT", 8, 20)
+  nameText:SetPoint("RIGHT", -24, 0)
+  nameText:SetJustifyH("LEFT")
+  nameText:SetText(name)
+  local blurb = W.Text(c, "small", "textMuted")
+  blurb:SetPoint("BOTTOMLEFT", 8, 6)
+  blurb:SetPoint("RIGHT", -8, 0)
+  blurb:SetJustifyH("LEFT")
+  blurb:SetText(d.blurb)
+  local check = c:CreateTexture(nil, "OVERLAY")
+  check:SetTexture(ns.Media.ICON_OK)
+  check:SetSize(16, 16)
+  check:SetPoint("BOTTOMRIGHT", -6, 18)
+  c.check = check
+
+  function c:SetSelected(on)
+    self.check:SetShown(on)
+    if on then
+      W.Backdrop(self, "accentMuted", "accent", nil, "flat")
+    else
+      W.Backdrop(self, "surface0", "borderSubtle", 0.4, "flat")
+    end
+  end
+  c:SetScript("OnClick", function() if onPick then onPick(name) end end)
+  W.Tip(c, name, d.blurb)
+  c:SetSelected(false)
+  return c
+end
+
+function Manager:ThemeGallery(parent)
+  local g = CreateFrame("Frame", nil, parent)
+  g.cards = {}
+  local function pick(name)
+    local before = Theme:Name()
+    if name == before then return end
+    Theme:SetUI("theme", name)
+    local sub
+    if Theme:ControlsWanted() ~= Theme:Controls() then
+      sub = "Its " .. (Theme:ControlsWanted() == "blizzard" and "Blizzard" or "Keystone") .. " controls appear after a reload"
+    end
+    Feedback:Toast({ text = "Theme: " .. name, sub = sub, kind = "success", action = { label = "Undo", fn = function()
+      Theme:SetUI("theme", before)
+      Manager:Refresh()
+    end } })
+    Manager:Refresh()
+  end
+  for i, name in ipairs(Theme:Gallery()) do
+    local card = self:ThemeCard(g, name, pick)
+    local col, row = (i - 1) % CARD_COLS, math.floor((i - 1) / CARD_COLS)
+    card:SetPoint("TOPLEFT", col * (CARD_W + CARD_GAP), -row * (CARD_H + CARD_GAP))
+    g.cards[#g.cards + 1] = card
+  end
+  local rows = math.ceil(#g.cards / CARD_COLS)
+  g:SetSize(CARD_COLS * CARD_W + (CARD_COLS - 1) * CARD_GAP, rows * CARD_H + math.max(0, rows - 1) * CARD_GAP)
+  function g:Refresh()
+    local current = Theme:Name()
+    for _, card in ipairs(self.cards) do card:SetSelected(card.themeName == current) end
+  end
+  return g
+end
+
 -- Appearance page ----------------------------------------------------------------------------------------------
+-- Everyday choices on top (theme gallery, accent, size, feedback, profile); the rest under a collapsed
+-- Advanced section (controls, window frame, panel art, opacity, textures, font).
+local ADVANCED_DEFAULT_ALPHA = 0.94
+
+-- How many advanced settings differ from their defaults (shown on the collapsed header).
+function Manager.AdvancedChanges(ui)
+  local n = 0
+  for _, key in ipairs({ "controls", "window", "panelBackground", "panelBorder", "statusbar", "font" }) do
+    if ui[key] ~= nil and ui[key] ~= "" then n = n + 1 end
+  end
+  if ui.panelArt ~= nil then n = n + 1 end
+  if ui.alpha and math.abs(ui.alpha - ADVANCED_DEFAULT_ALPHA) > 0.001 then n = n + 1 end
+  return n
+end
+
 function Manager:CreateAppearancePage()
   local page = CreateFrame("Frame", nil, self.content)
   page:SetAllPoints()
-  -- The page scrolls: themes and texture choices made it taller than the window.
   local scroll = W.Scroll(page)
   scroll:SetAllPoints()
   local host = scroll.content
-  local y = 0
-  local rows = {}
-  local function row(labelText, build)
-    local r = CreateFrame("Frame", nil, host)
-    r:SetPoint("TOPLEFT", 0, -y)
-    r:SetPoint("RIGHT", host, "RIGHT", -12, 0)
-    r:SetHeight(Theme:M("row") + 6)
-    local label = W.Text(r, "body", "text2")
-    label:SetPoint("LEFT", 0, 0)
-    label:SetText(labelText)
-    r.control = build(r)
-    r.control:SetPoint("LEFT", 180, 0)
-    rows[#rows + 1] = r
-    y = y + Theme:M("row") + 12
-    return r
-  end
   local ui = function() return Theme:UI() end
-  -- Section headers, like the options window's.
-  local function section(text)
-    local h = W.Section(host, text)
-    h:SetPoint("TOPLEFT", 0, -(y + (y > 0 and 6 or 0)))
-    h:SetPoint("RIGHT", host, "RIGHT", -12, 0)
-    y = y + (y > 0 and 6 or 0) + 32
-    return h
+
+  -- A column of rows and section headers inside a frame, top to bottom.
+  local function column(frame)
+    local col = { y = 0 }
+    function col.row(labelText, build)
+      local r = CreateFrame("Frame", nil, frame)
+      r:SetPoint("TOPLEFT", 0, -col.y)
+      r:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+      r:SetHeight(Theme:M("row") + 6)
+      local label = W.Text(r, "body", "text2")
+      label:SetPoint("LEFT", 0, 0)
+      label:SetText(labelText)
+      r.control = build(r)
+      r.control:SetPoint("LEFT", 180, 0)
+      col.y = col.y + Theme:M("row") + 12
+      return r
+    end
+    function col.section(text)
+      local h = W.Section(frame, text)
+      local gap = col.y > 0 and 6 or 0
+      h:SetPoint("TOPLEFT", 0, -(col.y + gap))
+      h:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+      col.y = col.y + gap + 32
+      return h
+    end
+    function col.block(f, height)
+      f:SetPoint("TOPLEFT", 0, -col.y)
+      col.y = col.y + height
+    end
+    return col
   end
+  local main = column(host)
 
-  section("Theme")
-  local themeRow = row("Theme", function(r)
-    return W.Dropdown(r, function()
-      local items = {}
-      for _, name in ipairs(Theme:List()) do items[#items + 1] = { value = name, text = name } end
-      return items
-    end, function(v) Theme:SetUI("theme", v) Manager:Refresh() end)
-  end)
-  themeRow.control:SetWidth(200)
+  -- Theme: the gallery, then accent and size.
+  main.section("Theme")
+  local gallery = self:ThemeGallery(host)
+  main.block(gallery, gallery:GetHeight() + 14)
 
-  local controlsRow = row("Controls", function(parent)
-    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard" }, { value = "keystone", text = "Keystone" } },
-      function(v)
-        Theme:UI().controls = v ~= "theme" and v or nil
-        if Theme:ControlsWanted() ~= Theme:Controls() then
-          Feedback:Toast({ text = "Controls change after a reload", sub = "Checkboxes, dropdowns and sliders are built once per session",
-            kind = "info", action = { label = "Reload", fn = function() ReloadUI() end } })
-        end
-      end)
-  end)
-
-  local windowRow = row("Window frame", function(parent)
-    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard window" }, { value = "plain", text = "Plain" } },
-      function(v) Theme:SetUI("window", v ~= "theme" and v or nil) end)
-  end)
-  W.Tip(windowRow.control, "Window frame", "Blizzard window: the game's own frame with title bar and close button, as the options and profession windows have. Plain: the theme's own border.")
-
-  local artRow = row("Panel art", function(parent)
-    return W.Button(parent, "Choose...", "default", function() ns.ArtBrowser:Show() end)
-  end)
-  local artName = W.Text(artRow, "body", "text2")
-  artName:SetPoint("LEFT", artRow.control, "RIGHT", 10, 0)
-
-
-  section("Textures and fonts")
-  -- Texture and font overrides: "" = the theme's own choice.
-  local mediaRows = {}
-  for _, def in ipairs({
-    { key = "panelBackground", label = "Panel background", mediatype = "background" },
-    { key = "panelBorder", label = "Panel border", mediatype = "border" },
-    { key = "statusbar", label = "Bar texture", mediatype = "statusbar" },
-    { key = "font", label = "Font", mediatype = "font" },
-  }) do
-    local r = row(def.label, function(parent)
-      return W.Dropdown(parent, function()
-        local items = { { value = "", text = "Theme default" } }
-        for _, name in ipairs(ns.Media:List(def.mediatype)) do items[#items + 1] = { value = name, text = name } end
-        return items
-      end, function(v) Theme:SetUI(def.key, v ~= "" and v or nil) end)
-    end)
-    r.control:SetWidth(240)
-    mediaRows[def.key] = r
-  end
-
-  section("Color and size")
-  local accentRow = row("Accent", function(r)
+  local accentRow = main.row("Accent", function(r)
     return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
       function(v) Theme:SetUI("accentMode", v) end)
   end)
@@ -743,23 +955,18 @@ function Manager:CreateAppearancePage()
     accentRow.control:SetSelected("custom")
   end)
   swatch:SetPoint("LEFT", accentRow.control, "RIGHT", 10, 0)
-
-  local densityRow = row("Density", function(r)
+  local densityRow = main.row("Density", function(r)
     return W.Segmented(r, { { value = "comfortable", text = "Comfortable" }, { value = "compact", text = "Compact" } },
       function(v) Theme:SetUI("density", v) end)
   end)
-  local alphaRow = row("Panel opacity", function(r)
-    local s = W.Slider(r, 0.6, 1, 0.01, function(v) Theme:SetUI("alpha", v) end)
-    s:SetWidth(200)
-    return s
-  end)
-  local scaleRow = row("Font scale", function(r)
+  local scaleRow = main.row("Font scale", function(r)
     local s = W.Slider(r, 0.8, 1.4, 0.05, function(v) Theme:SetUI("fontScale", v) end)
     s:SetWidth(200)
     return s
   end)
-  section("Feedback and accessibility")
-  local intensityRow = row("Feedback", function(r)
+
+  main.section("Feedback and accessibility")
+  local intensityRow = main.row("Feedback", function(r)
     return W.Segmented(r, { { value = "off", text = "Off" }, { value = "subtle", text = "Subtle" }, { value = "normal", text = "Normal" }, { value = "expressive", text = "Expressive" } },
       function(v)
         Theme:SetUI("intensity", v)
@@ -772,13 +979,13 @@ function Manager:CreateAppearancePage()
     { key = "sound", label = "Sounds (SFX channel, muted in combat)" },
     { key = "colorblind", label = "Colorblind-safe status colors" },
   }) do
-    toggles[def.key] = row(def.label, function(r)
+    toggles[def.key] = main.row(def.label, function(r)
       return W.Toggle(r, function(v) Theme:SetUI(def.key, v) end)
     end)
   end
 
-  section("Profile and layout")
-  local profileRow = row("Profile", function(r)
+  main.section("Profile and layout")
+  local profileRow = main.row("Profile", function(r)
     return W.Dropdown(r, function()
       local items = {}
       for _, name in ipairs(Storage:ListProfiles()) do items[#items + 1] = { value = name, text = name } end
@@ -794,7 +1001,7 @@ function Manager:CreateAppearancePage()
   newBox:SetPoint("LEFT", profileRow.control, "RIGHT", 10, 0)
   W.Tip(newBox, "New profile", "Type a name and press Enter to copy the current profile.")
 
-  local presetRow = row("Layout preset", function(r)
+  local presetRow = main.row("Layout preset", function(r)
     return W.Dropdown(r, function()
       local items = {}
       for _, name in ipairs(ns.Layout:ListPresets()) do items[#items + 1] = { value = name, text = name } end
@@ -828,9 +1035,8 @@ function Manager:CreateAppearancePage()
   presetDelete:SetPoint("LEFT", presetBox, "RIGHT", 6, 0)
 
   local buttons = CreateFrame("Frame", nil, host)
-  buttons:SetPoint("TOPLEFT", 0, -(y + 6))
-  local contentHeight = y + 6 + 40
   buttons:SetSize(600, 30)
+  main.block(buttons, 44)
   local mover = W.Button(buttons, "Mover mode", "default", function()
     Manager.frame:Hide()
     ns.Layout:SetMoverMode(true)
@@ -845,12 +1051,104 @@ function Manager:CreateAppearancePage()
   local share = W.Button(buttons, "Import / export", "default", function() Manager:ShowShare("export") end)
   share:SetPoint("LEFT", test, "RIGHT", 8, 0)
 
+  -- Advanced (collapsed by default; remembered per account) ---------------------------------------------
+  local expander = W.Expander(host, "Advanced", function(open)
+    Storage.db.global.appearanceAdvanced = open or nil
+    page.Refresh()
+  end)
+  expander:SetPoint("RIGHT", host, "RIGHT", -12, 0)
+  main.block(expander, 34)
+  local baseHeight = main.y
+
+  local adv = CreateFrame("Frame", nil, host)
+  adv:SetPoint("TOPLEFT", 0, -baseHeight)
+  adv:SetPoint("RIGHT", host, "RIGHT")
+  local a = column(adv)
+
+  local controlsRow = a.row("Controls", function(parent)
+    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard" }, { value = "keystone", text = "Keystone" } },
+      function(v)
+        Theme:UI().controls = v ~= "theme" and v or nil
+        if Theme:ControlsWanted() ~= Theme:Controls() then
+          Feedback:Toast({ text = "Controls change after a reload", sub = "Checkboxes, dropdowns and sliders are built once per session",
+            kind = "info", action = { label = "Reload", fn = function() ReloadUI() end } })
+        end
+        page.Refresh()
+      end)
+  end)
+  local windowRow = a.row("Window frame", function(parent)
+    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard window" }, { value = "plain", text = "Plain" } },
+      function(v) Theme:SetUI("window", v ~= "theme" and v or nil) page.Refresh() end)
+  end)
+  W.Tip(windowRow.control, "Window frame", "Blizzard window: the game's own frame with title bar and close button, as the options and profession windows have. Plain: the theme's own border.")
+  local artRow = a.row("Panel art", function(parent)
+    return W.Button(parent, "Choose...", "default", function() ns.ArtBrowser:Show() end)
+  end)
+  local artName = W.Text(artRow, "body", "text2")
+  artName:SetPoint("LEFT", artRow.control, "RIGHT", 10, 0)
+  local alphaRow = a.row("Panel opacity", function(r)
+    local s = W.Slider(r, 0.6, 1, 0.01, function(v) Theme:SetUI("alpha", v) end)
+    s:SetWidth(200)
+    return s
+  end)
+  -- Texture and font overrides: "" = the theme's own choice.
+  local mediaRows = {}
+  for _, def in ipairs({
+    { key = "panelBackground", label = "Panel background", mediatype = "background" },
+    { key = "panelBorder", label = "Panel border", mediatype = "border" },
+    { key = "statusbar", label = "Bar texture", mediatype = "statusbar" },
+    { key = "font", label = "Font", mediatype = "font" },
+  }) do
+    local r = a.row(def.label, function(parent)
+      return W.Dropdown(parent, function()
+        local items = { { value = "", text = "Theme default" } }
+        for _, name in ipairs(ns.Media:List(def.mediatype)) do items[#items + 1] = { value = name, text = name } end
+        return items
+      end, function(v) Theme:SetUI(def.key, v ~= "" and v or nil) page.Refresh() end)
+    end)
+    r.control:SetWidth(240)
+    mediaRows[def.key] = r
+  end
+  local resetAdvanced = W.Button(adv, "Reset advanced to theme", "ghost", function()
+    local saved = {}
+    for _, key in ipairs({ "controls", "window", "panelArt", "panelBackground", "panelBorder", "statusbar", "font", "alpha" }) do
+      saved[key] = ui()[key]
+      ui()[key] = nil
+    end
+    ui().alpha = ADVANCED_DEFAULT_ALPHA
+    Theme:Changed()
+    page.Refresh()
+    Feedback:Toast({ text = "Advanced settings reset to the theme", kind = "success", action = { label = "Undo", fn = function()
+      for key, v in pairs(saved) do ui()[key] = v end
+      Theme:Changed()
+      page.Refresh()
+    end } })
+  end)
+  a.block(resetAdvanced, 34)
+  adv:SetHeight(a.y)
+  local advHeight = a.y
+
   function page.Refresh()
-    scroll:SetContentHeight(contentHeight)
-    themeRow.control:SetValue(Theme:Name())
-    for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
-    windowRow.control:SetSelected(ui().window or "theme")
+    local open = Storage.db.global.appearanceAdvanced == true
+    expander:SetExpanded(open)
+    adv:SetShown(open)
+    local changed = Manager.AdvancedChanges(ui())
+    expander:SetHint(changed > 0 and (changed .. " changed") or "")
+    scroll:SetContentHeight(baseHeight + (open and advHeight or 0) + 10)
+
+    gallery:Refresh()
+    accentRow.control:SetSelected(ui().accentMode)
+    swatch:Refresh()
+    densityRow.control:SetSelected(ui().density)
+    scaleRow.control:SetValueSilent(ui().fontScale or 1)
+    intensityRow.control:SetSelected(ui().intensity)
+    for key, r in pairs(toggles) do r.control:SetChecked(ui()[key]) end
+    profileRow.control:SetValue(Storage.profileName)
+    local current = presetRow.control.value
+    presetRow.control:SetValue(current and Storage.profile.layoutPresets[current] and current or nil)
+
     controlsRow.control:SetSelected(ui().controls or "theme")
+    windowRow.control:SetSelected(ui().window or "theme")
     local art = ui().panelArt
     if art == false then artName:SetText("none")
     elseif type(art) == "table" then artName:SetText(ns.ArtBrowser.LabelFor(art) .. (ns.Media:ArtAvailable(art) and "" or "  (not on this client: theme default used)"))
@@ -858,16 +1156,8 @@ function Manager:CreateAppearancePage()
       local themeArt = Theme:PanelArt()
       artName:SetText("theme default" .. (themeArt and (": " .. ns.ArtBrowser.LabelFor(themeArt)) or " (none)"))
     end
-    accentRow.control:SetSelected(ui().accentMode)
-    swatch:Refresh()
-    densityRow.control:SetSelected(ui().density)
-    intensityRow.control:SetSelected(ui().intensity)
-    alphaRow.control:SetValueSilent(ui().alpha)
-    scaleRow.control:SetValueSilent(ui().fontScale or 1)
-    for key, r in pairs(toggles) do r.control:SetChecked(ui()[key]) end
-    profileRow.control:SetValue(Storage.profileName)
-    local current = presetRow.control.value
-    presetRow.control:SetValue(current and Storage.profile.layoutPresets[current] and current or nil)
+    alphaRow.control:SetValueSilent(ui().alpha or ADVANCED_DEFAULT_ALPHA)
+    for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
   end
   return page
 end
@@ -926,6 +1216,21 @@ end
 
 function Manager:ReportExtra()
   local lines = { "keystone: " .. ns.VERSION .. " (API " .. ns.API_VERSION .. "), flavor " .. ns.Compat.flavor .. (L().safeMode and ", SAFE MODE" or "") }
+  -- What the client has of the game's own frame art (decides how themes draw), checked live.
+  local function yes(v) return v and "yes" or "no" end
+  local util = NineSliceUtil
+  local layouts = {}
+  for _, name in ipairs({ "Dialog", "TooltipDefaultLayout", "ButtonFrameTemplateNoPortrait" }) do
+    layouts[#layouts + 1] = name .. " " .. yes(util and util.GetLayout and util.GetLayout(name))
+  end
+  local atlases = {}
+  for key, name in pairs(W.BAR_ART) do
+    atlases[#atlases + 1] = key .. " " .. yes(C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name))
+  end
+  table.sort(atlases)
+  lines[#lines + 1] = ("theme: %s, controls %s, window %s"):format(Theme:Name(), Theme:Controls(), Theme:WindowLayout("panel") or "plain")
+  lines[#lines + 1] = "layouts: " .. table.concat(layouts, ", ")
+  lines[#lines + 1] = "bar art: " .. table.concat(atlases, ", ")
   local plan = L().plan
   if plan then
     lines[#lines + 1] = "plan:"

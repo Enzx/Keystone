@@ -60,7 +60,7 @@ end
 local function backdropColors(o)
   local style = o._ksStyle
   local transparent = o._bg == "transparent"
-  if o._ksWindow then
+  if o._ksWindow or o._ksNoBackdrop then
     -- Blizzard window: its nine-slice draws the frame, the panel's art/fill draws the background.
     o:SetBackdropColor(0, 0, 0, 0)
     o:SetBackdropBorderColor(0, 0, 0, 0)
@@ -84,22 +84,38 @@ local function backdropColors(o)
   end
 end
 
+-- Border art is cut into corners and edges (8 pieces of edgeSize each). A frame smaller than two corners
+-- can't hold it: the side pieces get a negative length and stick out (seen on the XP bar). Such frames
+-- get a crisp 1 px border instead, re-checked whenever the frame changes size.
+function W.FitStyle(style, w, h)
+  if style.pixel or not w or not h or w <= 0 or h <= 0 then return style end
+  local need = 2 * (style.edgeSize or 1) + 2
+  if w >= need and h >= need then return style end
+  local fitted = {}
+  for k, v in pairs(style) do fitted[k] = v end
+  fitted.pixel, fitted.edgeFile, fitted.inset, fitted.tintBorder = true, WHITE, 1, true
+  return fitted
+end
+
+local function applyBackdrop(o)
+  o._ksStyle = W.FitStyle(Theme:FrameStyle(o._kind), o:GetWidth(), o:GetHeight())
+  o:SetBackdrop(backdropFor(o, o._ksStyle))
+  backdropColors(o)
+end
+
 function W.Backdrop(f, bg, border, bgAlpha, kind)
   f._bg, f._border, f._bgAlpha = bg, border, bgAlpha
   f._kind = kind or f._kind or "control"
   if not f._ksBackdropStyled then
     f._ksBackdropStyled = true
-    Theme:Style(f, function(o)
-      o._ksStyle = Theme:FrameStyle(o._kind)
-      o:SetBackdrop(backdropFor(o, o._ksStyle))
-      backdropColors(o)
+    Theme:Style(f, applyBackdrop)
+    f:HookScript("OnSizeChanged", function(self)
+      local style = self._ksStyle
+      local fitted = W.FitStyle(Theme:FrameStyle(self._kind), self:GetWidth(), self:GetHeight())
+      if style and fitted.pixel ~= style.pixel then applyBackdrop(self) end
     end)
   else
-    if kind and kind ~= f._ksStyleKind then
-      f._ksStyle = Theme:FrameStyle(f._kind)
-      f:SetBackdrop(backdropFor(f, f._ksStyle))
-    end
-    backdropColors(f)
+    if kind and kind ~= f._ksStyleKind then applyBackdrop(f) else backdropColors(f) end
   end
   f._ksStyleKind = f._kind
 end
@@ -148,7 +164,8 @@ function W.Tip(frame, title, text)
 end
 
 -- Panel -------------------------------------------------------------------------------------------
--- opts: name, title, width, height, strata, closable, movable, onMoved(frame), onClose, kind ("panel" | "toast")
+-- opts: name, title, width, height, strata, closable, movable, onMoved(frame), onClose, kind ("panel" | "toast"),
+--       bare (a frameless holder for an element with its own art, like the XP bar: no frame on textured themes)
 -- Titled panels can wear Blizzard's window (nine-slice frame with title bar, UIPanelCloseButton) when the
 -- theme or the user's "Window frame" setting asks for it and the client has the layout.
 function W.Panel(parent, opts)
@@ -171,12 +188,19 @@ function W.Panel(parent, opts)
   f._panelKind = kind
   W.Backdrop(f, "surface1", "borderSubtle", "panel", kind)
 
-  -- Window chrome -----------------------------------------------------------------------------------
-  -- Geometry of the Blizzard window this panel wears now, or nil for the theme's own frame.
+  -- Frame chrome ------------------------------------------------------------------------------------
+  -- The game's nine-slice layout this panel wears now (Blizzard window, Dialog, tooltip border) and its
+  -- geometry, or nil for a backdrop frame. titleBar layouts carry their own title bar and close button.
+  -- Bare panels hold an element that draws its own art (the XP bar): on textured themes they draw no
+  -- frame at all (dialog or tooltip art can't fit them, and the element brings its own); flat themes
+  -- keep their 1 px frame.
+  local function frameless()
+    return opts.bare and not Theme:FrameStyle(kind).pixel
+  end
   local function window()
-    if not titled or f._nineBroken then return nil end
-    local layout = Theme:WindowLayout(kind)
-    return layout and Theme.WINDOWS[layout], layout
+    if f._nineBroken or opts.bare then return nil end
+    local layout, geom = Theme:PanelLayout(kind, titled)
+    return geom, layout
   end
   -- Content insets: left, top (below any title bar for windows), right, bottom.
   local function insets()
@@ -196,6 +220,9 @@ function W.Panel(parent, opts)
     if f.nineLayout ~= layout then
       if not pcall(NineSliceUtil.ApplyLayoutByName, f.nine, layout) then f._nineBroken = true return false end
       f.nineLayout = layout
+      -- Keystone draws the background itself (art, tiled texture or color), so a layout's own center
+      -- (the tooltip's) stays hidden, as Mappy does with the tooltip border.
+      if f.nine.Center then f.nine.Center:Hide() end
     end
     return true
   end
@@ -209,12 +236,14 @@ function W.Panel(parent, opts)
       f.nine:SetFrameLevel(f:GetFrameLevel())
     end
     o._ksWindow = w
+    o._ksNoBackdrop = frameless()
     if o._ksStyle then backdropColors(o) end
   end)
-  Theme:Style(shadow, function(o) o:SetShown(Theme:Chrome("shadow") and window() == nil) end)
+  Theme:Style(shadow, function(o) o:SetShown(Theme:Chrome("shadow") and window() == nil and not frameless()) end)
 
-  -- Background inside the frame: panel art (quest log paper, parchment, spellbook pages), or a plain fill
-  -- when a Blizzard window has no art (its nine-slice has no center).
+  -- Background inside the frame: panel art (quest log paper, parchment, spellbook pages), or a fill when a
+  -- nine-slice layout draws the frame (they have no background of their own): the theme's tiled
+  -- background texture (dialog marble) or its panel color.
   local fill = f:CreateTexture(nil, "BACKGROUND", nil, 6)
   local art = f:CreateTexture(nil, "BACKGROUND", nil, 7)
   f.art, f.fill = art, fill
@@ -225,14 +254,22 @@ function W.Panel(parent, opts)
       tex:SetPoint("TOPLEFT", l, -t)
       tex:SetPoint("BOTTOMRIGHT", -r, b)
     end
-    local spec = kind == "panel" and Theme:PanelArt()
+    local spec = kind == "panel" and not opts.bare and Theme:PanelArt()
     local shown = spec and Media:ApplyArt(o, spec) or false
     if shown then
       o:SetVertexColor(1, 1, 1)
       o:SetAlpha(Theme:UI().alpha or 0.94)
     end
     o:SetShown(shown)
-    fill:SetColorTexture(Theme:C("surface1", "panel"))
+    local fs = Theme:FrameStyle(kind)
+    if fs.tintBg or fs.bgFile == WHITE then
+      fill:SetColorTexture(Theme:C("surface1", "panel"))
+    else
+      fill:SetTexture(fs.bgFile, "REPEAT", "REPEAT")
+      fill:SetHorizTile(true)
+      fill:SetVertTile(true)
+      fill:SetVertexColor(1, 1, 1, Theme:UI().alpha or 0.94)
+    end
     fill:SetShown(window() ~= nil and not shown)
     if f._ksArt ~= shown then
       f._ksArt = shown
@@ -268,7 +305,7 @@ function W.Panel(parent, opts)
       local w = window()
       h:ClearAllPoints()
       title:ClearAllPoints()
-      if w then
+      if w and w.titleBar then
         -- Blizzard window: the title sits centered in the nine-slice's title bar.
         h:SetPoint("TOPLEFT", w.l, 0)
         h:SetPoint("TOPRIGHT", -(w.r + 22), 0)
@@ -280,8 +317,8 @@ function W.Panel(parent, opts)
         title:SetPoint("RIGHT", h, "RIGHT", 0, -1)
         title:SetJustifyH("CENTER")
       else
-        -- Textured frames (dialog borders) need the title bar inside their art.
-        local inset = Theme:FrameInset(kind)
+        -- Textured frames (dialog borders, nine-slice layouts) need the title bar inside their art.
+        local inset = w and w.t or Theme:FrameInset(kind)
         local filled, showGem = Theme:Chrome("header"), Theme:Chrome("gem")
         h:SetPoint("TOPLEFT", inset, -inset)
         h:SetPoint("TOPRIGHT", -inset, -inset)
@@ -301,7 +338,8 @@ function W.Panel(parent, opts)
       end
       if opts.closable then
         -- Blizzard's close button with Blizzard's window; ours otherwise.
-        if w and not f.blizzardClose and not f._noBlizzardClose then
+        local bar = w and w.titleBar and w or nil
+        if bar and not f.blizzardClose and not f._noBlizzardClose then
           local ok, b = pcall(CreateFrame, "Button", nil, f, "UIPanelCloseButton")
           if ok and b then
             b:SetScript("OnClick", close)
@@ -310,10 +348,10 @@ function W.Panel(parent, opts)
             f._noBlizzardClose = true
           end
         end
-        local blizzard = w and f.blizzardClose
+        local blizzard = bar and f.blizzardClose
         if blizzard then
           blizzard:ClearAllPoints()
-          blizzard:SetPoint("TOPRIGHT", w.closeX, w.closeY)
+          blizzard:SetPoint("TOPRIGHT", bar.closeX, bar.closeY)
           blizzard:SetFrameLevel(f:GetFrameLevel() + 20)
         end
         if f.blizzardClose then f.blizzardClose:SetShown(blizzard and true or false) end
@@ -339,12 +377,12 @@ function W.Panel(parent, opts)
     local pad = Theme:M("pad")
     local w = window()
     b:ClearAllPoints()
-    if w then
+    if w and w.titleBar then
       b:SetPoint("TOPLEFT", f, "TOPLEFT", w.l + pad, -(w.t + pad))
       b:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -(w.r + pad), w.b + pad)
       return
     end
-    local inset = Theme:FrameInset(kind)
+    local inset = w and w.l or Theme:FrameInset(kind)
     local edge = pad + inset - 1
     if f.head then
       b:SetPoint("TOPLEFT", f.head, "BOTTOMLEFT", pad - 1, -pad)
@@ -941,19 +979,62 @@ function W.Dropdown(parent, getItems, onSelect)
 end
 
 -- Status bar ------------------------------------------------------------------------------------------------------
+-- Blizzard look (classic themes): the game's own status bar art, drawn as Bartender4 draws it and as
+-- XPForever's Classic style uses it on this client. The fill stays a solid color (Blizzard's fill texture
+-- leaves a dark, growing gap at the start), 3 px in from the frame's pointed ends.
+W.BAR_ART = {
+  frame = "UI-HUD-ExperienceBar-Frame",
+  background = "UI-HUD-ExperienceBar-Background",
+  prediction = "UI-HUD-ExperienceBar-Fill-Prediction",
+  divider = "ui-hud-experiencebar-divider",
+}
+-- WoW: Forever's bar (as Bartender4 measures it): 17 px tall, 20 segments, 3 x 10 px dividers. The solid
+-- fill sits in the dark track between the rails (about a fifth of the height each) and 3 px in from the
+-- pointed ends; everything scales with the bar's height.
+local BAR_ART_HEIGHT, BAR_SEGMENTS, BAR_END_INSET, BAR_RAIL = 17, 20, 3, 0.2
+local DIVIDER_W, DIVIDER_H = 3, 10
+
 function W.StatusBar(parent)
   local holder = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   W.Backdrop(holder, "surface0", "borderSubtle", nil, "bar")
   local bar = CreateFrame("StatusBar", nil, holder)
-  Theme:Style(bar, function(o)
-    local i = Theme:FrameInset("bar") -- inside the bar frame's art (1 px for flat themes)
-    o:ClearAllPoints()
-    o:SetPoint("TOPLEFT", i, -i)
-    o:SetPoint("BOTTOMRIGHT", -i, i)
-  end)
   bar:SetMinMaxValues(0, 1)
   bar:SetValue(0)
-  Theme:Style(bar, function(o) o:SetStatusBarTexture(Theme:Texture("statusbar")) end)
+  local artBg = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
+  artBg:SetAllPoints()
+  -- The frame art goes over the fill: on a child frame above the bar.
+  local over = CreateFrame("Frame", nil, holder)
+  over:SetAllPoints()
+  local artFrame = over:CreateTexture(nil, "OVERLAY")
+  artFrame:SetAllPoints()
+  local dividers = {}
+  -- Places the fill and the segment dividers for the bar's current size (Blizzard look only).
+  local function layoutArt()
+    if not holder.blizzardOn then return end
+    local w, h = holder:GetWidth(), holder:GetHeight()
+    if not w or w <= 0 or not h or h <= 0 then return end
+    local rail = math.floor(h * BAR_RAIL + 0.5)
+    bar:ClearAllPoints()
+    bar:SetPoint("TOPLEFT", BAR_END_INSET, -rail)
+    bar:SetPoint("BOTTOMRIGHT", -BAR_END_INSET, rail)
+    local showDividers = hasAtlas(W.BAR_ART.divider)
+    local scale = h / BAR_ART_HEIGHT
+    for i = 1, BAR_SEGMENTS - 1 do
+      local d = dividers[i]
+      if not d and showDividers then
+        d = over:CreateTexture(nil, "OVERLAY", nil, 1)
+        d:SetAtlas(W.BAR_ART.divider)
+        dividers[i] = d
+      end
+      if d then
+        d:SetSize(math.max(1, DIVIDER_W * scale), math.max(1, DIVIDER_H * scale))
+        d:ClearAllPoints()
+        d:SetPoint("CENTER", holder, "LEFT", w * i / BAR_SEGMENTS, 0)
+        d:SetShown(showDividers)
+      end
+    end
+  end
+  holder:HookScript("OnSizeChanged", layoutArt)
   local gloss = bar:CreateTexture(nil, "OVERLAY")
   gloss:SetPoint("TOPLEFT", bar:GetStatusBarTexture(), "TOPLEFT")
   gloss:SetPoint("BOTTOMRIGHT", bar:GetStatusBarTexture(), "RIGHT")
@@ -964,15 +1045,47 @@ function W.StatusBar(parent)
   spark:SetPoint("TOP", bar:GetStatusBarTexture(), "TOPRIGHT")
   spark:SetPoint("BOTTOM", bar:GetStatusBarTexture(), "BOTTOMRIGHT")
   holder.bar, holder.spark = bar, spark
+
+  -- True when bars wear Blizzard's art now (theme asks for it and the client has it).
+  function holder:BlizzardLook()
+    return Theme:FrameStyle("bar").look == "blizzard" and hasAtlas(W.BAR_ART.frame) and hasAtlas(W.BAR_ART.background)
+  end
+
+  -- Runs after the backdrop's own style (same object, registered later).
+  Theme:Style(holder, function(o)
+    local blizzard = o:BlizzardLook()
+    o.blizzardOn = blizzard
+    o._ksNoBackdrop = blizzard
+    for _, d in pairs(dividers) do d:SetShown(blizzard) end
+    if o._ksStyle then backdropColors(o) end
+    artBg:SetShown(blizzard)
+    artFrame:SetShown(blizzard)
+    gloss:SetShown(not blizzard)
+    bar:ClearAllPoints()
+    if blizzard then
+      artBg:SetAtlas(W.BAR_ART.background)
+      artFrame:SetAtlas(W.BAR_ART.frame)
+      over:SetFrameLevel(bar:GetFrameLevel() + 2)
+      bar:SetPoint("TOPLEFT", BAR_END_INSET, 0)
+      bar:SetPoint("BOTTOMRIGHT", -BAR_END_INSET, 0)
+      bar:SetStatusBarTexture(WHITE)
+      layoutArt()
+    else
+      local i = Theme:FrameInset("bar") -- inside the bar frame's border (1 px for flat themes)
+      bar:SetPoint("TOPLEFT", i, -i)
+      bar:SetPoint("BOTTOMRIGHT", -i, i)
+      bar:SetStatusBarTexture(Theme:Texture("statusbar"))
+    end
+    if o.colorToken then bar:SetStatusBarColor(Theme:C(o.colorToken)) elseif o.color then bar:SetStatusBarColor(unpack(o.color)) end
+  end)
   holder.colorToken = "accent"
-  function holder:SetColorToken(token) self.colorToken = token bar:SetStatusBarColor(Theme:C(token)) end
-  function holder:SetColor(r, g, b) self.colorToken = nil bar:SetStatusBarColor(r, g, b) end
+  function holder:SetColorToken(token) self.colorToken, self.color = token, nil bar:SetStatusBarColor(Theme:C(token)) end
+  function holder:SetColor(r, g, b) self.colorToken, self.color = nil, { r, g, b } bar:SetStatusBarColor(r, g, b) end
   function holder:SetSmooth(value, duration)
     local from = bar:GetValue()
     Anim:Tween(bar, from, value, duration or Theme:Motion("slow"), function(v) bar:SetValue(v) end)
   end
   function holder:SetValueNow(value) Anim:Stop(bar) bar:SetValue(value) end
-  Theme:Style(holder, function(o) if o.colorToken then bar:SetStatusBarColor(Theme:C(o.colorToken)) end end)
   return holder
 end
 
@@ -1011,6 +1124,44 @@ function W.Section(parent, text)
   function h:SetText(t) self.title:SetText(t or "") end
   h:SetText(text)
   return h
+end
+
+-- Expander: a section header that opens and closes the content under it. onToggle(expanded).
+function W.Expander(parent, text, onToggle)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetHeight(26)
+  local arrow = b:CreateTexture(nil, "ARTWORK")
+  arrow:SetTexture(Media.ARROW)
+  arrow:SetSize(14, 14)
+  arrow:SetPoint("LEFT", 0, 0)
+  arrow:SetDesaturated(true)
+  local section = W.Section(b, text)
+  section:SetPoint("LEFT", arrow, "RIGHT", 4, 0)
+  section:SetPoint("RIGHT", b, "RIGHT", 0, 0)
+  local hint = W.Text(b, "small", "textMuted")
+  hint:SetPoint("RIGHT", b, "RIGHT", 0, 0)
+  b.arrow, b.section, b.hint = arrow, section, hint
+  Theme:Style(arrow, function(o) o:SetVertexColor(Theme:C("text2")) end)
+  function b:SetExpanded(on)
+    self.expanded = on and true or false
+    -- The chat expand arrow points right (the dropdown turns it -90 degrees to point down): right when
+    -- closed, down when open.
+    arrow:SetRotation(self.expanded and -math.pi / 2 or 0)
+  end
+  function b:SetText(t) section:SetText(t) end
+  -- Short note at the right edge (e.g. "3 changed"); the divider line stops before it.
+  function b:SetHint(t)
+    hint:SetText(t or "")
+    section.line:ClearAllPoints()
+    section.line:SetPoint("LEFT", section.title, "RIGHT", 10, 0)
+    section.line:SetPoint("RIGHT", hint, "LEFT", (t and t ~= "") and -10 or 0, 0)
+  end
+  b:SetScript("OnClick", function(self)
+    self:SetExpanded(not self.expanded)
+    if onToggle then onToggle(self.expanded) end
+  end)
+  b:SetExpanded(false)
+  return b
 end
 
 -- Category list (the options window's left column): items = { {value, text} }, onSelect(value).

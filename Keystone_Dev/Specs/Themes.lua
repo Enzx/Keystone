@@ -193,3 +193,74 @@ KeystoneSpec("Themes: Blizzard controls by theme or choice, fixed for the sessio
   Th.controlsLatched = saved
   T.eq(ns.Share.Sanitize({ appearance = { ui = { controls = "fancy" } } }).appearance.ui.controls, nil)
 end)
+
+KeystoneSpec("Themes: gallery order and previews describe themes as they ship", function(T, ns)
+  ensureMedia(ns)
+  local Th = ns.Theme
+  local g = Th:Gallery()
+  T.eq({ g[1], g[4], g[#Th.ORDER] }, { "Modern Dark", "Blizzard", "Parchment" })
+  T.eq(#g, #ns.Util.SortedKeys(Th.themes), "every registered theme appears once")
+  for _, name in ipairs(g) do T.ok(Th.BLURBS[name], name .. " has a description") end
+
+  local none = function() return false end
+  withUI(ns, { theme = "Modern Dark", panelBorder = "Blizzard Tooltip", accent = "FF0000", accentMode = "custom" }, function()
+    local d = Th:Describe("Blizzard", none, function() return true end)
+    T.eq(d.frame.edgeFile, "Interface\\DialogFrame\\UI-DialogBox-Border", "the theme's frame, not the user's override")
+    T.eq(d.hex("accent"), "FFD100", "the theme's accent, not the user's")
+    T.eq(d.hex("title"), "FFD100")
+    T.eq({ d.window, d.art, d.chrome.header }, { nil, nil, false })
+    local q = Th:Describe("Quest Log", function(s) return s.atlas == "QuestLog-main-background" end, function() return true end)
+    T.eq(q.window, "ButtonFrameTemplateNoPortrait")
+    T.eq(q.art, { atlas = "QuestLog-main-background" })
+    T.eq(Th:Describe("Quest Log", none, function() return false end).window, nil, "no layout on the client: no window")
+    local m = Th:Describe("Modern Dark", none, none)
+    T.eq({ m.frame.pixel, m.chrome.header, m.chrome.gem }, { true, true, true })
+  end)
+end)
+
+KeystoneSpec("Themes: nine-slice layouts first, backdrop art only where it fits", function(T, ns)
+  ensureMedia(ns)
+  local Th = ns.Theme
+  local yes, no = function() return true end, function() return false end
+  withUI(ns, { theme = "Blizzard" }, function()
+    T.eq(Th:FrameStyle("panel", nil, nil, yes).layout, "Dialog")
+    T.eq(Th:FrameStyle("panel", nil, nil, no).layout, nil, "client without the layout: backdrop fallback")
+    T.eq(Th:FrameStyle("toast", nil, nil, yes).layout, "TooltipDefaultLayout")
+    T.eq(Th:FrameStyle("bar").pixel, true, "bars are too small for border art")
+    T.eq(Th:FrameStyle("control").pixel, true)
+    T.eq({ Th:PanelLayout("panel", true, yes) }, { "Dialog", Th.WINDOWS.Dialog })
+    T.eq(Th:PanelLayout("control", true, yes), nil)
+  end)
+  withUI(ns, { theme = "Blizzard", panelBorder = "Blizzard Tooltip" }, function()
+    T.eq(Th:FrameStyle("panel", nil, nil, yes).layout, nil, "a chosen border replaces the layout")
+  end)
+  withUI(ns, { theme = "Quest Log" }, function()
+    T.eq(Th:PanelLayout("panel", true, yes), "ButtonFrameTemplateNoPortrait", "titled: the Blizzard window")
+    T.eq(Th:PanelLayout("panel", false, yes), "Dialog", "untitled: the theme's layout")
+    T.ok(Th.WINDOWS.ButtonFrameTemplateNoPortrait.titleBar and not Th.WINDOWS.Dialog.titleBar)
+  end)
+  withUI(ns, { theme = "Modern Dark" }, function()
+    T.eq(Th:PanelLayout("panel", true, yes), nil, "flat themes draw their own 1 px frame")
+  end)
+end)
+
+KeystoneSpec("Themes: border art falls back to 1 px on frames smaller than its corners", function(T, ns)
+  local fit = ns.Widgets and ns.Widgets.FitStyle
+  if not fit then return end -- Widgets only loads in-game
+  local tooltip = { edgeSize = 16, inset = 4, edgeFile = "x", bgFile = "y", tintBorder = false }
+  T.eq(fit(tooltip, 400, 26).pixel, true, "a 26 px tall bar can't hold two 16 px corners")
+  T.eq(fit(tooltip, 400, 26).tintBorder, true, "the 1 px border takes the theme's border color")
+  T.ok(fit(tooltip, 400, 40) == tooltip, "big enough: unchanged")
+  T.ok(fit(tooltip, 0, 0) == tooltip, "not laid out yet: decided on the next size change")
+end)
+
+KeystoneSpec("Themes: bars wear Blizzard's bar art on the classic themes", function(T, ns)
+  ensureMedia(ns)
+  for _, name in ipairs({ "Blizzard", "Blizzard Dark", "Tooltip", "Quest Log", "Professions", "Parchment" }) do
+    withUI(ns, { theme = name }, function() T.eq(ns.Theme:FrameStyle("bar").look, "blizzard", name) end)
+  end
+  for _, name in ipairs({ "Modern Dark", "Graphite", "High Contrast" }) do
+    withUI(ns, { theme = name }, function() T.eq(ns.Theme:FrameStyle("bar").look, nil, name) end)
+  end
+  T.eq(ns.Widgets.BAR_ART.frame, "UI-HUD-ExperienceBar-Frame")
+end)

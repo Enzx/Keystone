@@ -78,10 +78,13 @@ Theme.themes["Blizzard"] = {
   },
   texture = { statusbar = "Blizzard" },
   frame = {
-    panel = { bg = "Blizzard Dialog Background", border = "Blizzard Dialog", edge = 32, inset = 11, tile = true, tileSize = 32, tintBg = false, tintBorder = false },
-    toast = { bg = "Blizzard Tooltip", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
-    control = { bg = "Solid", border = "Blizzard Tooltip", edge = 10, inset = 2 },
-    bar = { bg = "Solid", border = "Blizzard Tooltip", edge = 8, inset = 2 },
+    -- layout: the game's nine-slice layout (drawn as the game draws it); the backdrop fields are the
+    -- fallback for clients without it. Controls and bars are too small for border art: 1 px borders.
+    panel = { layout = "Dialog", bg = "Blizzard Dialog Background", border = "Blizzard Dialog", edge = 32, inset = 11, tile = true, tileSize = 32, tintBg = false, tintBorder = false },
+    toast = { layout = "TooltipDefaultLayout", bg = "Blizzard Tooltip", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
+    control = { bg = "Solid", border = "Solid", pixel = true },
+    -- look: bars draw the game's own status bar art (UI-HUD-ExperienceBar-*) instead of a border.
+    bar = { bg = "Solid", border = "Solid", pixel = true, look = "blizzard" },
   },
   chrome = { header = false, gem = false, shadow = false },
 }
@@ -93,7 +96,7 @@ Theme.themes["Blizzard Dark"] = {
     borderSubtle = "4A4A52", borderStrong = "7A7A84", text2 = "D0D0D6", textMuted = "8A8A94",
   },
   frame = {
-    panel = { bg = "Blizzard Dialog Background Dark", border = "Blizzard Tooltip", edge = 16, inset = 4, tile = true, tileSize = 32, tintBg = false, tintBorder = false },
+    panel = { layout = "TooltipDefaultLayout", bg = "Blizzard Dialog Background Dark", border = "Blizzard Tooltip", edge = 16, inset = 4, tile = true, tileSize = 32, tintBg = false, tintBorder = false },
   },
 }
 
@@ -105,7 +108,7 @@ Theme.themes["Tooltip"] = {
     borderSubtle = "4A4A70", borderStrong = "8080A8", text2 = "D2D2E6", textMuted = "8C8CA8", title = "FFFFFF",
   },
   frame = {
-    panel = { bg = "Blizzard Tooltip", border = "Blizzard Tooltip", edge = 16, inset = 5, tintBorder = false },
+    panel = { layout = "TooltipDefaultLayout", bg = "Blizzard Tooltip", border = "Blizzard Tooltip", edge = 16, inset = 5, tintBorder = false },
   },
 }
 
@@ -117,7 +120,7 @@ Theme.themes["Quest Log"] = {
     borderSubtle = "5A4630", borderStrong = "8A6E48", text2 = "E3D3B0", textMuted = "A8916C",
   },
   frame = {
-    panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
+    panel = { layout = "Dialog", bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
       art = { { atlas = "QuestLog-main-background" }, { file = "Interface\\FrameGeneral\\UI-Background-Rock" } },
       window = "ButtonFrameTemplateNoPortrait" },
   },
@@ -128,7 +131,7 @@ Theme.themes["Quest Log"] = {
 Theme.themes["Professions"] = {
   inherits = "Quest Log",
   frame = {
-    panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
+    panel = { layout = "Dialog", bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
       art = { { atlas = "Professions-Background-Overview" }, { atlas = "Profession-Background-Overview" },
               { atlas = "Professions-background-summarylist" }, { atlas = "QuestLog-main-background" } },
       window = "ButtonFrameTemplateNoPortrait" },
@@ -151,12 +154,26 @@ Theme.themes["Parchment"] = {
     title = { face = "Morpheus", size = 17 },
   },
   frame = {
-    panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
+    panel = { layout = "Dialog", bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
       art = { { atlas = "questbg-parchment" }, { atlas = "QuestDetailsBackgrounds" },
               { file = "Interface\\QuestFrame\\QuestBG" }, { file = "Interface\\Spellbook\\Spellbook-Page-1" } },
       window = "ButtonFrameTemplateNoPortrait" },
-    toast = { bg = "Solid", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
+    toast = { layout = "TooltipDefaultLayout", bg = "Solid", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
   },
+}
+
+-- Gallery: order and one-line descriptions. Themes registered later (plugins) follow alphabetically.
+Theme.ORDER = { "Modern Dark", "Graphite", "High Contrast", "Blizzard", "Blizzard Dark", "Tooltip", "Quest Log", "Professions", "Parchment" }
+Theme.BLURBS = {
+  ["Modern Dark"] = "Flat and dark, blue accent",
+  ["Graphite"] = "Neutral greys, amber accent",
+  ["High Contrast"] = "Strongest text and borders",
+  ["Blizzard"] = "Dialog border, gold titles",
+  ["Blizzard Dark"] = "Dark dialog, silver border",
+  ["Tooltip"] = "The game's tooltip look",
+  ["Quest Log"] = "Quest log paper, Blizzard window",
+  ["Professions"] = "Profession window art",
+  ["Parchment"] = "Light pages, ink text",
 }
 
 local COLORBLIND = { success = "5CA8FF", warning = "FFD166", danger = "FF9F1C" }
@@ -168,6 +185,18 @@ end
 
 function Theme:List() return Util.SortedKeys(self.themes) end
 
+-- Themes in gallery order: the built-in order first, then any others alphabetically.
+function Theme:Gallery()
+  local out, seen = {}, {}
+  for _, name in ipairs(self.ORDER) do
+    if self.themes[name] then out[#out + 1], seen[name] = name, true end
+  end
+  for _, name in ipairs(Util.SortedKeys(self.themes)) do
+    if not seen[name] then out[#out + 1] = name end
+  end
+  return out
+end
+
 local function lookup(themeName, section, key, depth)
   local t = Theme.themes[themeName]
   if not t or (depth or 0) > 8 then return nil end
@@ -175,6 +204,12 @@ local function lookup(themeName, section, key, depth)
   if s and s[key] ~= nil then return s[key] end
   if t.inherits then return lookup(t.inherits, section, key, (depth or 0) + 1) end
   return nil
+end
+
+-- Whether the client has a nine-slice layout (the game's own frames: Dialog, tooltip border, window).
+local function clientHasLayout(name)
+  local util = NineSliceUtil
+  return util ~= nil and util.GetLayout ~= nil and util.GetLayout(name) ~= nil
 end
 
 function Theme:UI() return ns.Storage.profile and ns.Storage.profile.ui or ns.Storage.PROFILE_DEFAULTS.ui end
@@ -245,20 +280,22 @@ local PIXEL = { bg = "Solid", border = "Solid", pixel = true }
 
 -- Resolved style for a frame kind: { bgFile, edgeFile, edgeSize, inset, tile, tileSize, tintBg, tintBorder, pixel }.
 -- Panels and toasts take the user's background/border overrides (LibSharedMedia names).
-function Theme:FrameStyle(kind)
+-- themeName: resolve for another theme (previews); ui = false: ignore the user's overrides.
+-- has(layout) checks the client for nine-slice layouts (defaults to NineSliceUtil).
+function Theme:FrameStyle(kind, themeName, ui, has)
   local s
   if kind ~= "flat" then
     local k, seen = kind or "control", 0
     while k and not s and seen < 4 do
-      s = lookup(self:Name(), "frame", k)
+      s = lookup(themeName or self:Name(), "frame", k)
       k, seen = FRAME_FALLBACK[k], seen + 1
     end
   end
   s = s or PIXEL
-  local ui = self:UI()
+  if ui == nil then ui = self:UI() end
   local bg, border = s.bg, s.border
   local overridden = false
-  if kind == "panel" or kind == "toast" then
+  if ui and (kind == "panel" or kind == "toast") then
     if ui.panelBackground and ui.panelBackground ~= "" then bg, overridden = ui.panelBackground, true end
     if ui.panelBorder and ui.panelBorder ~= "" then border, overridden = ui.panelBorder, true end
   end
@@ -271,7 +308,11 @@ function Theme:FrameStyle(kind)
     -- A chosen border texture needs room: thin styles get a standard 16 px edge, "Solid" stays 1 px.
     if edgeFile == Media.WHITE then edge, pixel = 1, true else edge = math.max(edge, 12) end
   end
+  -- The game's layout when the client has it and the user didn't choose their own background or border.
+  local layout = s.layout
+  if overridden or not (layout and Theme.WINDOWS[layout] and (has or clientHasLayout)(layout)) then layout = nil end
   return {
+    layout = layout, look = s.look,
     bgFile = bgFile, edgeFile = edgeFile, pixel = pixel, edgeSize = edge,
     inset = pixel and 1 or (s.inset or math.floor(edge / 3)),
     tile = s.tile or (overridden and bgFile ~= Media.WHITE) or false, tileSize = s.tileSize or 32,
@@ -295,9 +336,15 @@ end
 -- Titled panels can wear Blizzard's own window: the nine-slice layout ButtonFrameTemplateNoPortrait (metal frame
 -- with a title bar; bronze on WoW: Forever) and UIPanelCloseButton, as OpenMap does on this client. Geometry is
 -- that layout's: a 21 px title bar, content 6 px in from the left, 2 from the right, 3 from the bottom.
+-- Nine-slice layouts Keystone draws with, and where content goes inside each (insets as the addons on this
+-- client use them: OpenMap for the window, Chattynator for Dialog, Mappy for the tooltip border).
+-- titleBar: the layout has its own title bar (title centered in it, Blizzard close button).
 Theme.WINDOWS = {
-  ButtonFrameTemplateNoPortrait = { l = 6, t = 21, r = 2, b = 3, closeX = 1, closeY = 0 },
+  ButtonFrameTemplateNoPortrait = { l = 6, t = 21, r = 2, b = 3, closeX = 1, closeY = 0, titleBar = true },
+  Dialog = { l = 11, t = 11, r = 11, b = 11 },
+  TooltipDefaultLayout = { l = 4, t = 4, r = 4, b = 4 },
 }
+
 
 -- Layout name for a panel kind, or nil. ui.window: nil = the theme's choice, "blizzard", "plain".
 -- has(layout) checks the client (defaults to NineSliceUtil.GetLayout).
@@ -312,12 +359,48 @@ function Theme:WindowLayout(kind, has)
     layout = style and style.window
   end
   if not layout or not Theme.WINDOWS[layout] then return nil end
-  has = has or function(name)
-    local util = NineSliceUtil
-    return util ~= nil and util.GetLayout ~= nil and util.GetLayout(name) ~= nil
-  end
-  if not has(layout) then return nil end
+  if not (has or clientHasLayout)(layout) then return nil end
   return layout
+end
+
+-- The nine-slice layout a panel wears and its geometry, or nil for a backdrop frame. Titled panels may wear
+-- the Blizzard window (title bar); any panel or toast may wear its theme's layout (Dialog, tooltip border).
+function Theme:PanelLayout(kind, titled, has)
+  if titled then
+    local w = self:WindowLayout(kind, has)
+    if w then return w, self.WINDOWS[w] end
+  end
+  if kind ~= "panel" and kind ~= "toast" then return nil end
+  local layout = self:FrameStyle(kind, nil, nil, has).layout
+  if layout then return layout, self.WINDOWS[layout] end
+  return nil
+end
+
+-- Everything a preview card needs to draw a theme as it ships (the user's overrides left out).
+-- available(artSpec) and hasLayout(name) default to the client checks; specs pass their own.
+function Theme:Describe(name, available, hasLayout)
+  available = available or function(spec) return ns.Media:ArtAvailable(spec) end
+  hasLayout = hasLayout or clientHasLayout
+  local function hex(token) return lookup(name, "color", token) or lookup("Modern Dark", "color", token) or "FF00FF" end
+  local panel = lookup(name, "frame", "panel")
+  local art
+  for _, spec in ipairs(panel and panel.art or {}) do
+    if available(spec) then art = spec break end
+  end
+  local window = panel and panel.window
+  if window and not (self.WINDOWS[window] and hasLayout(window)) then window = nil end
+  local title = lookup(name, "font", "title") or lookup("Modern Dark", "font", "title")
+  local body = lookup(name, "font", "body") or lookup("Modern Dark", "font", "body")
+  local Media = ns.Media
+  return {
+    name = name, blurb = self.BLURBS[name] or "",
+    hex = hex,
+    frame = self:FrameStyle("panel", name, false, hasLayout),
+    window = window, art = art,
+    titleFace = title.face, titleSize = title.size, bodyFace = body.face,
+    statusbar = Media:Fetch("statusbar", lookup(name, "texture", "statusbar") or "Keystone Flat") or Media.WHITE,
+    chrome = { header = lookup(name, "chrome", "header") ~= false, gem = lookup(name, "chrome", "gem") ~= false },
+  }
 end
 
 -- "light" for themes with light surfaces and dark text (Parchment); "dark" otherwise.
