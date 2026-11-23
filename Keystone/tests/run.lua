@@ -30,7 +30,11 @@ for _, f in ipairs({
   "Keystone_Dev/Specs/Visibility.lua",
   "Keystone_Dev/Specs/Share.lua",
   "Keystone_Dev/Specs/Skins.lua",
+  "Keystone_Dev/Specs/Docking.lua",
+  "Keystone/tests/specs/Analyze.lua", -- offline-only (the analyzer runs outside the game)
 }) do assert(loadfile(root .. f))() end
+
+ns.Analyze = assert(loadfile(root .. "Keystone/tools/analyze.lua"))()
 
 local passed, failed, failures, asserts = KeystoneDevRunner.Run(ns, false)
 for _, f in ipairs(failures) do print("FAIL " .. f) end

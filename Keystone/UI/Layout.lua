@@ -211,6 +211,11 @@ function Layout:CreatePanel(ctx, id, spec)
   self:CreateMover(p)
   if spec.build then ns.Guard:Try(ctx, "build", spec.build, f, ctx) end
   self:ApplyPosition(p)
+  -- Panels docked to this one that were created first fell back to the screen: anchor them now.
+  for otherId, o in pairs(self.panels) do
+    local pos = Storage.profile.layout[otherId]
+    if otherId ~= id and pos and pos.rel == id then self:ApplyPosition(o) end
+  end
   self:Evaluate(p)
   f:HookScript("OnEnter", function() Layout:Wake(id) end)
   return f
@@ -300,6 +305,126 @@ function Layout:DeletePreset(name)
   return true
 end
 
+-- Docking (pure part) ----------------------------------------------------------------------------------------------
+-- Dropping a panel next to another panel's edge attaches it there: its position is saved relative to that
+-- panel, so moving the parent moves the docked panel too. Rects are { l, r, t, b } in UIParent units (y up).
+Layout.DOCK_DIST = 12
+
+-- True when `target` is `id` or is (directly or through others) anchored to `id`.
+function Layout.AnchoredTo(layout, target, id)
+  local cur = target
+  for _ = 1, 16 do
+    if cur == id then return true end
+    local pos = layout[cur]
+    cur = pos and pos.rel
+    if not cur or cur == "UIParent" then return false end
+  end
+  return true -- too long a chain: treat as a cycle
+end
+
+-- c: rect of the dragged panel; others: { id = rect }; scale: dragged panel's scale relative to UIParent.
+-- Returns a position record { point, rel, relPoint, x, y } plus `side` for the hint, or nil.
+function Layout.DockCandidate(c, others, scale, dist)
+  dist = dist or Layout.DOCK_DIST
+  scale = scale or 1
+  local best
+  local function near(v) return math.abs(v) <= dist end
+  local function consider(cand)
+    if cand.gap <= dist and (not best or cand.gap < best.gap) then best = cand end
+  end
+  for _, id in ipairs(Util.SortedKeys(others)) do
+    local o = others[id]
+    if math.min(c.r, o.r) - math.max(c.l, o.l) > 0 then -- overlapping horizontally: dock above or below
+      local alignRight = not near(c.l - o.l) and near(c.r - o.r)
+      for _, s in ipairs({ { side = "below", gap = math.abs(c.t - o.b), v = "TOP", rv = "BOTTOM" },
+                           { side = "above", gap = math.abs(c.b - o.t), v = "BOTTOM", rv = "TOP" } }) do
+        if alignRight then
+          consider({ gap = s.gap, rel = id, side = s.side, point = s.v .. "RIGHT", relPoint = s.rv .. "RIGHT", x = 0, y = 0 })
+        else
+          consider({ gap = s.gap, rel = id, side = s.side, point = s.v .. "LEFT", relPoint = s.rv .. "LEFT",
+            x = near(c.l - o.l) and 0 or (c.l - o.l), y = 0 })
+        end
+      end
+    end
+    if math.min(c.t, o.t) - math.max(c.b, o.b) > 0 then -- overlapping vertically: dock left or right
+      local y = near(c.t - o.t) and 0 or (c.t - o.t)
+      consider({ gap = math.abs(c.l - o.r), rel = id, side = "right", point = "TOPLEFT", relPoint = "TOPRIGHT", x = 0, y = y })
+      consider({ gap = math.abs(c.r - o.l), rel = id, side = "left", point = "TOPRIGHT", relPoint = "TOPLEFT", x = 0, y = y })
+    end
+  end
+  if not best then return nil end
+  return {
+    point = best.point, rel = best.rel, relPoint = best.relPoint, side = best.side,
+    x = Util.Round(best.x / scale, 1), y = Util.Round(best.y / scale, 1),
+  }
+end
+
+-- Docking (in game) -------------------------------------------------------------------------------------------------
+function Layout:Rect(frame)
+  local l, r, t, b = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
+  if not l then return nil end
+  local s = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  return { l = l * s, r = r * s, t = t * s, b = b * s }, s
+end
+
+-- Where `p` would dock if dropped now (nil: nowhere, or Shift held).
+function Layout:FindDock(p)
+  if IsShiftKeyDown() then return nil end
+  local rect, scale = self:Rect(p.frame)
+  if not rect then return nil end
+  local layout, others = Storage.profile.layout, {}
+  for id, o in pairs(self.panels) do
+    if id ~= p.id and not o.hidden and o.frame:IsShown() and not Layout.AnchoredTo(layout, id, p.id) then
+      others[id] = self:Rect(o.frame)
+    end
+  end
+  return Layout.DockCandidate(rect, others, scale)
+end
+
+-- Returns true when the panel was docked.
+function Layout:Dock(p)
+  local cand = self:FindDock(p)
+  if not cand then return false end
+  local old = Storage.profile.layout[p.id] or {}
+  Storage.profile.layout[p.id] = {
+    point = cand.point, rel = cand.rel, relPoint = cand.relPoint, x = cand.x, y = cand.y,
+    w = p.spec.resizable and p.frame:GetWidth() or old.w, h = p.spec.resizable and p.frame:GetHeight() or old.h,
+    scale = old.scale,
+  }
+  self:ApplyPosition(p)
+  self:UpdateMoverLabel(p)
+  return true
+end
+
+function Layout:UpdateMoverLabel(p)
+  if not p.mover then return end
+  local pos = Storage.profile.layout[p.id]
+  local rel = pos and pos.rel ~= "UIParent" and pos.rel
+  local parent = rel and self.panels[rel]
+  p.mover.idText:SetText(p.id .. (parent and ("  ·  docked to " .. (parent.spec.title or rel)) or ""))
+end
+
+function Layout:ShowDockHint(cand)
+  local hint = self.dockHint
+  if not cand or not self.panels[cand.rel] then hint:Hide() return end
+  local o = self.panels[cand.rel].frame
+  hint:ClearAllPoints()
+  if cand.side == "below" then
+    hint:SetPoint("TOPLEFT", o, "BOTTOMLEFT", 0, 1)
+    hint:SetPoint("BOTTOMRIGHT", o, "BOTTOMRIGHT", 0, -2)
+  elseif cand.side == "above" then
+    hint:SetPoint("BOTTOMLEFT", o, "TOPLEFT", 0, -1)
+    hint:SetPoint("TOPRIGHT", o, "TOPRIGHT", 0, 2)
+  elseif cand.side == "right" then
+    hint:SetPoint("TOPLEFT", o, "TOPRIGHT", -1, 0)
+    hint:SetPoint("BOTTOMRIGHT", o, "BOTTOMRIGHT", 2, 0)
+  else
+    hint:SetPoint("TOPRIGHT", o, "TOPLEFT", 1, 0)
+    hint:SetPoint("BOTTOMLEFT", o, "BOTTOMLEFT", -2, 0)
+  end
+  hint:Show()
+end
+
 -- Mover mode -----------------------------------------------------------------------------------------------------------
 function Layout:CreateMover(p)
   local f = p.frame
@@ -316,6 +441,7 @@ function Layout:CreateMover(p)
   local idText = W.Text(m, "small", "text2")
   idText:SetPoint("TOP", name, "BOTTOM", 0, -2)
   idText:SetText(p.id)
+  m.idText = idText
   m:SetScript("OnEnter", function() Layout.hovered = p end)
   m:SetScript("OnDragStart", function()
     Layout.hovered = p
@@ -329,13 +455,18 @@ function Layout:CreateMover(p)
     Layout.guideDriver:Hide()
     Layout.guideV:Hide()
     Layout.guideH:Hide()
-    Layout:SnapToCenter(p)
-    Layout:SavePosition(p)
+    Layout.dockHint:Hide()
+    if not Layout:Dock(p) then
+      Layout:SnapToCenter(p)
+      Layout:SavePosition(p) -- also undocks: the position is saved relative to the screen again
+      Layout:UpdateMoverLabel(p)
+    end
   end)
   m:SetScript("OnClick", function() -- right click: reset this panel
     Layout:ResetPosition(p.id)
+    Layout:UpdateMoverLabel(p)
   end)
-  W.Tip(m, p.spec.title or p.id, "Drag to move. Arrow keys nudge 1 px (Shift: 10). Right-click resets.")
+  W.Tip(m, p.spec.title or p.id, "Drag to move; drop next to another panel's edge to dock it there. Arrow keys nudge 1 px (Shift: 10). Shift+drop: no snapping or docking. Right-click resets.")
   if p.spec.resizable then
     local grip = CreateFrame("Button", nil, m)
     grip:SetSize(12, 12)
@@ -345,7 +476,13 @@ function Layout:CreateMover(p)
     grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", function()
       f:StopMovingOrSizing()
-      Layout:SavePosition(p)
+      local pos = Storage.profile.layout[p.id]
+      if pos and pos.rel and pos.rel ~= "UIParent" and Layout.panels[pos.rel] then
+        pos.w, pos.h = f:GetWidth(), f:GetHeight() -- docked: keep the dock, just store the new size
+        Layout:ApplyPosition(p)
+      else
+        Layout:SavePosition(p)
+      end
     end)
   end
   p.mover = m
@@ -388,8 +525,18 @@ function Layout:InitMover()
     local scale = p.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
     gv:SetShown(math.abs(cx * scale - UIParent:GetWidth() / 2) < Layout.GUIDE)
     gh:SetShown(math.abs(cy * scale - UIParent:GetHeight() / 2) < Layout.GUIDE)
+    Layout:ShowDockHint(Layout:FindDock(p))
   end)
   self.guideDriver = driver
+
+  -- Dock hint: an accent bar on the edge the dragged panel would attach to.
+  local hintHolder = CreateFrame("Frame", nil, UIParent)
+  hintHolder:SetFrameStrata("FULLSCREEN_DIALOG")
+  hintHolder:SetAllPoints()
+  local dockHint = hintHolder:CreateTexture(nil, "OVERLAY")
+  dockHint:Hide()
+  Theme:Style(dockHint, function(o) o:SetColorTexture(Theme:C("accent")) end)
+  self.dockHint = dockHint
 
   -- Grid
   local grid = CreateFrame("Frame", nil, UIParent)
@@ -416,13 +563,13 @@ function Layout:InitMover()
   end
 
   -- Hint bar
-  local bar = W.Panel(UIParent, { title = false, width = 560, height = 36, strata = "FULLSCREEN_DIALOG" })
+  local bar = W.Panel(UIParent, { title = false, width = 720, height = 36, strata = "FULLSCREEN_DIALOG" })
   bar:SetPoint("TOP", 0, -40)
   bar:Hide()
   bar.body:Hide()
   local hint = W.Text(bar, "body", "text2")
   hint:SetPoint("LEFT", 12, 0)
-  hint:SetText("Mover: drag panels  ·  arrows nudge (Shift 10)  ·  Shift+drop = no snap  ·  Esc cancels")
+  hint:SetText("Mover: drag panels  ·  drop on an edge to dock  ·  arrows nudge (Shift 10)  ·  Shift+drop = free  ·  Esc cancels")
   local done = W.Button(bar, "Done", "primary", function() Layout:SetMoverMode(false, false) end)
   done:SetPoint("RIGHT", -8, 0)
   local cancel = W.Button(bar, "Cancel", "ghost", function() Layout:SetMoverMode(false, true) end)
@@ -469,6 +616,7 @@ function Layout:SetMoverMode(on, cancel)
         p.frame:Show()
         p.frame:SetAlpha(1)
         p.alphaTarget = nil
+        self:UpdateMoverLabel(p)
         p.mover:Show()
       end
     end

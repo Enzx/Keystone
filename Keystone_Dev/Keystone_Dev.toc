@@ -13,4 +13,5 @@ Specs\Resolver.lua
 Specs\Visibility.lua
 Specs\Share.lua
 Specs\Skins.lua
+Specs\Docking.lua
 Sandbox.lua

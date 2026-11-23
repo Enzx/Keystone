@@ -464,7 +464,7 @@ Most visuals tint `Interface\Buttons\WHITE8X8`. Source art is SVG in the repo, r
 6. First contracts and adapters: `chat.frame` (Prat, Chattynator), `quest.db` (Questie).
 7. ~~Migrate your first own addon to a plugin.~~ Skipped: none of the installed addons are your own, so `Keystone_XPBar` and `Keystone_ChatTimestamps` are the reference plugins.
 8. Panels, mover mode, layout presets. **Done.**
-9. Import/export (**done**), third-party skins (**framework done, Questie tracker skin**), offline SavedVariables analyzer, docking.
+9. Import/export, third-party skins (framework, plus a Questie tracker skin), offline SavedVariables analyzer, edge docking. **Done.** Tabbed dock containers are not planned yet.
 
 ## 10. Implementation notes (v0.1.0)
 
@@ -481,17 +481,19 @@ Where the code differs from the design above, and why:
 - **Boot timings** in `/ks report` show each phase's own time and the cumulative time. The `login (loading screen)` phase is the wait between the core loading and `PLAYER_LOGIN`, not Keystone work.
 - **Third-party skins are settings skins** (`UI/Skins.lua`). An adapter lists values to set through the target addon's own settings (fonts by LibSharedMedia name, colors, toggles), plus a `refresh` step. Keystone saves each original per character and re-applies on theme changes. Turning the skin off, or disabling the adapter, writes the originals back; a value the user changes in the target addon is left alone from then on. Frame-restyling skins (`skin = function`) remain possible but can't be undone without a reload.
 - **Skins shipped:** the Questie tracker only. It gets the Keystone fonts (only when `Keystone_Media` has its `.ttf` files; Questie's font sizes are kept), a Modern Dark background, and no white border. Chattynator is not skinned: its skin system is private to the addon, and its built-in "dark" skin already matches. Prat-3.0 isn't loaded here.
-- **Docking and the offline analyzer** are not built yet (build step 9).
+- **Docking is edge docking.** In mover mode, dropping a panel within 12 px of another panel's edge (above, below, left or right, with overlap) saves its position relative to that panel. An accent bar marks the target edge while dragging. Aligned left or right edges snap to 0, and moving the parent carries docked panels with it. Dragging a panel away, right-click reset, or Shift+drop detaches it. Resizing a docked panel keeps the dock. Cycles are refused (a panel can't dock to anything anchored to it). Tabbed containers that share one frame were left out: they would need panel content to be re-parented, which current plugins don't support.
+- **The offline analyzer** (`Keystone/tools/analyze.lua`, LuaJIT) reads `WTF/Account/*/SavedVariables/Keystone.lua` in an empty sandbox and writes a Markdown report. It covers Keystone's own boot time per session (loading screen separated), plan changes between sessions, sampled performance trends, errors, persisted warnings, profiles, and saved data for ids that are no longer installed. Its first run on real data flagged a character key without a realm name (`Nx-`): the client returns an empty realm at load, so same-named characters on different realms would share settings.
 - **The third-party `chat.frame` adapters wrap `ChatFrameN.AddMessage`** (default chat and Prat) or use `Chattynator.API.AddModifier`. Wrappers are never removed, to avoid clobbering other addons' wrappers.
 
 ## 11. Verification status
 
 - Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
-- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 34 passed, 0 failed, 176 assertions. Every Lua file compiles under LuaJIT.
+- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 48 passed, 0 failed, 217 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
 - In-game (first report, 2026-11-23): boot resolves every plugin and adapter with no errors, and the self-test ran. Keystone's own boot work (discover through ready) took about 5.5 ms.
 - In-game (second report, 2026-11-23): flavor detected as `classic`; boot phases take 0.4–2.6 ms each (about 5 ms in total, after a 5.5 s loading screen). `/ks export` and `/ks import` work.
 - Mover mode and layout presets (save and load) work in-game.
-- Questie tracker skin: applying it works in-game. The first in-game test found that reverting didn't restore an original of `false` (the background setting), because of an `a and b or c` pattern in `Skins.Plan`. That is fixed and has a spec; a re-test in-game is pending.
+- Questie tracker skin: applying it works in-game. The first in-game test found that reverting didn't restore an original of `false` (the background setting), because of an `a and b or c` pattern in `Skins.Plan`. That is fixed and has a spec, and the user confirmed it in-game.
+- Not yet run in-game: edge docking.
 
 ## 12. Open questions
 

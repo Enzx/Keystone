@@ -125,6 +125,10 @@ A plain `skin = function(theme, ctx)` that restyles frames directly still works,
 | Everything incl. the leak test | in game: `/ks selftest` |
 | Lint | `luacheck Keystone Keystone_*` (config in `Keystone/.luacheckrc`) |
 
+## Offline analyzer
+
+`luajit Keystone/tools/analyze.lua` (from `Interface/AddOns`) finds every account's `SavedVariables/Keystone.lua` and prints a Markdown report. To analyze one file, pass its path instead; to write to a file, add `--out report.md`. Saved files are loaded in an empty sandbox, and the report never leaves the machine.
+
 ## Slash commands
 
 `/ks` opens the window. `/ks help` lists the rest: `status`, `explain <id>`, `enable|disable <id>`, `pin <cap> [id]`, `plan`, `apply`, `get|set|reset <plugin.key>`, `profile [name]`, `theme`, `accent`, `density`, `feedback`, `move`, `layout [save|load|delete <name>]`, `export [parts]`, `import`, `diag`, `report`, `selftest`, `safe on|off`.
