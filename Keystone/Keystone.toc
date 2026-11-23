@@ -1,0 +1,42 @@
+## Interface: 16001
+## Title: Keystone
+## Notes: Plugin system: load-on-demand plugins, capability resolver, third-party adapters, theming and smart feedback.
+## Version: 0.1.0
+## SavedVariables: KeystoneDB, KeystoneTelemetryDB
+## OptionalDeps: BugGrabber
+## X-Keystone-Role: core
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
+Libs\LibSharedMedia-3.0\lib.xml
+
+Core\Util.lua
+Core\Compat.lua
+Core\Semver.lua
+Core\Manifest.lua
+Core\Registry.lua
+Core\Resolver.lua
+Core\Storage.lua
+Core\Telemetry.lua
+Core\Guard.lua
+Core\Bus.lua
+Core\Jobs.lua
+Core\Context.lua
+Core\Lifecycle.lua
+Core\API.lua
+
+Compat\Contracts.lua
+Compat\KnownConflicts.lua
+
+UI\Anim.lua
+UI\Theme.lua
+UI\Media.lua
+UI\Widgets.lua
+UI\Feedback.lua
+UI\Layout.lua
+UI\Settings.lua
+UI\OptionsGen.lua
+UI\Manager.lua
+UI\Slash.lua
+
+Core\Boot.lua

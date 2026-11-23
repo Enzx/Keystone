@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Keystone - XP Bar
+## Notes: Experience bar with coalesced gain badges, rested overlay and idle fade.
+## Version: 0.1.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: xp.bar
+## X-Keystone-Version: 0.1.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Provides: xp.display@1
+## X-Keystone-Category: Character
+
+XPBar.lua

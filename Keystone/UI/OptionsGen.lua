@@ -1,0 +1,168 @@
+-- Keystone: builds option pages from a plugin's declarative `options`.
+local _, ns = ...
+local Util, Theme, W, Settings, Registry, Feedback = ns.Util, ns.Theme, ns.Widgets, ns.Settings, ns.Registry, ns.Feedback
+local OptionsGen = { pages = {} }
+ns.OptionsGen = OptionsGen
+
+local LABEL_W, CONTROL_X = 150, 160
+
+local function makeRow(page, opt, pluginId, y)
+  local rowH = Theme:M("row")
+  local row = CreateFrame("Frame", nil, page)
+  row:SetPoint("TOPLEFT", 0, -y)
+  row:SetPoint("RIGHT", page, "RIGHT", 0, 0)
+  row.opt = opt
+
+  local label = W.Text(row, "body", "text2")
+  label:SetPoint("TOPLEFT", 0, -(rowH / 2 - 6))
+  label:SetWidth(LABEL_W)
+  label:SetJustifyH("LEFT")
+  label:SetText(opt.label or opt.key)
+  if opt.scope == "character" or opt.scope == "global" then
+    local badge = W.Text(row, "small", "textMuted")
+    badge:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -2)
+    badge:SetText(opt.scope == "character" and "THIS CHARACTER" or "ALL PROFILES")
+  end
+
+  local note = W.Text(row, "small", "textMuted")
+  note:SetJustifyH("LEFT")
+  local reset = W.Button(row, "Reset", "ghost", function() Settings:Set(pluginId, opt.key, nil) end)
+  reset:SetHeight(16)
+  local err = W.Text(row, "small", "danger")
+  err:SetJustifyH("LEFT")
+  err:Hide()
+
+  local function set(value)
+    local ok, msg = Settings:Set(pluginId, opt.key, value)
+    if not ok then
+      err:SetText("x " .. tostring(msg) .. " - not saved")
+      err:Show()
+      if row.control then Feedback:Error(row.control) end
+      if row.control and row.control.SetInvalid then row.control:SetInvalid(true) end
+    else
+      err:Hide()
+      if row.control and row.control.SetInvalid then row.control:SetInvalid(false) end
+    end
+  end
+
+  local c
+  local t = opt.type
+  if t == "toggle" then
+    c = W.Toggle(row, function(v) set(v) end)
+    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH - 16) / 2)
+    function row:Load() c:SetChecked(Settings:Get(pluginId, opt.key)) end
+  elseif t == "range" then
+    c = W.Slider(row, opt.min or 0, opt.max or 100, opt.step or 1, function(v) set(v) end)
+    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH - 16) / 2)
+    c:SetWidth(180)
+    local val = W.Text(row, "number", "text")
+    val:SetPoint("LEFT", c, "RIGHT", 10, 0)
+    local fmt = (opt.step and opt.step < 1) and "%.2f" or "%d"
+    c:HookScript("OnValueChanged", function(_, v) val:SetText(fmt:format(v)) end)
+    function row:Load()
+      local v = Settings:Get(pluginId, opt.key) or opt.min or 0
+      c:SetValueSilent(v)
+      val:SetText(fmt:format(v))
+    end
+  elseif t == "select" or t == "media" then
+    c = W.Dropdown(row, function() return Settings:Values(opt) end, function(v) set(v) end)
+    c:SetPoint("TOPLEFT", CONTROL_X, 0)
+    c:SetWidth(200)
+    function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) end
+  elseif t == "color" then
+    c = W.ColorSwatch(row, function() return Settings:Get(pluginId, opt.key) end, function(hex) set(hex) end)
+    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH - 16) / 2)
+    local hex = W.Text(row, "number", "text2")
+    hex:SetPoint("LEFT", c, "RIGHT", 8, 0)
+    function row:Load()
+      c:Refresh()
+      hex:SetText("#" .. tostring(Settings:Get(pluginId, opt.key) or ""))
+    end
+  elseif t == "text" then
+    c = W.EditBox(row, { mono = opt.mono, onCommit = function(text) set(text) end })
+    c:SetPoint("TOPLEFT", CONTROL_X, 0)
+    c:SetWidth(opt.width or 240)
+    function row:Load() c:SetText(tostring(Settings:Get(pluginId, opt.key) or "")) c:SetInvalid(false) end
+  elseif t == "execute" then
+    c = W.Button(row, opt.buttonText or opt.label or "Run", "default", function()
+      local plugin = Registry.plugins[pluginId]
+      if opt.func then ns.Guard:Try(plugin and plugin.ctx, "execute", opt.func, plugin and plugin.ctx) end
+    end)
+    c:SetPoint("TOPLEFT", CONTROL_X, 0)
+    label:SetText("")
+    function row:Load() end
+  end
+  row.control = c
+
+  note:SetPoint("TOPLEFT", CONTROL_X, -(rowH + 3))
+  reset:SetPoint("LEFT", note, "RIGHT", 6, 0)
+  err:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -3)
+
+  function row:Refresh()
+    if self.Load then self:Load() end
+    if t == "execute" then note:SetText(opt.hint or "") reset:Hide() return end
+    local inherited = Settings:IsInherited(pluginId, opt.key)
+    local text
+    if Settings:NeedsReload(pluginId, opt.key) then
+      text = "Reload required to apply"
+      W.SetTextColor(note, "warning")
+    elseif inherited then
+      text = opt.theme and ("inherited from theme (" .. opt.theme .. ")") or "default"
+      W.SetTextColor(note, "textMuted")
+    else
+      text = "custom value"
+      W.SetTextColor(note, "text2")
+    end
+    if opt.hint then text = text .. "  ·  " .. opt.hint end
+    note:SetText(text)
+    note:SetWidth(math.max(60, math.min(note:GetStringWidth() + 2, 340)))
+    reset:SetShown(not inherited)
+  end
+
+  local h = rowH + 18
+  if opt.scope == "character" or opt.scope == "global" then h = math.max(h, rowH + 18) end
+  row:SetHeight(h)
+  return row, h + 8
+end
+
+-- Build (once) and return the option page for a plugin, parented to `parent`.
+function OptionsGen:Page(parent, pluginId)
+  local page = self.pages[pluginId]
+  if page then
+    page:SetParent(parent)
+    page:ClearAllPoints()
+    page:SetPoint("TOPLEFT")
+    page:SetPoint("RIGHT")
+    page:Refresh()
+    return page
+  end
+  page = CreateFrame("Frame", nil, parent)
+  page:SetPoint("TOPLEFT")
+  page:SetPoint("RIGHT")
+  page.rows = {}
+  local y = 0
+  local function build(options)
+    for _, opt in ipairs(options or {}) do
+      if opt.type == "group" or opt.type == "header" then
+        local lbl = W.SectionLabel(page, opt.label or "")
+        lbl:SetPoint("TOPLEFT", 0, -(y + 6))
+        y = y + 24
+        if opt.type == "group" then build(opt.children) end
+      elseif opt.key or opt.type == "execute" then
+        opt.key = opt.key or ("_exec" .. #page.rows)
+        local row, h = makeRow(page, opt, pluginId, y)
+        page.rows[#page.rows + 1] = row
+        y = y + h
+      end
+    end
+  end
+  build(Settings:Options(pluginId))
+  page:SetHeight(math.max(1, y))
+  function page:Refresh() for _, r in ipairs(self.rows) do r:Refresh() end end
+  ns.Bus:Listen(nil, "KS_SETTING_CHANGED", function(_, id)
+    if id == pluginId and page:IsVisible() then page:Refresh() end
+  end)
+  page:Refresh()
+  self.pages[pluginId] = page
+  return page
+end

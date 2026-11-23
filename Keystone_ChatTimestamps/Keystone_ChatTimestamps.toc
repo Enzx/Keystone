@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Keystone - Chat Timestamps
+## Notes: Timestamps on chat lines, through whichever chat addon provides chat.frame.
+## Version: 0.1.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: chat.timestamps
+## X-Keystone-Version: 0.1.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Requires: chat.frame@^1
+## X-Keystone-Category: Chat
+
+ChatTimestamps.lua

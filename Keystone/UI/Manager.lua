@@ -1,0 +1,859 @@
+-- Keystone: main window (/ks). Tabs: Plugins, Third-party, Appearance, Diagnostics.
+local _, ns = ...
+local Util, Theme, W, Storage, Registry, Bus, Telemetry, Feedback =
+  ns.Util, ns.Theme, ns.Widgets, ns.Storage, ns.Registry, ns.Bus, ns.Telemetry, ns.Feedback
+local Manager = { tab = "plugins", selected = nil }
+ns.Manager = Manager
+
+local function L() return ns.Lifecycle end
+local function stateOf(id)
+  local plan = L().plan
+  local st = plan and plan.nodes[id]
+  return st and st.state or "inactive", st and st.reason, st and st.fix
+end
+
+-- Window ---------------------------------------------------------------------------------------------
+function Manager:Create()
+  if self.frame then return self.frame end
+  local f = W.Panel(UIParent, {
+    name = "KeystoneManager", title = "Keystone", width = 860, height = 560, strata = "HIGH",
+    closable = true, movable = true,
+    onMoved = function(frame)
+      local point, _, relPoint, x, y = frame:GetPoint(1)
+      Storage.profile.layout["keystone.manager"] = { point = point, relPoint = relPoint, x = x, y = y }
+    end,
+  })
+  tinsert(UISpecialFrames, "KeystoneManager")
+  f:SetToplevel(true)
+  f:EnableMouse(true)
+  local pos = Storage.profile.layout["keystone.manager"]
+  if pos then f:SetPoint(pos.point, UIParent, pos.relPoint, pos.x, pos.y) else f:SetPoint("CENTER") end
+  f:Hide()
+  self.frame = f
+  local body = f.body
+
+  self.tabs = W.Segmented(body, {
+    { value = "plugins", text = "Plugins" }, { value = "thirdparty", text = "Third-party" },
+    { value = "appearance", text = "Appearance" }, { value = "diagnostics", text = "Diagnostics" },
+  }, function(v) Manager:ShowTab(v) end)
+  self.tabs:SetPoint("TOPLEFT")
+
+  self.summary = W.Text(body, "small", "textMuted")
+  self.summary:SetPoint("TOPRIGHT", 0, -6)
+
+  self:CreateBanner(body)
+  self.content = CreateFrame("Frame", nil, body)
+  self.pages = {
+    plugins = self:CreatePluginsPage(),
+    thirdparty = self:CreateThirdPartyPage(),
+    appearance = self:CreateAppearancePage(),
+    diagnostics = self:CreateDiagnosticsPage(),
+  }
+  self:LayoutBody()
+  Bus:Listen(nil, "KS_PLAN_CHANGED", function() Manager:QueueRefresh() end)
+  Bus:Listen(nil, "KS_NODE_STATE", function() Manager:QueueRefresh() end)
+  f:SetScript("OnShow", function() Manager:Refresh() end)
+  return f
+end
+
+function Manager:LayoutBody()
+  local body = self.frame.body
+  self.content:ClearAllPoints()
+  local top = Theme:M("row") + 10
+  if self.banner:IsShown() then
+    self.banner:ClearAllPoints()
+    self.banner:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
+    self.banner:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, -top)
+    top = top + self.banner:GetHeight() + 8
+  end
+  self.content:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
+  self.content:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+end
+
+function Manager:QueueRefresh()
+  if self.queued or not self.frame or not self.frame:IsShown() then return end
+  self.queued = true
+  C_Timer.After(0, function() Manager.queued = false Manager:Refresh() end)
+end
+
+function Manager:Toggle(tab)
+  self:Create()
+  if self.frame:IsShown() and (not tab or tab == self.tab) then self.frame:Hide() return end
+  if tab then self.tab = tab end
+  self.frame:Show()
+  self:ShowTab(self.tab)
+end
+
+function Manager:ShowTab(tab)
+  self.tab = tab
+  self.tabs:SetSelected(tab)
+  for key, page in pairs(self.pages) do page:SetShown(key == tab) end
+  self:Refresh()
+end
+
+function Manager:Refresh()
+  if not self.frame or not self.frame:IsShown() then return end
+  local c = L():Counts()
+  self.summary:SetText(("%d of %d running  ·  profile %s  ·  v%s"):format(c.active, c.total, Storage.profileName, ns.VERSION))
+  self:RefreshBanner()
+  self:LayoutBody()
+  local page = self.pages[self.tab]
+  if page and page.Refresh then page:Refresh() end
+end
+
+-- Banner: reload plan + exclusive conflicts -------------------------------------------------------------
+function Manager:CreateBanner(body)
+  local b = CreateFrame("Frame", nil, body, "BackdropTemplate")
+  b:SetHeight(46)
+  W.Backdrop(b, "warning", "warning", 0.10)
+  local icon = W.Text(b, "title", "warning")
+  icon:SetPoint("TOPLEFT", 10, -8)
+  icon:SetText("!")
+  b.title = W.Text(b, "body", "text")
+  b.title:SetPoint("TOPLEFT", 26, -8)
+  b.text = W.Text(b, "small", "text2")
+  b.text:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -3)
+  b.text:SetPoint("RIGHT", b, "RIGHT", -260, 0)
+  b.text:SetJustifyH("LEFT")
+  b.apply = W.Button(b, "Apply & Reload", "primary", function() L():ApplyReload(Manager.bannerActions) end)
+  b.apply:SetPoint("RIGHT", -10, 0)
+  b.discard = W.Button(b, "Discard", "ghost", function() L():DiscardReloadPlan() end)
+  b.discard:SetPoint("RIGHT", b.apply, "LEFT", -6, 0)
+  b:Hide()
+  self.banner = b
+end
+
+function Manager:RefreshBanner()
+  local plan = L().plan
+  local b = self.banner
+  if not plan then b:Hide() return end
+  local actions, lines = {}, {}
+  for _, a in ipairs(plan.reloadActions) do
+    actions[#actions + 1] = a
+    lines[#lines + 1] = (a.op == "enable" and "Enable " or "Disable ") .. a.addon
+  end
+  local conflictText
+  for _, issue in ipairs(plan.issues) do
+    if issue.kind == "exclusive" and issue.fix and #actions == 0 then
+      conflictText = issue.text
+      for _, a in ipairs(issue.fix) do
+        actions[#actions + 1] = a
+        lines[#lines + 1] = "Disable " .. a.addon .. " (keep " .. issue.keep .. ")"
+      end
+    end
+  end
+  self.bannerActions = actions
+  if #actions == 0 then b:Hide() return end
+  b.title:SetText(conflictText and "Conflict found" or "Reload needed")
+  b.text:SetText((conflictText and (conflictText .. "  ") or "") .. table.concat(lines, " · ") .. " (this character)")
+  b.discard:SetShown(not conflictText)
+  b.apply:SetLabel(conflictText and "Fix & Reload" or "Apply & Reload")
+  b:Show()
+end
+
+-- Shared row pool for lists ------------------------------------------------------------------------------
+local function listRow(parent)
+  local r = CreateFrame("Button", nil, parent)
+  r:SetHeight(40)
+  r.bg = W.Fill(r, "surface3", "BACKGROUND")
+  r.bg:SetAllPoints()
+  r.bg:Hide()
+  r.bar = W.Fill(r, "accent", "ARTWORK")
+  r.bar:SetPoint("TOPLEFT", 0, -4)
+  r.bar:SetPoint("BOTTOMLEFT", 0, 4)
+  r.bar:SetWidth(2)
+  r.bar:Hide()
+  r.dot = W.Dot(r, 8)
+  r.dot:SetPoint("TOPLEFT", 10, -10)
+  r.name = W.Text(r, "body", "text")
+  r.name:SetPoint("TOPLEFT", 26, -5)
+  r.name:SetPoint("RIGHT", r, "RIGHT", -100, 0)
+  r.name:SetJustifyH("LEFT")
+  r.sub = W.Text(r, "small", "textMuted")
+  r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -3)
+  r.sub:SetPoint("RIGHT", r, "RIGHT", -50, 0)
+  r.sub:SetJustifyH("LEFT")
+  r.ver = W.Text(r, "small", "textMuted")
+  r.ver:SetPoint("TOPRIGHT", -46, -7)
+  r.toggle = W.Toggle(r)
+  r.toggle:SetPoint("TOPRIGHT", -8, -6)
+  r:SetScript("OnEnter", function(self) if not self.selected then self.bg:Show() end end)
+  r:SetScript("OnLeave", function(self) if not self.selected then self.bg:Hide() end end)
+  function r:SetSelected(on)
+    self.selected = on
+    self.bar:SetShown(on)
+    W.SetFill(self.bg, on and "accentMuted" or "surface3")
+    self.bg:SetShown(on)
+  end
+  return r
+end
+
+local function header(parent)
+  local h = CreateFrame("Frame", nil, parent)
+  h:SetHeight(24)
+  h.text = W.SectionLabel(h, "")
+  h.text:SetPoint("BOTTOMLEFT", 10, 4)
+  return h
+end
+
+-- Plugins page -----------------------------------------------------------------------------------------------
+function Manager:CreatePluginsPage()
+  local page = CreateFrame("Frame", nil, self.content)
+  page:SetAllPoints()
+  local listBg = CreateFrame("Frame", nil, page, "BackdropTemplate")
+  listBg:SetPoint("TOPLEFT")
+  listBg:SetPoint("BOTTOMLEFT")
+  listBg:SetWidth(340)
+  W.Backdrop(listBg, "surface0", "borderSubtle", 0.5)
+  local list = W.Scroll(listBg)
+  list:SetPoint("TOPLEFT", 1, -1)
+  list:SetPoint("BOTTOMRIGHT", -1, 1)
+  page.list, page.rows, page.headers = list, {}, {}
+
+  local detail = W.Scroll(page)
+  detail:SetPoint("TOPLEFT", listBg, "TOPRIGHT", 14, 0)
+  detail:SetPoint("BOTTOMRIGHT", -2, 0)
+  page.detail = detail
+  local d = detail.content
+  page.dTitle = W.Text(d, "title", "text")
+  page.dTitle:SetPoint("TOPLEFT", 0, -2)
+  page.dState = W.Text(d, "small", "text2")
+  page.dState:SetPoint("TOPLEFT", page.dTitle, "BOTTOMLEFT", 0, -4)
+  page.dExplain = W.Text(d, "number", "text2")
+  page.dExplain:SetPoint("TOPLEFT", page.dState, "BOTTOMLEFT", 0, -10)
+  page.dExplain:SetPoint("RIGHT", d, "RIGHT", -10, 0)
+  page.dExplain:SetJustifyH("LEFT")
+  page.dExplain:SetJustifyV("TOP")
+  page.dExplain:SetWordWrap(true)
+  W.SetRole(page.dExplain, "small")
+  page.actions = {}
+  for i = 1, 3 do
+    local b = W.Button(d, "", i == 1 and "primary" or "default")
+    page.actions[i] = b
+  end
+  page.sectionLabel = W.SectionLabel(d, "")
+  page.extraRows = {}
+  page.optionsHolder = CreateFrame("Frame", nil, d)
+
+  function page.Refresh() Manager:RefreshPlugins(page) end
+  return page
+end
+
+local function nodeSub(n, state, reason)
+  if state ~= "active" then return reason or W.STATE_LABELS[state] or state end
+  if n.kind == "adapter" then
+    local caps = {}
+    for _, p in ipairs(n.provides or {}) do caps[#caps + 1] = p.name end
+    return "Provides " .. table.concat(caps, ", ")
+  end
+  return n.category or ""
+end
+
+function Manager:RefreshPlugins(page)
+  local nodes = L().nodes
+  local plugins, adapters = {}, {}
+  for _, n in ipairs(nodes) do
+    if n.kind == "adapter" then adapters[#adapters + 1] = n else plugins[#plugins + 1] = n end
+  end
+  table.sort(plugins, function(a, b) return (a.title or a.id) < (b.title or b.id) end)
+  table.sort(adapters, function(a, b) return (a.title or a.id) < (b.title or b.id) end)
+  local caps = {}
+  for name, c in pairs(Registry.contracts) do
+    local providers = 0
+    for _, n in ipairs(nodes) do
+      for _, p in ipairs(n.provides or {}) do if p.name == name then providers = providers + 1 end end
+    end
+    if providers > 0 then caps[#caps + 1] = { name = name, contract = c, count = providers } end
+  end
+  table.sort(caps, function(a, b) return a.name < b.name end)
+
+  local content = page.list.content
+  local y, ri, hi = 0, 0, 0
+  local function addHeader(text)
+    hi = hi + 1
+    local h = page.headers[hi] or header(content)
+    page.headers[hi] = h
+    h.text:SetText(text:upper())
+    h:ClearAllPoints()
+    h:SetPoint("TOPLEFT", 0, -y)
+    h:SetPoint("RIGHT", content, "RIGHT")
+    h:Show()
+    y = y + 24
+  end
+  local function addRow(setup)
+    ri = ri + 1
+    local r = page.rows[ri] or listRow(content)
+    page.rows[ri] = r
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", 0, -y)
+    r:SetPoint("RIGHT", content, "RIGHT", -4, 0)
+    r:Show()
+    setup(r)
+    y = y + 42
+  end
+  local function nodeRow(n)
+    addRow(function(r)
+      local state, reason = stateOf(n.id)
+      r.dot:SetState(state)
+      r.name:SetText(n.title or n.id)
+      r.sub:SetText(nodeSub(n, state, reason))
+      W.SetTextColor(r.sub, (state == "blocked" or state == "failed" or state == "errored") and "danger"
+        or ((state == "suppressed" or state == "reload") and "warning" or "textMuted"))
+      r.ver:SetText(n.version and ("v" .. n.version) or "")
+      r.toggle:Show()
+      local userOn = Storage.profile.plugins[n.id] ~= false
+      r.toggle:SetChecked(userOn)
+      r.toggle:SetScript("OnClick", function(t)
+        t:SetChecked(not t:GetChecked())
+        Manager:TogglePlugin(n, t:GetChecked())
+      end)
+      r:SetSelected(Manager.selected == n.id)
+      r:SetScript("OnClick", function() Manager.selected = n.id Manager:Refresh() end)
+    end)
+  end
+  addHeader("Plugins")
+  for _, n in ipairs(plugins) do nodeRow(n) end
+  if #plugins == 0 then
+    addRow(function(r)
+      r.dot:SetState("inactive")
+      r.name:SetText("No plugins installed")
+      r.sub:SetText("Plugins are addons with X-Keystone-Id in their TOC")
+      r.ver:SetText("")
+      r.toggle:Hide()
+      r:SetSelected(false)
+      r:SetScript("OnClick", nil)
+    end)
+  end
+  addHeader("Adapters")
+  for _, n in ipairs(adapters) do nodeRow(n) end
+  addHeader("Capabilities")
+  for _, c in ipairs(caps) do
+    addRow(function(r)
+      local entry = L().plan and L().plan.providers[c.name]
+      local primary = entry and L().nodeById[entry.primary]
+      r.dot:SetState(entry and "active" or "inactive")
+      r.name:SetText(c.name)
+      r.sub:SetText((c.contract.exclusive and "exclusive" or "shared") .. "  ·  " ..
+        (primary and ("provided by " .. (primary.title or primary.id)) or "no provider running") ..
+        (Storage.profile.pins[c.name] and "  ·  pinned" or ""))
+      W.SetTextColor(r.sub, "textMuted")
+      r.ver:SetText(c.count .. " candidate" .. (c.count == 1 and "" or "s"))
+      r.toggle:Hide()
+      r:SetSelected(Manager.selected == "cap:" .. c.name)
+      r:SetScript("OnClick", function() Manager.selected = "cap:" .. c.name Manager:Refresh() end)
+    end)
+  end
+  for i = ri + 1, #page.rows do page.rows[i]:Hide() end
+  for i = hi + 1, #page.headers do page.headers[i]:Hide() end
+  page.list:SetContentHeight(y + 8)
+
+  if not self.selected and plugins[1] then self.selected = plugins[1].id end
+  self:RefreshDetail(page)
+end
+
+function Manager:TogglePlugin(n, on)
+  local before = Storage.profile.plugins[n.id]
+  L():SetEnabled(n.id, on)
+  local state = stateOf(n.id)
+  Feedback:Toast({
+    text = (n.title or n.id) .. (on and " enabled" or " disabled"),
+    sub = (on and state ~= "active") and ("Not running: " .. (select(2, stateOf(n.id)) or state)) or "Applied instantly, no reload",
+    kind = on and (state == "active" and "success" or "warning") or "info",
+    action = { label = "Undo", fn = function()
+      L():SetEnabled(n.id, before ~= false)
+    end },
+  })
+end
+
+function Manager:RefreshDetail(page)
+  local d = page.detail.content
+  for _, b in ipairs(page.actions) do b:Hide() end
+  for _, r in ipairs(page.extraRows) do r:Hide() end
+  page.optionsHolder:Hide()
+  page.sectionLabel:Hide()
+  local sel = self.selected
+  if not sel then page.dTitle:SetText("") page.dState:SetText("") page.dExplain:SetText("") return end
+
+  local y -- running offset below the explain text
+  local function placeActions(list)
+    local x = 0
+    for i, a in ipairs(list) do
+      local b = page.actions[i]
+      b.kind = a.kind or (i == 1 and "primary" or "default")
+      b:SetLabel(a.label)
+      b:SetScript("OnClick", a.fn)
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", page.dExplain, "BOTTOMLEFT", x, -12)
+      b:Refresh()
+      b:Show()
+      x = x + b:GetWidth() + 6
+    end
+  end
+  local extraIndex = 0
+  local function extraRow(anchor, offset)
+    extraIndex = extraIndex + 1
+    local r = page.extraRows[extraIndex]
+    if not r then
+      r = CreateFrame("Frame", nil, d)
+      r:SetHeight(Theme:M("row") + 4)
+      r.label = W.Text(r, "body", "text")
+      r.label:SetPoint("LEFT", 0, 0)
+      r.label:SetJustifyH("LEFT")
+      r.sub = W.Text(r, "small", "textMuted")
+      r.sub:SetPoint("LEFT", r.label, "RIGHT", 8, 0)
+      r.toggle = W.Toggle(r)
+      r.toggle:SetPoint("RIGHT", -10, 0)
+      r.button = W.Button(r, "", "default")
+      r.button:SetPoint("RIGHT", -10, 0)
+      page.extraRows[extraIndex] = r
+    end
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(offset or 4))
+    r:SetPoint("RIGHT", d, "RIGHT")
+    r.toggle:Hide()
+    r.toggle:Enable()
+    r.button:Hide()
+    r.sub:SetText("")
+    W.SetTextColor(r.label, "text")
+    r:Show()
+    return r
+  end
+
+  local lastAnchor
+  if sel:sub(1, 4) == "cap:" then
+    local cap = sel:sub(5)
+    local contract = Registry.contracts[cap] or {}
+    page.dTitle:SetText(cap)
+    page.dState:SetText((contract.exclusive and "Exclusive capability: one provider runs" or "Shared capability: all providers run"))
+    page.dExplain:SetText(contract.description or "")
+    page.sectionLabel:SetText("PROVIDERS")
+    page.sectionLabel:ClearAllPoints()
+    page.sectionLabel:SetPoint("TOPLEFT", page.dExplain, "BOTTOMLEFT", 0, -16)
+    page.sectionLabel:Show()
+    lastAnchor = page.sectionLabel
+    local pin = Storage.profile.pins[cap]
+    local entry = L().plan and L().plan.providers[cap]
+    for _, n in ipairs(L().nodes) do
+      for _, p in ipairs(n.provides or {}) do
+        if p.name == cap then
+          local r = extraRow(lastAnchor, lastAnchor == page.sectionLabel and 6 or 2)
+          local state, reason = stateOf(n.id)
+          local selected = entry and entry.primary == n.id
+          r.label:SetText((n.title or n.id) .. (pin == n.id and "  (pinned)" or ""))
+          r.sub:SetText(selected and "in use" or (reason or W.STATE_LABELS[state] or state))
+          W.SetTextColor(r.sub, selected and "success" or "textMuted")
+          if contract.exclusive and pin ~= n.id then
+            r.button:SetLabel("Use this")
+            r.button:SetScript("OnClick", function()
+              L():Pin(cap, n.id)
+              local st = stateOf(n.id)
+              Feedback:Toast({
+                text = cap .. " pinned to " .. (n.title or n.id),
+                sub = st == "reload" and "Reload needed - see the banner" or "Applied",
+                kind = st == "reload" and "warning" or "success",
+              })
+              Feedback:Attention(Manager.frame, "manager")
+            end)
+            r.button:Show()
+          end
+          lastAnchor = r
+        end
+      end
+    end
+    if pin then
+      placeActions({ { label = "Clear pin", kind = "ghost", fn = function() L():Pin(cap, nil) end } })
+    end
+    page.detail:SetContentHeight(400)
+    return
+  end
+
+  local n = L().nodeById[sel]
+  if not n then self.selected = nil return end
+  local state, reason, fix = stateOf(n.id)
+  page.dTitle:SetText(n.title or n.id)
+  page.dState:SetText((W.STATE_LABELS[state] or state) .. "  ·  " .. n.id .. "  ·  v" .. tostring(n.version))
+  W.SetTextColor(page.dState, W.STATE_TOKENS[state] or "text2")
+  page.dExplain:SetText(table.concat(L():Explain(n.id), "\n"))
+
+  local acts = {}
+  local userOn = Storage.profile.plugins[n.id] ~= false
+  acts[#acts + 1] = { label = userOn and "Disable" or "Enable", kind = userOn and "default" or "primary",
+    fn = function() Manager:TogglePlugin(n, not userOn) end }
+  if state == "errored" or state == "failed" then
+    acts[#acts + 1] = { label = "Retry", fn = function()
+      L().failed[n.id], L().faulted[n.id] = nil, nil
+      L():Rebuild()
+    end }
+  end
+  if state == "suppressed" then
+    for _, p in ipairs(n.provides or {}) do
+      local c = Registry.contracts[p.name]
+      if c and c.exclusive then
+        acts[#acts + 1] = { label = "Use for " .. p.name, fn = function() L():Pin(p.name, n.id) end }
+        break
+      end
+    end
+  end
+  placeActions(acts)
+  lastAnchor = page.actions[1]
+
+  if n.kind == "adapter" then
+    local def = Registry.adapters[n.id]
+    if def and def.skin then
+      local r = extraRow(lastAnchor, 14)
+      r.label:SetText("Apply Keystone theme to " .. (def.target or "this addon"))
+      r.toggle:SetChecked(Storage.profile.skins[n.id] ~= false)
+      r.toggle:SetScript("OnClick", function(t)
+        t:SetChecked(not t:GetChecked())
+        if t:GetChecked() then Storage.profile.skins[n.id] = nil else Storage.profile.skins[n.id] = false end
+        L():DisableNode(n.id, "skin toggled")
+        L():Rebuild()
+      end)
+      r.toggle:Show()
+      lastAnchor = r
+    end
+    local features = L():GetFeatures(n.id)
+    local keys = Util.SortedKeys(features)
+    if #keys > 0 then
+      page.sectionLabel:SetText("FEATURES OF " .. (def.target or n.id):upper())
+      page.sectionLabel:ClearAllPoints()
+      page.sectionLabel:SetPoint("TOPLEFT", lastAnchor, "BOTTOMLEFT", 0, -16)
+      page.sectionLabel:Show()
+      lastAnchor = page.sectionLabel
+      for _, key in ipairs(keys) do
+        local f = features[key]
+        local r = extraRow(lastAnchor, lastAnchor == page.sectionLabel and 6 or 2)
+        r.label:SetText(f.label or key)
+        local ok, value = pcall(f.get)
+        r.toggle:SetChecked(ok and value)
+        r.toggle:SetScript("OnClick", function(t)
+          t:SetChecked(not t:GetChecked())
+          if not L():SetFeature(n.id, key, t:GetChecked()) then
+            t:SetChecked(not t:GetChecked())
+            Feedback:Error(t)
+          end
+        end)
+        r.toggle:SetEnabled(state == "active")
+        r.toggle:Show()
+        lastAnchor = r
+      end
+    end
+    page.detail:SetContentHeight(200 + extraIndex * 30)
+    return
+  end
+
+  local plugin = Registry.plugins[n.id]
+  if plugin and plugin.options then
+    page.sectionLabel:SetText("SETTINGS")
+    page.sectionLabel:ClearAllPoints()
+    page.sectionLabel:SetPoint("TOPLEFT", lastAnchor, "BOTTOMLEFT", 0, -18)
+    page.sectionLabel:Show()
+    page.optionsHolder:ClearAllPoints()
+    page.optionsHolder:SetPoint("TOPLEFT", page.sectionLabel, "BOTTOMLEFT", 0, -10)
+    page.optionsHolder:SetPoint("RIGHT", d, "RIGHT", -12, 0)
+    local opts = ns.OptionsGen:Page(page.optionsHolder, n.id)
+    page.optionsHolder:SetHeight(opts:GetHeight())
+    page.optionsHolder:Show()
+    page.detail:SetContentHeight(220 + page.dExplain:GetStringHeight() + opts:GetHeight())
+  else
+    if not plugin and n.kind == "plugin" then
+      local r = extraRow(lastAnchor, 16)
+      r.label:SetText("Settings appear once the plugin has loaded.")
+      W.SetTextColor(r.label, "textMuted")
+    end
+    page.detail:SetContentHeight(260)
+  end
+end
+
+-- Third-party page ------------------------------------------------------------------------------------------
+function Manager:CreateThirdPartyPage()
+  local page = CreateFrame("Frame", nil, self.content)
+  page:SetAllPoints()
+  local intro = W.Text(page, "small", "text2")
+  intro:SetPoint("TOPLEFT", 0, 0)
+  intro:SetPoint("RIGHT", page, "RIGHT")
+  intro:SetJustifyH("LEFT")
+  intro:SetWordWrap(true)
+  intro:SetText("Choose which third-party addons run for characters on this profile. Changes are collected into a reload plan (banner above); nothing changes until you apply it.")
+  local list = W.Scroll(page)
+  list:SetPoint("TOPLEFT", 0, -34)
+  list:SetPoint("BOTTOMRIGHT")
+  page.list, page.rows = list, {}
+  function page.Refresh() Manager:RefreshThirdParty(page) end
+  return page
+end
+
+function Manager:RefreshThirdParty(page)
+  local issuesByAddon = {}
+  for _, issue in ipairs(L().plan and L().plan.issues or {}) do
+    for _, a in ipairs(issue.addons or {}) do issuesByAddon[a] = issue end
+  end
+  local addons = {}
+  for _, a in ipairs(L().addons) do
+    local m = a.manifest
+    if not m and not a.name:match("^Blizzard_") then addons[#addons + 1] = a end
+  end
+  table.sort(addons, function(x, y) return x.title:lower() < y.title:lower() end)
+  local content = page.list.content
+  for i, a in ipairs(addons) do
+    local r = page.rows[i] or listRow(content)
+    page.rows[i] = r
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * 42)
+    r:SetPoint("RIGHT", content, "RIGHT", -4, 0)
+    r:Show()
+    local want = Storage.profile.thirdParty[a.name]
+    local desired = want == nil and a.enabled or want
+    local pending = want ~= nil and want ~= a.enabled
+    r.dot:SetState(pending and "reload" or (a.loaded and "active" or (a.enabled and "suppressed" or "disabled")))
+    r.name:SetText(a.title)
+    local issue = issuesByAddon[a.name]
+    local sub
+    if pending then sub = (want and "Will be enabled" or "Will be disabled") .. " after reload"
+    elseif issue then sub = issue.text
+    elseif a.loaded then sub = "Loaded"
+    elseif a.enabled then sub = a.lod and "Load on demand" or ("Not loaded: " .. tostring(a.reason or "?"))
+    else sub = "Turned off for this character" end
+    r.sub:SetText(sub)
+    W.SetTextColor(r.sub, pending and "warning" or (issue and (issue.kind == "exclusive" and "danger" or "warning") or "textMuted"))
+    r.ver:SetText(a.version and ("v" .. a.version) or "")
+    r.toggle:Show()
+    r.toggle:SetChecked(desired)
+    r.toggle:SetScript("OnClick", function(t)
+      t:SetChecked(not t:GetChecked())
+      L():SetThirdParty(a.name, t:GetChecked())
+    end)
+    r:SetSelected(false)
+    r:SetScript("OnClick", nil)
+  end
+  for i = #addons + 1, #page.rows do page.rows[i]:Hide() end
+  page.list:SetContentHeight(#addons * 42 + 8)
+end
+
+-- Appearance page ----------------------------------------------------------------------------------------------
+function Manager:CreateAppearancePage()
+  local page = CreateFrame("Frame", nil, self.content)
+  page:SetAllPoints()
+  local y = 0
+  local rows = {}
+  local function row(labelText, build)
+    local r = CreateFrame("Frame", nil, page)
+    r:SetPoint("TOPLEFT", 0, -y)
+    r:SetPoint("RIGHT", page, "RIGHT")
+    r:SetHeight(Theme:M("row") + 6)
+    local label = W.Text(r, "body", "text2")
+    label:SetPoint("LEFT", 0, 0)
+    label:SetText(labelText)
+    r.control = build(r)
+    r.control:SetPoint("LEFT", 180, 0)
+    rows[#rows + 1] = r
+    y = y + Theme:M("row") + 12
+    return r
+  end
+  local ui = function() return Theme:UI() end
+
+  local themeRow = row("Theme", function(r)
+    return W.Dropdown(r, function()
+      local items = {}
+      for _, name in ipairs(Theme:List()) do items[#items + 1] = { value = name, text = name } end
+      return items
+    end, function(v) Theme:SetUI("theme", v) Manager:Refresh() end)
+  end)
+  themeRow.control:SetWidth(200)
+
+  local accentRow = row("Accent", function(r)
+    return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
+      function(v) Theme:SetUI("accentMode", v) end)
+  end)
+  local swatch = W.ColorSwatch(accentRow, function() return ui().accent end, function(hex)
+    ui().accent = hex
+    ui().accentMode = "custom"
+    Theme:Changed()
+    accentRow.control:SetSelected("custom")
+  end)
+  swatch:SetPoint("LEFT", accentRow.control, "RIGHT", 10, 0)
+
+  local densityRow = row("Density", function(r)
+    return W.Segmented(r, { { value = "comfortable", text = "Comfortable" }, { value = "compact", text = "Compact" } },
+      function(v) Theme:SetUI("density", v) end)
+  end)
+  local intensityRow = row("Feedback", function(r)
+    return W.Segmented(r, { { value = "off", text = "Off" }, { value = "subtle", text = "Subtle" }, { value = "normal", text = "Normal" }, { value = "expressive", text = "Expressive" } },
+      function(v)
+        Theme:SetUI("intensity", v)
+        Feedback:Toast({ text = "Feedback intensity: " .. v, kind = "info", priority = "low" })
+      end)
+  end)
+  local alphaRow = row("Panel opacity", function(r)
+    local s = W.Slider(r, 0.6, 1, 0.01, function(v) Theme:SetUI("alpha", v) end)
+    s:SetWidth(200)
+    return s
+  end)
+  local scaleRow = row("Font scale", function(r)
+    local s = W.Slider(r, 0.8, 1.4, 0.05, function(v) Theme:SetUI("fontScale", v) end)
+    s:SetWidth(200)
+    return s
+  end)
+  local toggles = {}
+  for _, def in ipairs({
+    { key = "reducedMotion", label = "Reduced motion" },
+    { key = "sound", label = "Sounds (SFX channel, muted in combat)" },
+    { key = "colorblind", label = "Colorblind-safe status colors" },
+  }) do
+    toggles[def.key] = row(def.label, function(r)
+      return W.Toggle(r, function(v) Theme:SetUI(def.key, v) end)
+    end)
+  end
+
+  local profileRow = row("Profile", function(r)
+    return W.Dropdown(r, function()
+      local items = {}
+      for _, name in ipairs(Storage:ListProfiles()) do items[#items + 1] = { value = name, text = name } end
+      return items
+    end, function(v) Manager:SwitchProfile(v, false) end)
+  end)
+  profileRow.control:SetWidth(160)
+  local newBox = W.EditBox(profileRow, { onCommit = function(text)
+    text = Util.Trim(text)
+    if text ~= "" then Manager:SwitchProfile(text, true) end
+  end })
+  newBox:SetWidth(140)
+  newBox:SetPoint("LEFT", profileRow.control, "RIGHT", 10, 0)
+  W.Tip(newBox, "New profile", "Type a name and press Enter to copy the current profile.")
+
+  local buttons = CreateFrame("Frame", nil, page)
+  buttons:SetPoint("TOPLEFT", 0, -(y + 6))
+  buttons:SetSize(600, 30)
+  local mover = W.Button(buttons, "Mover mode", "default", function()
+    Manager.frame:Hide()
+    ns.Layout:SetMoverMode(true)
+  end)
+  mover:SetPoint("LEFT")
+  local test = W.Button(buttons, "Test feedback", "default", function(b)
+    Feedback:Toast({ text = "This is a toast", sub = "With an Undo action", kind = "success", action = { label = "Undo", fn = function() end } })
+    Feedback:Attention(Manager.frame, "manager-test")
+    Feedback:Delta(b, math.random(100, 900), " XP")
+  end)
+  test:SetPoint("LEFT", mover, "RIGHT", 8, 0)
+
+  function page.Refresh()
+    themeRow.control:SetValue(Theme:Name())
+    accentRow.control:SetSelected(ui().accentMode)
+    swatch:Refresh()
+    densityRow.control:SetSelected(ui().density)
+    intensityRow.control:SetSelected(ui().intensity)
+    alphaRow.control:SetValueSilent(ui().alpha)
+    scaleRow.control:SetValueSilent(ui().fontScale or 1)
+    for key, r in pairs(toggles) do r.control:SetChecked(ui()[key]) end
+    profileRow.control:SetValue(Storage.profileName)
+  end
+  return page
+end
+
+function Manager:SwitchProfile(name, copy)
+  if Storage:SetProfile(name, copy) then
+    StaticPopupDialogs.KEYSTONE_RELOAD = StaticPopupDialogs.KEYSTONE_RELOAD or {
+      text = "Keystone: switch profile now? The UI will reload.",
+      button1 = ACCEPT, button2 = CANCEL, timeout = 0, whileDead = true, hideOnEscape = true,
+      OnAccept = function() ReloadUI() end,
+    }
+    StaticPopup_Show("KEYSTONE_RELOAD")
+  end
+end
+
+-- Diagnostics page --------------------------------------------------------------------------------------------------
+function Manager:CreateDiagnosticsPage()
+  local page = CreateFrame("Frame", nil, self.content)
+  page:SetAllPoints()
+  local bar = CreateFrame("Frame", nil, page)
+  bar:SetPoint("TOPLEFT")
+  bar:SetPoint("TOPRIGHT")
+  bar:SetHeight(Theme:M("row"))
+  local copy = W.Button(bar, "Copy report", "primary", function() Manager:ShowCopyBox(Telemetry:Report(Manager:ReportExtra())) end)
+  copy:SetPoint("LEFT")
+  local selftest = W.Button(bar, "Run self-test", "default", function() ns.Slash:Run("selftest") end)
+  selftest:SetPoint("LEFT", copy, "RIGHT", 6, 0)
+  local clear = W.Button(bar, "Clear", "ghost", function()
+    Telemetry:Clear()
+    Manager:Refresh()
+    Feedback:Toast({ text = "Diagnostics cleared", kind = "info", priority = "low" })
+  end)
+  clear:SetPoint("LEFT", selftest, "RIGHT", 6, 0)
+  local safe = W.Toggle(bar, function(v) Storage.db.safeModeNext = v or nil end)
+  safe:SetPoint("RIGHT", -150, 0)
+  local safeLabel = W.Text(bar, "small", "text2")
+  safeLabel:SetPoint("LEFT", safe, "RIGHT", 6, 0)
+  safeLabel:SetText("Safe mode next login")
+
+  local scroll = W.Scroll(page)
+  scroll:SetPoint("TOPLEFT", 0, -(Theme:M("row") + 10))
+  scroll:SetPoint("BOTTOMRIGHT")
+  local text = W.Text(scroll.content, "small", "text2")
+  text:SetPoint("TOPLEFT", 0, 0)
+  text:SetPoint("RIGHT", scroll.content, "RIGHT", -10, 0)
+  text:SetJustifyH("LEFT")
+  text:SetJustifyV("TOP")
+  text:SetWordWrap(true)
+  function page.Refresh()
+    safe:SetChecked(Storage.db.safeModeNext)
+    text:SetText(Telemetry:Report(Manager:ReportExtra()))
+    scroll:SetContentHeight(text:GetStringHeight() + 20)
+  end
+  return page
+end
+
+function Manager:ReportExtra()
+  local lines = { "keystone: " .. ns.VERSION .. " (API " .. ns.API_VERSION .. "), flavor " .. ns.Compat.flavor .. (L().safeMode and ", SAFE MODE" or "") }
+  local plan = L().plan
+  if plan then
+    lines[#lines + 1] = "plan:"
+    for _, id in ipairs(Util.SortedKeys(plan.nodes)) do
+      local st = plan.nodes[id]
+      lines[#lines + 1] = ("  %-28s %-10s %s"):format(id, st.state, st.reason or "")
+    end
+  end
+  return lines
+end
+
+function Manager:ShowCopyBox(text)
+  if not self.copyBox then
+    local p = W.Panel(UIParent, { name = "KeystoneCopyBox", title = "Copy (Ctrl+C)", width = 640, height = 420, strata = "DIALOG", closable = true, movable = true })
+    p:SetPoint("CENTER")
+    tinsert(UISpecialFrames, "KeystoneCopyBox")
+    local sf = CreateFrame("ScrollFrame", nil, p.body, "UIPanelScrollFrameTemplate")
+    sf:SetPoint("TOPLEFT")
+    sf:SetPoint("BOTTOMRIGHT", -24, 0)
+    local eb = CreateFrame("EditBox", nil, sf)
+    eb:SetMultiLine(true)
+    eb:SetAutoFocus(false)
+    eb:SetWidth(580)
+    W.ApplyFont(eb, "small")
+    eb:SetTextColor(Theme:C("text"))
+    eb:SetScript("OnEscapePressed", function() p:Hide() end)
+    sf:SetScrollChild(eb)
+    p.edit = eb
+    self.copyBox = p
+  end
+  self.copyBox:Show()
+  self.copyBox.edit:SetText(text)
+  self.copyBox.edit:HighlightText()
+  self.copyBox.edit:SetFocus()
+end
+
+-- Settings-panel entry ---------------------------------------------------------------------------------------------------
+function Manager:RegisterSettingsEntry()
+  local canvas = CreateFrame("Frame")
+  local title = W.Text(canvas, "title", "text")
+  title:SetPoint("TOPLEFT", 16, -16)
+  title:SetText("Keystone")
+  local desc = W.Text(canvas, "body", "text2")
+  desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
+  desc:SetText("Plugins, third-party addons, appearance and diagnostics live in the Keystone window.")
+  local open = W.Button(canvas, "Open Keystone  (/ks)", "primary", function()
+    if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
+    if InterfaceOptionsFrame and InterfaceOptionsFrame:IsShown() then InterfaceOptionsFrame:Hide() end
+    Manager:Toggle()
+  end)
+  open:SetPoint("TOPLEFT", desc, "BOTTOMLEFT", 0, -14)
+  self.settingsHandle = ns.Compat.RegisterSettingsCanvas(canvas, "Keystone")
+end

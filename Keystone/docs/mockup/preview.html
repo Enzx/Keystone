@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keystone — Modern Dark preview</title>
+<style>
+/* ================= Tokens: Keystone Modern Dark ================= */
+:root {
+  --s0: #0B0C10; --s1-rgb: 17,19,24; --s1: #111318; --s2: #171A21; --s3: #1F232C; --s4: #282D38;
+  --border-subtle: #2A2F3A; --border-strong: #3A4150;
+  --text: #E7E9EE; --text-2: #A3A9B5; --text-muted: #6E7583; --text-inverse: #0B0C10;
+  --accent: #5B8CFF;
+  --accent-hover: color-mix(in srgb, var(--accent) 85%, white);
+  --accent-muted: color-mix(in srgb, var(--accent) 18%, transparent);
+  --success: #3DDC97; --warning: #FFB547; --danger: #FF5C6A; --info: #5CC8FF;
+  --panel-alpha: .94;
+
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --fs-title: 14px; --fs-body: 12px; --fs-small: 10.5px; --fs-num: 12px;
+
+  --radius: 4px; --pad: 10px; --gap: 6px; --row: 24px; --titlebar: 26px; --icon: 16px;
+
+  --t-instant: 80ms; --t-quick: 150ms; --t-normal: 250ms; --t-slow: 400ms;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --shadow: 0 8px 24px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.03) inset;
+}
+body.compact { --radius: 3px; --pad: 6px; --gap: 4px; --row: 20px; --titlebar: 20px; --icon: 14px; }
+body.reduced, body[data-intensity="off"] { --t-instant: 0ms; --t-quick: 0ms; --t-normal: 0ms; --t-slow: 0ms; }
+@media (prefers-reduced-motion: reduce) { body { --t-normal: 0ms; --t-slow: 0ms; } }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 500 var(--fs-body)/1.45 var(--font); color: var(--text); background: #050608;
+  -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01";
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--fs-num); }
+.muted { color: var(--text-muted); } .secondary { color: var(--text-2); }
+.small { font-size: var(--fs-small); }
+
+/* ================= Demo control bar (outside the "game") ================= */
+.demo-bar {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  padding: 8px 16px; background: #08090C; border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px; color: var(--text-2); z-index: 50;
+}
+.demo-bar h1 { font-size: 13px; margin: 0 8px 0 0; color: var(--text); font-weight: 650; letter-spacing: .2px; }
+.demo-bar h1 span { color: var(--accent); }
+.demo-group { display: flex; align-items: center; gap: 6px; }
+.demo-group > label { color: var(--text-muted); text-transform: uppercase; font-size: 10px; letter-spacing: .6px; }
+.swatches { display: flex; gap: 4px; }
+.swatch-btn { width: 16px; height: 16px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; outline-offset: 2px; }
+.swatch-btn[aria-pressed="true"] { border-color: var(--text); }
+.demo-bar input[type=color] { width: 22px; height: 18px; padding: 0; border: 1px solid var(--border-strong); background: none; border-radius: 3px; cursor: pointer; }
+
+/* ================= Game screen ================= */
+.screen {
+  position: relative; flex: 1; overflow: hidden;
+  background:
+    radial-gradient(1200px 500px at 70% 110%, rgba(40,70,60,.55), transparent 60%),
+    radial-gradient(900px 400px at 15% 100%, rgba(60,45,80,.45), transparent 60%),
+    radial-gradient(700px 300px at 85% 10%, rgba(255,170,90,.10), transparent 60%),
+    linear-gradient(180deg, #1a2030 0%, #222a36 40%, #1b2420 70%, #121814 100%);
+}
+.screen::before { /* distant hills */
+  content: ""; position: absolute; inset: auto 0 0 0; height: 45%;
+  background:
+    radial-gradient(60% 80% at 20% 100%, #18211b 60%, transparent 61%),
+    radial-gradient(50% 70% at 65% 100%, #141c17 60%, transparent 61%),
+    radial-gradient(40% 55% at 95% 100%, #1a231d 60%, transparent 61%);
+  opacity: .9; pointer-events: none;
+}
+.screen.combat { box-shadow: inset 0 0 0 2px rgba(255,92,106,.35), inset 0 0 120px rgba(255,92,106,.16); }
+body.moving .screen {
+  background-image:
+    linear-gradient(rgba(255,255,255,.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.04) 1px, transparent 1px),
+    linear-gradient(180deg, #1a2030 0%, #222a36 40%, #1b2420 70%, #121814 100%);
+  background-size: 16px 16px, 16px 16px, auto;
+}
+.layout {
+  position: absolute; inset: 16px 16px 64px 16px;
+  display: grid; gap: 16px; grid-template-columns: minmax(330px, 1.15fr) minmax(300px, 1fr) minmax(280px, .95fr);
+  align-items: start; overflow: auto; padding-bottom: 8px;
+}
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* ================= Panel ================= */
+.panel {
+  position: relative; background: rgba(var(--s1-rgb), var(--panel-alpha));
+  border: 1px solid var(--border-subtle); border-radius: var(--radius); box-shadow: var(--shadow);
+  transition: opacity var(--t-normal) var(--ease), box-shadow var(--t-quick) var(--ease), border-color var(--t-quick);
+  backdrop-filter: blur(2px);
+}
+.panel-head {
+  height: var(--titlebar); display: flex; align-items: center; gap: 8px; padding: 0 6px 0 var(--pad);
+  background: var(--s2); border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.panel-head .ttl { font-size: var(--fs-title); font-weight: 650; flex: 1; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+.panel-head .ttl .gem { width: 8px; height: 8px; transform: rotate(45deg); background: var(--accent); border-radius: 1px; flex: none; }
+.panel-body { padding: var(--pad); display: flex; flex-direction: column; gap: var(--gap); }
+.section-label { font-size: 10px; text-transform: uppercase; letter-spacing: .7px; color: var(--text-muted); margin-top: 4px; }
+hr.div { border: 0; border-top: 1px solid var(--border-subtle); margin: 4px 0; width: 100%; }
+
+/* ================= Controls ================= */
+.btn {
+  height: var(--row); padding: 0 10px; border-radius: var(--radius); font: inherit; color: var(--text);
+  background: var(--s3); border: 1px solid var(--border-strong); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  transition: background var(--t-instant), border-color var(--t-instant), transform var(--t-instant), box-shadow var(--t-quick);
+}
+.btn:hover, .btn.is-hover { background: var(--s4); }
+.btn:active, .btn.is-pressed { background: var(--s4); transform: translateY(1px); }
+.btn:focus-visible, .btn.is-focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-muted); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--text-inverse); font-weight: 650; }
+.btn.primary:hover { background: var(--accent-hover); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+.btn.ghost:hover { background: var(--s3); color: var(--text); }
+.btn.icon { width: var(--row); padding: 0; justify-content: center; }
+.btn[disabled], .btn.is-disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.btn.loading { color: transparent !important; position: relative; pointer-events: none; }
+.btn.loading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px; border-radius: 50%; border: 2px solid var(--text-2); border-right-color: transparent; animation: spin .7s linear infinite; }
+.btn.primary.loading::after { border-color: var(--text-inverse); border-right-color: transparent; }
+
+.field { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 8px; min-height: var(--row); }
+.field > .lbl { color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.field .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.field .hint { grid-column: 2; font-size: var(--fs-small); color: var(--text-muted); margin-top: -2px; }
+.field .err { grid-column: 2; font-size: var(--fs-small); color: var(--danger); margin-top: -2px; display: none; }
+.field.invalid .err { display: block; }
+.field.invalid .input { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent); }
+
+.input, select.input {
+  height: var(--row); flex: 1; min-width: 0; padding: 0 8px; font: inherit; color: var(--text);
+  background: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--radius); outline: none;
+  transition: border-color var(--t-quick), box-shadow var(--t-quick);
+}
+.input:hover { border-color: #4a5262; }
+.input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-muted); }
+select.input { appearance: none; padding-right: 24px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+select.input option { background: var(--s2); }
+
+input[type=range].slider { -webkit-appearance: none; appearance: none; flex: 1; height: 16px; background: transparent; cursor: pointer; }
+input[type=range].slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) var(--fill, 50%), var(--s4) var(--fill, 50%)); }
+input[type=range].slider::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--text); border: 0; box-shadow: 0 0 0 3px var(--accent-muted); transition: transform var(--t-instant); }
+input[type=range].slider:active::-webkit-slider-thumb { transform: scale(1.2); }
+input[type=range].slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--s4); }
+input[type=range].slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+input[type=range].slider::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text); border: 0; }
+input[type=range].slider:focus-visible { outline: none; }
+input[type=range].slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--accent); }
+
+.toggle { position: relative; width: 30px; height: 16px; flex: none; border-radius: 8px; background: var(--s4); border: 1px solid var(--border-strong); cursor: pointer; padding: 0; transition: background var(--t-quick), border-color var(--t-quick); }
+.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--text-2); transition: transform var(--t-quick) var(--ease), background var(--t-quick); }
+.toggle[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.toggle[aria-checked="true"]::after { transform: translateX(14px); background: var(--text-inverse); }
+.toggle:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-muted); }
+.toggle[disabled] { opacity: .4; cursor: not-allowed; }
+
+.swatch { width: 22px; height: 16px; border-radius: 3px; border: 1px solid var(--border-strong); cursor: pointer; position: relative; overflow: hidden; flex: none; }
+.swatch input { position: absolute; inset: -6px; opacity: 0; cursor: pointer; }
+.inherit-tag { font-size: var(--fs-small); color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px; }
+.inherit-tag.custom { color: var(--text-2); }
+.linkish { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; font-size: var(--fs-small); }
+.linkish:hover { text-decoration: underline; }
+.scope-badge { font-size: 9.5px; padding: 1px 5px; border-radius: 3px; background: var(--s3); color: var(--text-2); border: 1px solid var(--border-subtle); text-transform: uppercase; letter-spacing: .4px; }
+
+.seg { display: inline-flex; background: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 2px; gap: 2px; }
+.seg button { height: calc(var(--row) - 6px); padding: 0 10px; border: 0; border-radius: calc(var(--radius) - 1px); background: transparent; color: var(--text-2); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background var(--t-instant), color var(--t-instant); }
+.seg button:hover { color: var(--text); background: var(--s4); }
+.seg button[aria-pressed="true"] { background: var(--accent-muted); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* ================= Status language ================= */
+.dot { width: 14px; text-align: center; flex: none; font-size: 11px; line-height: 1; }
+.st-enabled { color: var(--success); } .st-disabled { color: var(--text-muted); }
+.st-suppressed { color: var(--warning); } .st-blocked, .st-failed { color: var(--danger); }
+.st-working { color: var(--info); } .st-reload { color: var(--warning); }
+.spinner { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--info); border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ================= Plugin list ================= */
+.plist { display: flex; flex-direction: column; margin: 0 calc(var(--pad) * -1); }
+.prow { display: grid; grid-template-columns: 18px 1fr auto auto; align-items: center; gap: 8px; padding: 4px var(--pad); min-height: calc(var(--row) + 8px); position: relative; transition: background var(--t-instant); }
+.prow:hover { background: var(--s3); }
+.prow.selected { background: var(--accent-muted); }
+.prow.selected::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; background: var(--accent); border-radius: 1px; }
+.prow .nm { display: flex; flex-direction: column; min-width: 0; }
+.prow .nm b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .nm .id { font-family: var(--mono); font-size: 10px; color: var(--text-muted); }
+.prow .reason { grid-column: 2 / 5; font-size: var(--fs-small); color: var(--text-2); display: flex; align-items: center; gap: 6px; margin-top: -2px; }
+.prow .reason .linkish { margin-left: auto; }
+.prow .ver { font-family: var(--mono); font-size: 10px; color: var(--text-muted); }
+.explain { grid-column: 1 / 5; margin: 4px 0 2px; padding: 8px 10px; background: var(--s0); border: 1px solid var(--border-subtle); border-radius: var(--radius); font-family: var(--mono); font-size: 10.5px; color: var(--text-2); white-space: pre; overflow-x: auto; display: none; }
+.prow.open .explain { display: block; animation: drop var(--t-quick) var(--ease); }
+@keyframes drop { from { opacity: 0; transform: translateY(-4px); } }
+.k-ok { color: var(--success); } .k-warn { color: var(--warning); } .k-bad { color: var(--danger); } .k-acc { color: var(--accent); }
+
+.banner { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent); background: color-mix(in srgb, var(--warning) 9%, transparent); }
+.banner .ic { color: var(--warning); font-size: 13px; line-height: 18px; }
+.banner .txt { flex: 1; }
+.banner .txt b { font-weight: 600; }
+.banner .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.banner[hidden] { display: none; }
+.cap-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cap-name { font-family: var(--mono); font-size: 11px; color: var(--text); }
+.pill { font-size: 9.5px; padding: 1px 6px; border-radius: 8px; background: var(--s3); color: var(--text-2); border: 1px solid var(--border-subtle); }
+
+/* ================= Chat preview ================= */
+.chat-preview { background: rgba(0,0,0,.35); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 8px 10px; font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.5; min-height: 64px; }
+.chat-preview .ts { transition: color var(--t-quick), font-size var(--t-quick); font-family: var(--mono); }
+.chat-preview .guild { color: #40FF40; } .chat-preview .say { color: #FFFFFF; } .chat-preview .party { color: #AAAAFF; }
+
+/* ================= Bars ================= */
+.bar { position: relative; height: 14px; background: var(--s0); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow: hidden; }
+.bar .fill { position: absolute; inset: 0 auto 0 0; width: 50%; background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 60%), var(--bar-color, var(--accent)); transition: width var(--t-slow) var(--ease), background-color var(--t-quick); }
+.bar .fill::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 2px; background: rgba(255,255,255,.55); box-shadow: 0 0 6px rgba(255,255,255,.6); }
+.bar .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 10px; color: var(--text); text-shadow: 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+.bar.tint-success { box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 45%, transparent); transition: box-shadow var(--t-normal); }
+.shimmer { background-image: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.18) 50%, transparent 70%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+
+/* XP panel (bottom) */
+.xp-wrap { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); z-index: 5; }
+.xp-wrap .panel { padding: 6px 8px; display: flex; align-items: center; gap: 10px; }
+.xp-wrap .bar { flex: 1; height: 12px; }
+.xp-wrap .lvl { font-weight: 650; font-size: 11px; color: var(--text-2); }
+.xp-wrap .xpnum { min-width: 120px; text-align: right; }
+.xp-wrap.idle .panel { opacity: .3; }
+.delta-host { position: relative; }
+.delta { position: absolute; right: 0; bottom: 100%; margin-bottom: 4px; font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 3px; white-space: nowrap; pointer-events: none; animation: floatup 1.6s var(--ease) forwards; }
+.delta.up { color: var(--success); background: color-mix(in srgb, var(--success) 14%, var(--s1)); border: 1px solid color-mix(in srgb, var(--success) 35%, transparent); }
+.delta.down { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--s1)); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); }
+@keyframes floatup { 0% { opacity: 0; transform: translateY(4px); } 15% { opacity: 1; transform: translateY(0); } 70% { opacity: 1; transform: translateY(-6px); } 100% { opacity: 0; transform: translateY(-10px); } }
+body[data-intensity="subtle"] .delta { animation-name: fadeonly; }
+body[data-intensity="expressive"] .delta { font-size: 13px; animation-duration: 2.4s; }
+body.reduced .delta { animation-name: fadeonly; }
+@keyframes fadeonly { 0% { opacity: 0; } 15% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ================= Feedback effects ================= */
+.fx-success { animation: fx-success 600ms var(--ease); }
+@keyframes fx-success { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+.fx-shake { animation: fx-shake 300ms var(--ease); }
+@keyframes fx-shake { 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+.fx-pulse-strong { animation: fx-pulse 900ms var(--ease); }
+.fx-pulse-weak { animation: fx-pulse-weak 700ms var(--ease); }
+@keyframes fx-pulse { 0% { box-shadow: var(--shadow), 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent); border-color: var(--accent); } 100% { box-shadow: var(--shadow), 0 0 0 14px transparent; } }
+@keyframes fx-pulse-weak { 0% { box-shadow: var(--shadow), 0 0 0 0 color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); } 100% { box-shadow: var(--shadow), 0 0 0 6px transparent; } }
+.fx-edge { border-color: var(--accent) !important; box-shadow: var(--shadow), inset 3px 0 0 var(--accent) !important; }
+.fx-threshold { animation: fx-thr 700ms var(--ease); }
+@keyframes fx-thr { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bar-color) 70%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+.fx-flash { animation: fx-flash 500ms var(--ease); }
+@keyframes fx-flash { 0% { background: color-mix(in srgb, var(--accent) 30%, transparent); } 100% { background: transparent; } }
+body[data-intensity="subtle"] .fx-shake { animation: none; }
+body[data-intensity="subtle"] .fx-pulse-strong, body[data-intensity="subtle"] .fx-pulse-weak { animation: none; border-color: var(--accent); }
+body[data-intensity="expressive"] .fx-pulse-strong { animation-duration: 1300ms; }
+body[data-intensity="off"] [class*="fx-"] { animation: none !important; }
+body.reduced .fx-shake, body.reduced .fx-pulse-strong, body.reduced .fx-pulse-weak, body.reduced .fx-threshold, body.reduced .fx-success { animation: none; }
+
+/* ================= Toasts ================= */
+.toasts { position: absolute; right: 16px; bottom: 64px; display: flex; flex-direction: column-reverse; gap: 8px; z-index: 40; width: 320px; pointer-events: none; }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; background: var(--s2); border: 1px solid var(--border-subtle); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.5); position: relative; overflow: hidden; animation: toast-in var(--t-normal) var(--ease); }
+.toast.out { animation: toast-out var(--t-quick) var(--ease) forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(4px); } }
+body[data-intensity="subtle"] .toast, body.reduced .toast { animation-name: fadeonly-in; }
+@keyframes fadeonly-in { from { opacity: 0; } }
+.toast .tic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none; color: var(--text-inverse); }
+.toast.success .tic { background: var(--success); } .toast.error .tic { background: var(--danger); }
+.toast.warning .tic { background: var(--warning); } .toast.info .tic { background: var(--info); }
+.toast .tx { flex: 1; min-width: 0; }
+.toast .tx small { display: block; color: var(--text-2); font-size: var(--fs-small); }
+.toast .prog { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); opacity: .7; animation: prog linear forwards; }
+@keyframes prog { from { width: 100%; } to { width: 0; } }
+.toast-more { pointer-events: auto; align-self: flex-end; font-size: var(--fs-small); color: var(--text-2); background: var(--s2); border: 1px solid var(--border-subtle); padding: 2px 8px; border-radius: 10px; }
+
+/* combat chip */
+.combat-chip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 45; display: none; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 12px; background: color-mix(in srgb, var(--danger) 16%, var(--s1)); border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); font-size: 11px; font-weight: 600; }
+.screen.combat .combat-chip { display: inline-flex; }
+.combat-chip .held { color: var(--text-2); font-weight: 500; }
+
+/* ================= Mover mode ================= */
+.mover { display: none; }
+body.moving .mover {
+  display: flex; position: absolute; inset: -1px; z-index: 20; border: 1px dashed var(--accent); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 10%, rgba(11,12,16,.55)); align-items: center; justify-content: center; flex-direction: column; gap: 4px;
+  cursor: grab; user-select: none; outline: none;
+}
+body.moving .mover:focus-visible { box-shadow: 0 0 0 3px var(--accent-muted); border-style: solid; }
+body.moving .mover.dragging { cursor: grabbing; background: color-mix(in srgb, var(--accent) 18%, rgba(11,12,16,.55)); }
+.mover b { font-size: 12px; } .mover span { font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+.guide { position: absolute; background: var(--accent); opacity: .8; z-index: 30; display: none; pointer-events: none; }
+.guide.v { top: 0; bottom: 0; width: 1px; } .guide.h { left: 0; right: 0; height: 1px; }
+.mover-hint { position: absolute; top: 12px; left: 16px; z-index: 45; display: none; padding: 6px 10px; border-radius: var(--radius); background: var(--s2); border: 1px solid var(--accent); font-size: 11px; color: var(--text-2); gap: 10px; align-items: center; }
+body.moving .mover-hint { display: inline-flex; }
+kbd { font-family: var(--mono); font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--s4); border: 1px solid var(--border-strong); color: var(--text); }
+
+/* states gallery */
+.gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.gallery .cell { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.gallery .cell > span { color: var(--text-muted); font-size: var(--fs-small); }
+.legend { display: grid; grid-template-columns: 18px 1fr; gap: 4px 6px; align-items: center; }
+.tooltip { position: fixed; z-index: 100; pointer-events: none; max-width: 240px; padding: 6px 8px; background: var(--s2); border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: 11px; box-shadow: 0 6px 18px rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t-quick); }
+.tooltip.show { opacity: 1; }
+.tooltip b { display: block; margin-bottom: 2px; }
+.health-row { display: flex; align-items: center; gap: 8px; }
+.health-row .bar { flex: 1; }
+</style>
+</head>
+<body data-intensity="normal">
+
+<!-- ======================= Demo controls (not part of the addon UI) ======================= -->
+<header class="demo-bar" aria-label="Preview controls">
+  <h1>Keystone <span>·</span> Modern Dark preview</h1>
+  <div class="demo-group"><label>Accent</label>
+    <div class="swatches" id="accents"></div>
+    <input type="color" id="accentCustom" value="#5B8CFF" title="Custom accent">
+  </div>
+  <div class="demo-group"><label>Density</label>
+    <div class="seg" id="density"><button aria-pressed="true" data-v="comfortable">Comfortable</button><button aria-pressed="false" data-v="compact">Compact</button></div>
+  </div>
+  <div class="demo-group"><label>Feedback</label>
+    <div class="seg" id="intensity"><button data-v="off" aria-pressed="false">Off</button><button data-v="subtle" aria-pressed="false">Subtle</button><button data-v="normal" aria-pressed="true">Normal</button><button data-v="expressive" aria-pressed="false">Expressive</button></div>
+  </div>
+  <div class="demo-group"><label>Alpha</label><input type="range" class="slider" id="alpha" min="75" max="100" value="94" style="width:80px"><span class="num" id="alphaV">0.94</span></div>
+  <div class="demo-group"><label>Reduced motion</label><button class="toggle" role="switch" aria-checked="false" id="reduced" aria-label="Reduced motion"></button></div>
+  <div class="demo-group"><label>Sound</label><button class="toggle" role="switch" aria-checked="false" id="sound" aria-label="Sound"></button></div>
+  <div class="demo-group" style="margin-left:auto">
+    <button class="btn" id="combatBtn">⚔ Enter combat</button>
+    <button class="btn" id="moverBtn">✥ Mover mode</button>
+  </div>
+</header>
+
+<!-- ======================= Simulated game screen ======================= -->
+<main class="screen" id="screen">
+  <div class="combat-chip" id="combatChip">⚔ In combat <span class="held" id="heldCount"></span></div>
+  <div class="mover-hint" id="moverHint">Drag panels · <kbd>←↑↓→</kbd> nudge 1px · <kbd>Shift</kbd> 10px · snaps to 8px grid · <kbd>Esc</kbd> cancel <button class="btn primary" id="moverDone" style="height:20px">Done</button></div>
+  <div class="guide v" id="guideV"></div><div class="guide h" id="guideH"></div>
+
+  <div class="layout" id="layout">
+    <!-- ============ Column 1: Plugin manager ============ -->
+    <div class="col">
+      <section class="panel" id="p-plugins" data-title="Plugin Manager" data-id="keystone.plugins">
+        <div class="mover" tabindex="0"><b>Plugin Manager</b><span>keystone.plugins</span></div>
+        <div class="panel-head">
+          <div class="ttl"><span class="gem"></span>Plugins</div>
+          <span class="pill num" id="pluginCount"></span>
+          <button class="btn ghost icon" title="Close" aria-label="Close">✕</button>
+        </div>
+        <div class="panel-body">
+          <div class="banner" id="reloadBanner" hidden>
+            <span class="ic">⟳</span>
+            <div class="txt"><b>Reload needed</b><div class="secondary small" id="reloadText"></div></div>
+            <div class="acts"><button class="btn ghost" id="discardPlan">Discard</button><button class="btn primary" id="applyPlan">Apply &amp; Reload</button></div>
+          </div>
+
+          <div class="section-label">Capabilities</div>
+          <div class="cap-row">
+            <div><span class="cap-name">chat.frame</span> <span class="pill">exclusive</span></div>
+            <div class="seg" id="chatPin">
+              <button data-v="prat" aria-pressed="false">Prat-3.0</button>
+              <button data-v="chattynator" aria-pressed="true">Chattynator <span class="k-acc">📌</span></button>
+            </div>
+          </div>
+          <div class="cap-row">
+            <div><span class="cap-name">quest.db</span> <span class="pill">exclusive</span></div>
+            <span class="secondary small">Questie <span class="muted num">v10.x</span></span>
+          </div>
+          <hr class="div">
+          <div class="section-label">Installed</div>
+          <div class="plist" id="plist"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ Column 2: Options ============ -->
+    <div class="col">
+      <section class="panel" id="p-options" data-title="Chat Timestamps" data-id="chat.timestamps">
+        <div class="mover" tabindex="0"><b>Chat Timestamps · options</b><span>chat.timestamps</span></div>
+        <div class="panel-head">
+          <div class="ttl"><span class="gem"></span>Chat Timestamps</div>
+          <span class="small st-enabled">● Enabled</span>
+          <button class="btn ghost icon" title="Close" aria-label="Close">✕</button>
+        </div>
+        <div class="panel-body">
+          <div class="chat-preview" id="chatPreview" aria-live="polite"></div>
+
+          <div class="section-label">Format</div>
+          <div class="field">
+            <div class="lbl">Preset</div>
+            <div class="ctl"><select class="input" id="fmtPreset"><option value="%H:%M">%H:%M — 14:32</option><option value="%H:%M:%S">%H:%M:%S — 14:32:07</option><option value="%I:%M %p">%I:%M %p — 02:32 PM</option><option value="custom">Custom…</option></select></div>
+          </div>
+          <div class="field" id="fmtField">
+            <div class="lbl">Custom</div>
+            <div class="ctl"><input class="input num" id="fmtCustom" value="[%H:%M]" spellcheck="false" aria-describedby="fmtErr"></div>
+            <div class="err" id="fmtErr">✕ Needs at least one token: %H %M %S %I %p — value not saved</div>
+            <div class="hint">Tokens: %H %M %S %I %p</div>
+          </div>
+
+          <div class="section-label">Appearance</div>
+          <div class="field">
+            <div class="lbl">Size</div>
+            <div class="ctl"><input type="range" class="slider" id="size" min="8" max="24" value="12"><span class="num" id="sizeV" style="width:22px;text-align:right">12</span></div>
+            <div class="hint" id="sizeHint"><span class="inherit-tag">↺ inherited from theme · font.body</span></div>
+          </div>
+          <div class="field">
+            <div class="lbl">Color</div>
+            <div class="ctl">
+              <label class="swatch" id="colorSw" style="background:#888888"><input type="color" id="color" value="#888888" aria-label="Timestamp color"></label>
+              <span class="num secondary" id="colorV">#888888</span>
+              <span class="inherit-tag" id="colorTag">↺ inherited</span>
+              <button class="linkish" id="colorReset" hidden>Reset</button>
+            </div>
+          </div>
+
+          <div class="section-label">Behaviour</div>
+          <div class="field">
+            <div class="lbl">Hide in combat <span class="scope-badge">char</span></div>
+            <div class="ctl"><button class="toggle" role="switch" aria-checked="false" id="hideCombat" aria-label="Hide in combat"></button></div>
+          </div>
+          <div class="field" id="replaceField">
+            <div class="lbl">Replace Blizzard timestamps</div>
+            <div class="ctl"><button class="toggle" role="switch" aria-checked="false" id="replaceBlz" aria-label="Replace Blizzard timestamps"></button><span class="small st-reload" id="replaceDot" hidden>● Apply / reload required</span></div>
+          </div>
+          <hr class="div">
+          <div style="display:flex;gap:6px;justify-content:flex-end">
+            <button class="btn ghost" id="resetAll">Reset to defaults</button>
+            <button class="btn" id="exportBtn">Export</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ Column 3: Feedback lab + states ============ -->
+    <div class="col">
+      <section class="panel" id="p-lab" data-title="Feedback lab" data-id="keystone.lab">
+        <div class="mover" tabindex="0"><b>Feedback lab</b><span>keystone.lab</span></div>
+        <div class="panel-head"><div class="ttl"><span class="gem"></span>Smart feedback</div></div>
+        <div class="panel-body">
+          <div class="section-label">Threshold · fires once per crossing</div>
+          <div class="health-row">
+            <div class="bar delta-host" id="hpBar"><div class="fill" id="hpFill" style="width:80%"></div><div class="label" id="hpLabel">80%</div></div>
+          </div>
+          <input type="range" class="slider" id="hp" min="0" max="100" value="80" aria-label="Health">
+          <div class="small muted">Drag down past 35% and 15%: the bar shifts colour and pulses <i>once</i>. Coming back above 35% gives a short success tint.</div>
+
+          <div class="section-label">Coalescing &amp; deltas</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn" id="xpOne">+ XP</button>
+            <button class="btn" id="xpBurst">+ XP ×10 burst</button>
+            <button class="btn" id="xpLoss">− Rested</button>
+          </div>
+          <div class="small muted">A burst within 0.5 s merges into one badge on the XP bar below.</div>
+
+          <div class="section-label">Attention decay</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn" id="attnBtn">Ping plugin panel</button>
+            <span class="small muted" id="attnState" style="align-self:center">1st: strong pulse</span>
+          </div>
+
+          <div class="section-label">Time-sliced job</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="btn" id="jobBtn">Index QuestDB</button>
+            <div class="bar" style="flex:1"><div class="fill" id="jobFill" style="width:0%;--bar-color:var(--info)"></div><div class="label" id="jobLabel">idle</div></div>
+          </div>
+
+          <div class="section-label">Toasts</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn" id="tInfo">Info</button>
+            <button class="btn" id="tWarn">Warning (high)</button>
+            <button class="btn" id="tErr">Error (critical)</button>
+            <button class="btn" id="tSpam">Spam ×6</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="p-states" data-title="States & status" data-id="keystone.states">
+        <div class="mover" tabindex="0"><b>States &amp; status</b><span>keystone.states</span></div>
+        <div class="panel-head"><div class="ttl"><span class="gem"></span>States &amp; status</div></div>
+        <div class="panel-body">
+          <div class="gallery">
+            <div class="cell"><span>Rest</span><button class="btn">Button</button></div>
+            <div class="cell"><span>Hover</span><button class="btn is-hover">Button</button></div>
+            <div class="cell"><span>Pressed</span><button class="btn is-pressed">Button</button></div>
+            <div class="cell"><span>Focus</span><button class="btn is-focus">Button</button></div>
+            <div class="cell"><span>Primary</span><button class="btn primary">Apply</button></div>
+            <div class="cell"><span>Disabled</span><button class="btn" disabled data-tip="Requires Prat-3.0|Enable it in the plugin list first.">Button</button></div>
+            <div class="cell"><span>Loading</span><button class="btn loading">Button</button></div>
+            <div class="cell"><span>Selected</span><div class="seg"><button aria-pressed="true">On</button><button aria-pressed="false">Off</button></div></div>
+          </div>
+          <hr class="div">
+          <div class="legend">
+            <span class="dot st-enabled">●</span><span>Enabled / healthy</span>
+            <span class="dot st-disabled">○</span><span>Disabled by you</span>
+            <span class="dot st-suppressed">◐</span><span>Suppressed — lost an exclusive capability</span>
+            <span class="dot st-blocked">✕</span><span>Blocked / failed</span>
+            <span class="dot st-working"><span class="spinner"></span></span><span>Working</span>
+            <span class="dot st-reload">⟳</span><span>Reload pending</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- XP bar -->
+  <div class="xp-wrap" id="xpWrap">
+    <section class="panel" id="p-xp" data-title="XP Bar" data-id="xp.bar">
+      <div class="mover" tabindex="0"><b>XP Bar</b><span>xp.bar</span></div>
+      <span class="lvl">Lv <span class="num" id="lvl">42</span></span>
+      <div class="bar delta-host" id="xpBar"><div class="fill" id="xpFill" style="width:40%"></div></div>
+      <span class="num xpnum delta-host" id="xpNum">4,000 / 10,000</span>
+    </section>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</main>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const body = document.body, screen = $("#screen");
+const fmtN = n => Math.round(n).toLocaleString("en-US");
+const reduced = () => body.classList.contains("reduced") || body.dataset.intensity === "off";
+
+/* ===================== Feedback service ===================== */
+const PRI = { low: 0, normal: 1, high: 2, critical: 3 };
+const Feedback = {
+  combat: false, held: [], attn: new Map(), flashes: [], sound: false,
+
+  canFlash() { // safety: max 3 flashes per second
+    const now = performance.now();
+    this.flashes = this.flashes.filter(t => now - t < 1000);
+    if (this.flashes.length >= 3) return false;
+    this.flashes.push(now); return true;
+  },
+  fx(el, cls) {
+    if (!el || body.dataset.intensity === "off" || !this.canFlash()) return;
+    el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+    el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
+  },
+  success(el) { this.fx(el, "fx-success"); this.beep("confirm", "normal"); },
+  error(el) { this.fx(el, "fx-shake"); this.beep("alert", "high"); },
+
+  attention(el) {
+    const now = performance.now();
+    let r = this.attn.get(el.id);
+    if (!r || now - r.last > 30000) r = { count: 0 };
+    r.count++; r.last = now; this.attn.set(el.id, r);
+    el.classList.remove("fx-edge");
+    if (r.count === 1) this.fx(el, "fx-pulse-strong");
+    else if (r.count === 2) this.fx(el, "fx-pulse-weak");
+    else { el.classList.add("fx-edge"); clearTimeout(r.t); r.t = setTimeout(() => el.classList.remove("fx-edge"), 4000); }
+    return r.count;
+  },
+
+  toast({ text, sub = "", kind = "info", priority = "normal", action = null, ttl }) {
+    if (this.combat && PRI[priority] < PRI.high) { this.held.push(text); updateCombatChip(); return; }
+    const host = $("#toasts");
+    const el = document.createElement("div");
+    el.className = "toast " + kind;
+    const icon = { success: "✓", error: "✕", warning: "!", info: "i" }[kind];
+    el.innerHTML = `<span class="tic">${icon}</span><div class="tx"></div>`;
+    $(".tx", el).textContent = text;
+    if (sub) { const s = document.createElement("small"); s.textContent = sub; $(".tx", el).append(s); }
+    if (action) {
+      const b = document.createElement("button"); b.className = "btn ghost"; b.textContent = action.label;
+      b.onclick = () => { action.fn(); dismiss(); }; el.append(b);
+    }
+    const life = ttl ?? (action ? 5000 : priority === "critical" ? 6000 : 3000);
+    const bar = document.createElement("div"); bar.className = "prog"; bar.style.animationDuration = life + "ms";
+    if (!reduced()) el.append(bar);
+    host.prepend(el);
+    const dismiss = () => { if (!el.isConnected) return; el.classList.add("out"); setTimeout(() => { el.remove(); this.stack(); }, 150); };
+    setTimeout(dismiss, life);
+    this.stack();
+    this.beep(kind === "error" ? "alert" : kind === "success" ? "confirm" : "click", priority);
+  },
+  stack() { // max 3 visible, older ones collapse into "+N more"
+    const host = $("#toasts");
+    $$(".toast-more", host).forEach(e => e.remove());
+    const ts = $$(".toast:not(.out)", host);
+    ts.forEach((t, i) => t.style.display = i < 3 ? "" : "none");
+    if (ts.length > 3) { const m = document.createElement("div"); m.className = "toast-more"; m.textContent = `+${ts.length - 3} more`; host.append(m); }
+  },
+  setCombat(on) {
+    this.combat = on;
+    if (!on && this.held.length) {
+      const n = this.held.length, first = this.held.slice(0, 2).join(" · ");
+      this.held = [];
+      this.toast({ text: `${n} update${n > 1 ? "s" : ""} while in combat`, sub: first + (n > 2 ? " …" : ""), kind: "info", priority: "normal", ttl: 5000 });
+    }
+    updateCombatChip();
+  },
+
+  ctx: null,
+  beep(type, priority) {
+    if (!this.sound || this.combat) return;
+    const lvl = body.dataset.intensity;
+    if (lvl === "off" || lvl === "subtle") return;
+    if (lvl === "normal" && PRI[priority] < PRI.high && type !== "confirm") return;
+    try {
+      this.ctx ??= new AudioContext();
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain(), t = this.ctx.currentTime;
+      const f = { click: [880, 880], confirm: [660, 990], alert: [520, 390] }[type];
+      o.frequency.setValueAtTime(f[0], t); o.frequency.linearRampToValueAtTime(f[1], t + .08);
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.06, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + .16);
+      o.connect(g).connect(this.ctx.destination); o.start(t); o.stop(t + .18);
+    } catch (e) { /* audio unavailable */ }
+  },
+};
+function updateCombatChip() {
+  $("#heldCount").textContent = Feedback.held.length ? `· ${Feedback.held.length} held` : "";
+}
+
+/* number tween (mono, tabular) */
+function tween(el, from, to, fmt, dur = 400) {
+  if (reduced() || from === to) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  cancelAnimationFrame(el._raf);
+  const step = now => {
+    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(from + (to - from) * e);
+    if (k < 1) el._raf = requestAnimationFrame(step);
+  };
+  el._raf = requestAnimationFrame(step);
+}
+function deltaBadge(host, amount, unit = "") {
+  if (body.dataset.intensity === "off") return;
+  const d = document.createElement("span");
+  d.className = "delta " + (amount >= 0 ? "up" : "down");
+  d.textContent = `${amount >= 0 ? "▲ +" : "▼ −"}${fmtN(Math.abs(amount))}${unit}`;
+  host.append(d); d.addEventListener("animationend", () => d.remove());
+}
+
+/* ===================== Demo bar ===================== */
+const ACCENTS = [["Keystone blue", "#5B8CFF"], ["Mage", "#3FC7EB"], ["Druid", "#FF7C0A"], ["Hunter", "#AAD372"], ["Paladin", "#F48CBA"], ["Warlock", "#8788EE"], ["Shaman", "#0070DD"], ["Rogue", "#FFF468"]];
+function setAccent(hex) {
+  document.documentElement.style.setProperty("--accent", hex);
+  $$("#accents .swatch-btn").forEach(b => b.setAttribute("aria-pressed", b.dataset.v.toLowerCase() === hex.toLowerCase()));
+  $("#accentCustom").value = hex;
+  updateSlider($("#size")); updateSlider($("#hp")); updateSlider($("#alpha"));
+}
+ACCENTS.forEach(([n, h]) => {
+  const b = document.createElement("button");
+  b.className = "swatch-btn"; b.style.background = h; b.dataset.v = h; b.title = n + (n === "Keystone blue" ? "" : " class color");
+  b.setAttribute("aria-label", b.title); b.onclick = () => setAccent(h);
+  $("#accents").append(b);
+});
+$("#accentCustom").oninput = e => setAccent(e.target.value);
+
+function segment(id, fn) {
+  $$(`#${id} button`).forEach(b => b.addEventListener("click", () => {
+    $$(`#${id} button`).forEach(x => x.setAttribute("aria-pressed", x === b));
+    fn(b.dataset.v, b);
+  }));
+}
+segment("density", v => body.classList.toggle("compact", v === "compact"));
+segment("intensity", v => { body.dataset.intensity = v; Feedback.toast({ text: `Feedback intensity: ${v}`, kind: "info", priority: "low" }); });
+
+function toggleSwitch(el, fn) {
+  el.addEventListener("click", () => { if (el.disabled) return; const on = el.getAttribute("aria-checked") !== "true"; el.setAttribute("aria-checked", on); fn(on); });
+}
+toggleSwitch($("#reduced"), on => body.classList.toggle("reduced", on));
+toggleSwitch($("#sound"), on => { Feedback.sound = on; if (on) Feedback.beep("confirm", "high"); });
+
+function updateSlider(s) { const p = (s.value - s.min) / (s.max - s.min) * 100; s.style.setProperty("--fill", p + "%"); }
+$$("input[type=range].slider").forEach(s => { updateSlider(s); s.addEventListener("input", () => updateSlider(s)); });
+$("#alpha").addEventListener("input", e => { const a = e.target.value / 100; document.documentElement.style.setProperty("--panel-alpha", a); $("#alphaV").textContent = a.toFixed(2); });
+
+$("#combatBtn").onclick = () => {
+  const on = !Feedback.combat;
+  screen.classList.toggle("combat", on);
+  $("#combatBtn").textContent = on ? "☮ Leave combat" : "⚔ Enter combat";
+  Feedback.setCombat(on);
+  if (on && body.classList.contains("moving")) exitMover(true);
+  applyHideInCombat();
+};
+
+/* ===================== Plugin manager ===================== */
+const STATE_META = {
+  enabled: ["●", "st-enabled", "Enabled"], disabled: ["○", "st-disabled", "Disabled"],
+  suppressed: ["◐", "st-suppressed", "Suppressed"], blocked: ["✕", "st-blocked", "Blocked"],
+  failed: ["✕", "st-failed", "Failed"], working: ["", "st-working", "Working"], reload: ["⟳", "st-reload", "Reload pending"],
+};
+const plugins = [
+  { id: "chat.timestamps", name: "Chat Timestamps", ver: "1.2.0", state: "enabled", reason: "Using chat.frame from Chattynator",
+    explain: `chat.timestamps  <span class="k-ok">ENABLED</span>\n  requires chat.frame@^1\n    adapter.chattynator  <span class="k-ok">selected</span> (your pin)\n    adapter.prat         <span class="k-warn">suppressed</span>` },
+  { id: "xp.bar", name: "XP Bar", ver: "0.9.0", state: "enabled" },
+  { id: "map.coords", name: "Map Coordinates", ver: "1.0.3", state: "disabled", reason: "Disabled by you" },
+  { id: "adapter.chattynator", name: "Chattynator adapter", ver: "→ 2.4", state: "enabled", reason: "Provides chat.frame@1" },
+  { id: "adapter.prat", name: "Prat-3.0 adapter", ver: "→ 3.9.71", state: "suppressed", reason: "chat.frame is provided by Chattynator (your pin)",
+    explain: `adapter.prat  <span class="k-warn">SUPPRESSED</span>\n  provides chat.frame@1  (exclusive)\n  winner: adapter.chattynator  — user pin\n  fix: <span class="k-acc">/ks pin chat.frame prat</span>` },
+  { id: "adapter.questie", name: "Questie adapter", ver: "→ 10.x", state: "enabled", reason: "Provides quest.db@1" },
+  { id: "quest.helper", name: "Quest Helper", ver: "0.4.0", state: "blocked", reason: "Requires map.pins@^2 — installed providers offer @1",
+    explain: `quest.helper  <span class="k-bad">BLOCKED</span>\n  requires map.pins@^2\n    adapter.openmap   provides map.pins@1  <span class="k-bad">✕ version</span>\n  fix: update OpenMap adapter, or install quest.helper 0.3.x` },
+  { id: "adapter.xperl", name: "XPerl adapter", ver: "→ 7.x", state: "failed", reason: "Error budget used: 5 errors in 60 s",
+    explain: `adapter.xperl  <span class="k-bad">ERRORED</span> (auto-disabled this session)\n  Adapters/XPerl.lua:88: attempt to index nil 'XPerl_Player'\n  5× in 60 s · first 21:04:12 · last 21:04:51\n  <span class="k-acc">/ks report</span> to copy diagnostics` },
+];
+const prevState = new Map();
+function renderPlugins() {
+  const list = $("#plist"); const open = new Set($$(".prow.open", list).map(r => r.dataset.id));
+  list.innerHTML = "";
+  for (const p of plugins) {
+    const [glyph, cls, label] = STATE_META[p.state];
+    const row = document.createElement("div");
+    row.className = "prow" + (open.has(p.id) ? " open" : ""); row.dataset.id = p.id;
+    const canToggle = ["enabled", "disabled"].includes(p.state);
+    row.innerHTML = `
+      <span class="dot ${cls}" title="${label}">${p.state === "working" ? '<span class="spinner"></span>' : glyph}</span>
+      <div class="nm"><b></b><span class="id">${p.id}</span></div>
+      <span class="ver">${p.ver}</span>
+      <button class="toggle" role="switch" aria-checked="${p.state === "enabled" || p.state === "working"}" ${canToggle ? "" : "disabled"} aria-label="Enable ${p.name}"></button>
+      ${p.reason ? `<div class="reason"><span class="${cls}">${label}</span><span>· </span><span class="rtx"></span>${p.explain ? '<button class="linkish why">Why?</button>' : ""}</div>` : ""}
+      ${p.explain ? `<div class="explain">${p.explain}</div>` : ""}`;
+    $("b", row).textContent = p.name;
+    if (p.reason) $(".rtx", row).textContent = p.reason;
+    if (!canToggle) $(".toggle", row).dataset.tip = `${label}|${p.reason || ""}`;
+    $(".toggle", row).addEventListener("click", () => canToggle && togglePlugin(p));
+    $(".why", row)?.addEventListener("click", () => row.classList.toggle("open"));
+    list.append(row);
+  }
+  const on = plugins.filter(p => p.state === "enabled").length;
+  $("#pluginCount").textContent = `${on}/${plugins.length} on`;
+}
+function togglePlugin(p) {
+  const before = { state: p.state, reason: p.reason };
+  if (p.state === "enabled") { p.state = "disabled"; p.reason = "Disabled by you"; }
+  else { p.state = "enabled"; p.reason = p.id === "map.coords" ? "Provides map.coords@1" : p.reason; }
+  renderPlugins();
+  const row = $(`.prow[data-id="${p.id}"]`); Feedback.fx(row, "fx-flash");
+  if (p.id === "xp.bar") $("#xpWrap").style.display = p.state === "enabled" ? "" : "none";
+  Feedback.toast({
+    text: `${p.name} ${p.state === "enabled" ? "enabled" : "disabled"}`, sub: "Applied instantly — no reload",
+    kind: p.state === "enabled" ? "success" : "info", priority: "normal",
+    action: { label: "Undo", fn: () => { Object.assign(p, before); renderPlugins(); if (p.id === "xp.bar") $("#xpWrap").style.display = ""; } },
+  });
+}
+
+/* chat.frame pin -> reload plan */
+let pinned = "chattynator", pendingPin = null;
+segment("chatPin", v => {
+  pendingPin = v === pinned ? null : v;
+  const prat = plugins.find(p => p.id === "adapter.prat"), chatty = plugins.find(p => p.id === "adapter.chattynator");
+  if (pendingPin) {
+    const [win, lose] = v === "prat" ? [prat, chatty] : [chatty, prat];
+    win.state = "reload"; win.reason = "Will provide chat.frame after reload";
+    lose.state = "reload"; lose.reason = "Will be disabled for this character after reload";
+    $("#reloadText").textContent = v === "prat"
+      ? "Enable Prat-3.0 · disable Chattynator for this character"
+      : "Enable Chattynator · disable Prat-3.0 for this character";
+    $("#reloadBanner").hidden = false;
+    Feedback.attention($("#p-plugins"));
+  } else { resetPinStates(); $("#reloadBanner").hidden = true; }
+  $$("#chatPin button").forEach(b => b.innerHTML = b.dataset.v === "prat" ? "Prat-3.0" + (v === "prat" ? ' <span class="k-acc">📌</span>' : "") : "Chattynator" + (v === "chattynator" ? ' <span class="k-acc">📌</span>' : ""));
+  renderPlugins();
+});
+function resetPinStates() {
+  const prat = plugins.find(p => p.id === "adapter.prat"), chatty = plugins.find(p => p.id === "adapter.chattynator");
+  const [win, lose] = pinned === "prat" ? [prat, chatty] : [chatty, prat];
+  win.state = "enabled"; win.reason = "Provides chat.frame@1";
+  lose.state = "suppressed"; lose.reason = `chat.frame is provided by ${pinned === "prat" ? "Prat-3.0" : "Chattynator"} (your pin)`;
+  plugins[0].reason = `Using chat.frame from ${pinned === "prat" ? "Prat-3.0" : "Chattynator"}`;
+}
+$("#discardPlan").onclick = () => { $(`#chatPin button[data-v="${pinned}"]`).click(); };
+$("#applyPlan").onclick = e => {
+  const b = e.currentTarget; b.classList.add("loading");
+  setTimeout(() => {
+    b.classList.remove("loading"); pinned = pendingPin; pendingPin = null; resetPinStates(); renderPlugins();
+    $("#reloadBanner").hidden = true;
+    Feedback.toast({ text: "UI reloaded (simulated)", sub: `chat.frame → ${pinned === "prat" ? "Prat-3.0" : "Chattynator"}`, kind: "success", priority: "normal" });
+  }, 900);
+};
+
+/* ===================== Options panel ===================== */
+const opt = { preset: "%H:%M", custom: "[%H:%M]", size: 12, color: "#888888", hide: false };
+const DEF = { ...opt };
+function fmtTime(f, d = new Date(2026, 10, 23, 14, 32, 7)) {
+  const p = n => String(n).padStart(2, "0"), h12 = d.getHours() % 12 || 12;
+  return f.replace(/%H/g, p(d.getHours())).replace(/%M/g, p(d.getMinutes())).replace(/%S/g, p(d.getSeconds())).replace(/%I/g, p(h12)).replace(/%p/g, d.getHours() < 12 ? "AM" : "PM");
+}
+function renderChat() {
+  const f = opt.preset === "custom" ? opt.custom : `[${opt.preset}]`;
+  const lines = [["guild", "[Guild] Thrall: anyone up for Ragefire?"], ["say", "Jaina says: Mind the patrol."], ["party", "[Party] Valeera: pulling in 3"]];
+  const host = $("#chatPreview"); host.innerHTML = "";
+  for (const [c, t] of lines) {
+    const div = document.createElement("div"), ts = document.createElement("span"), tx = document.createElement("span");
+    ts.className = "ts"; ts.textContent = fmtTime(f) + " "; ts.style.color = opt.color; ts.style.fontSize = opt.size + "px";
+    tx.className = c; tx.textContent = t; div.append(ts, tx); host.append(div);
+  }
+}
+$("#fmtPreset").onchange = e => { opt.preset = e.target.value; $("#fmtField").style.display = opt.preset === "custom" ? "" : "none"; renderChat(); };
+$("#fmtField").style.display = "none";
+$("#fmtCustom").addEventListener("input", e => {
+  const ok = /%[HMSIp]/.test(e.target.value);
+  $("#fmtField").classList.toggle("invalid", !ok);
+  if (ok) { opt.custom = e.target.value; renderChat(); }
+});
+$("#fmtCustom").addEventListener("blur", e => { if (!/%[HMSIp]/.test(e.target.value)) Feedback.error(e.target); });
+$("#size").addEventListener("input", e => {
+  opt.size = +e.target.value; $("#sizeV").textContent = opt.size;
+  $("#sizeHint").innerHTML = opt.size === 12
+    ? '<span class="inherit-tag">↺ inherited from theme · font.body</span>'
+    : '<span class="inherit-tag custom">● custom value</span> <button class="linkish" id="sizeReset">Reset to inherited</button>';
+  $("#sizeReset")?.addEventListener("click", () => { const s = $("#size"); s.value = 12; s.dispatchEvent(new Event("input")); });
+  renderChat();
+});
+$("#color").addEventListener("input", e => {
+  opt.color = e.target.value; $("#colorSw").style.background = opt.color; $("#colorV").textContent = opt.color.toUpperCase();
+  const inh = opt.color.toLowerCase() === "#888888";
+  $("#colorTag").textContent = inh ? "↺ inherited" : "● custom"; $("#colorTag").classList.toggle("custom", !inh); $("#colorReset").hidden = inh;
+  renderChat();
+});
+$("#colorReset").onclick = () => { const c = $("#color"); c.value = "#888888"; c.dispatchEvent(new Event("input")); };
+toggleSwitch($("#hideCombat"), on => { opt.hide = on; applyHideInCombat(); });
+function applyHideInCombat() { $("#chatPreview").style.opacity = opt.hide && Feedback.combat ? .15 : 1; }
+toggleSwitch($("#replaceBlz"), on => { $("#replaceDot").hidden = !on; if (on) Feedback.toast({ text: "Reload required to apply", sub: "Replace Blizzard timestamps", kind: "warning", priority: "normal", action: { label: "Reload", fn: () => { $("#replaceDot").hidden = true; Feedback.toast({ text: "UI reloaded (simulated)", kind: "success" }); } } }); });
+$("#resetAll").onclick = () => {
+  const snap = { ...opt };
+  applyOpts(DEF);
+  Feedback.toast({ text: "Chat Timestamps reset to defaults", kind: "info", action: { label: "Undo", fn: () => applyOpts(snap) } });
+};
+function applyOpts(o) {
+  $("#fmtPreset").value = o.preset; $("#fmtPreset").dispatchEvent(new Event("change"));
+  $("#fmtCustom").value = o.custom; $("#fmtCustom").dispatchEvent(new Event("input"));
+  $("#size").value = o.size; $("#size").dispatchEvent(new Event("input")); updateSlider($("#size"));
+  $("#color").value = o.color; $("#color").dispatchEvent(new Event("input"));
+}
+$("#exportBtn").onclick = e => { Feedback.success(e.currentTarget); Feedback.toast({ text: "Export string copied", sub: "KS1:chat.timestamps:eNqrVkrLz1eyUlA… (data only)", kind: "success" }); };
+
+/* ===================== XP bar: coalescing + deltas + idle fade ===================== */
+const xp = { cur: 4000, max: 10000, lvl: 42, pending: 0, timer: 0, shown: 4000 };
+function gainXP(n) {
+  xp.pending += n; wakeXP();
+  if (!xp.timer) xp.timer = setTimeout(flushXP, 500);
+}
+function flushXP() {
+  const amt = xp.pending; xp.pending = 0; xp.timer = 0;
+  const from = xp.cur; xp.cur += amt;
+  let leveled = false;
+  if (xp.cur >= xp.max) { xp.cur -= xp.max; xp.lvl++; leveled = true; }
+  if (xp.cur < 0) xp.cur = 0;
+  $("#xpFill").style.width = (xp.cur / xp.max * 100) + "%";
+  tween($("#xpNum"), leveled ? 0 : from, xp.cur, v => `${fmtN(v)} / ${fmtN(xp.max)}`);
+  deltaBadge($("#xpNum"), amt, " XP");
+  if (leveled) {
+    $("#lvl").textContent = xp.lvl;
+    Feedback.attention($("#p-xp"));
+    Feedback.toast({ text: `Level ${xp.lvl}!`, kind: "success", priority: "high" });
+  }
+  wakeXP();
+}
+let idleT;
+function wakeXP() {
+  $("#xpWrap").classList.remove("idle"); clearTimeout(idleT);
+  if (body.dataset.intensity !== "off") idleT = setTimeout(() => { if (!Feedback.combat && !$("#xpWrap").matches(":hover") && !body.classList.contains("moving")) $("#xpWrap").classList.add("idle"); }, 4000);
+}
+$("#xpWrap").addEventListener("mouseenter", wakeXP);
+$("#xpOne").onclick = () => gainXP(120 + Math.round(Math.random() * 280));
+$("#xpBurst").onclick = () => { for (let i = 0; i < 10; i++) setTimeout(() => gainXP(60 + Math.round(Math.random() * 120)), i * 40); };
+$("#xpLoss").onclick = () => gainXP(-(150 + Math.round(Math.random() * 200)));
+wakeXP();
+
+/* ===================== Threshold bar ===================== */
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const lerp = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+const C = { ok: hex2rgb("#3DDC97"), warn: hex2rgb("#FFB547"), bad: hex2rgb("#FF5C6A") };
+let hpZone = 0;
+function hpColor(v) {
+  if (v >= 50) return C.ok;
+  if (v >= 35) return lerp(C.warn, C.ok, (v - 35) / 15);
+  if (v >= 15) return lerp(C.bad, C.warn, (v - 15) / 20);
+  return C.bad;
+}
+$("#hp").addEventListener("input", e => {
+  const v = +e.target.value, bar = $("#hpBar");
+  const c = `rgb(${hpColor(v).join(",")})`;
+  bar.style.setProperty("--bar-color", c);
+  $("#hpFill").style.width = v + "%"; $("#hpLabel").textContent = v + "%";
+  const zone = v <= 15 ? 2 : v <= 35 ? 1 : 0;
+  if (zone > hpZone) {               // crossed downward: pulse ONCE
+    Feedback.fx(bar, "fx-threshold");
+    if (zone === 2) Feedback.toast({ text: "Health critical", sub: "below 15%", kind: "error", priority: "critical", ttl: 2500 });
+  } else if (zone === 0 && hpZone > 0) { // recovered
+    bar.classList.add("tint-success"); setTimeout(() => bar.classList.remove("tint-success"), 600);
+  }
+  hpZone = zone;
+});
+$("#hp").dispatchEvent(new Event("input"));
+
+/* ===================== Attention decay ===================== */
+$("#attnBtn").onclick = () => {
+  const n = Feedback.attention($("#p-plugins"));
+  $("#attnState").textContent = n === 1 ? "1st: strong pulse" : n === 2 ? "2nd within 30 s: weaker pulse" : `${n}th: static accent edge, no pulse`;
+};
+
+/* ===================== Time-sliced job ===================== */
+$("#jobBtn").onclick = e => {
+  const btn = e.currentTarget, fill = $("#jobFill"), label = $("#jobLabel");
+  const q = plugins.find(p => p.id === "adapter.questie"); const prev = { state: q.state, reason: q.reason };
+  q.state = "working"; q.reason = "Indexing quest DB (3 ms/frame budget)"; renderPlugins();
+  btn.disabled = true; fill.classList.add("shimmer"); let pct = 0; const t0 = performance.now();
+  const tick = () => {
+    pct = Math.min(100, pct + 2 + Math.random() * 5);
+    fill.style.width = pct + "%"; label.textContent = `indexing… ${Math.floor(pct)}%`;
+    if (pct < 100) return setTimeout(tick, 60);
+    fill.classList.remove("shimmer"); label.textContent = "done"; btn.disabled = false;
+    Object.assign(q, prev); renderPlugins();
+    Feedback.success($(`.prow[data-id="adapter.questie"]`));
+    Feedback.toast({ text: "QuestDB indexed", sub: `${((performance.now() - t0) / 1000).toFixed(1)} s · 0 frame drops`, kind: "success", priority: "low" });
+    setTimeout(() => { fill.style.width = "0%"; label.textContent = "idle"; }, 1500);
+  };
+  tick();
+};
+
+/* ===================== Toast demos ===================== */
+$("#tInfo").onclick = () => Feedback.toast({ text: "Profile “Main” saved", kind: "info", priority: "low" });
+$("#tWarn").onclick = () => Feedback.toast({ text: "Prat-3.0 updated to 3.10", sub: "Adapter range >=3.9 <4 — still compatible", kind: "warning", priority: "high" });
+$("#tErr").onclick = e => { Feedback.error(e.currentTarget); Feedback.toast({ text: "adapter.xperl disabled", sub: "5 errors in 60 s — /ks report", kind: "error", priority: "critical" }); };
+$("#tSpam").onclick = () => { for (let i = 1; i <= 6; i++) setTimeout(() => Feedback.toast({ text: `Loot: Linen Cloth ×${i}`, kind: "info", priority: "low" }), i * 80); };
+
+/* ===================== Tooltips (disabled controls explain why) ===================== */
+const tip = $("#tooltip");
+document.addEventListener("mouseover", e => {
+  const t = e.target.closest("[data-tip]"); if (!t) return;
+  const [h, b] = t.dataset.tip.split("|"); tip.innerHTML = ""; const hb = document.createElement("b"); hb.textContent = h; tip.append(hb, b || "");
+  const r = t.getBoundingClientRect(); tip.style.left = Math.min(innerWidth - 250, r.left) + "px"; tip.style.top = (r.bottom + 6) + "px"; tip.classList.add("show");
+});
+document.addEventListener("mouseout", e => { if (e.target.closest("[data-tip]")) tip.classList.remove("show"); });
+
+/* ===================== Mover mode ===================== */
+const movers = $$(".panel").map(p => ({ p, m: $(".mover", p) }));
+let snapshot = null;
+function offsets(p) { return { x: +(p.dataset.dx || 0), y: +(p.dataset.dy || 0) }; }
+function place(p, x, y) {
+  p.dataset.dx = x; p.dataset.dy = y;
+  const base = p.id === "p-xp" ? "" : "";
+  p.style.transform = `${base}translate(${x}px, ${y}px)`; p.style.zIndex = 10;
+}
+function enterMover() {
+  if (Feedback.combat) { Feedback.toast({ text: "Can't move secure panels in combat", sub: "Mover opens when combat ends", kind: "warning", priority: "high" }); return; }
+  snapshot = movers.map(({ p }) => [p, offsets(p)]);
+  body.classList.add("moving"); $("#moverBtn").textContent = "✥ Exit mover"; $("#xpWrap").classList.remove("idle");
+}
+function exitMover(cancel) {
+  if (cancel && snapshot) snapshot.forEach(([p, o]) => place(p, o.x, o.y));
+  body.classList.remove("moving"); $("#moverBtn").textContent = "✥ Mover mode"; snapshot = null;
+  $("#guideV").style.display = $("#guideH").style.display = "none";
+  if (!cancel) Feedback.toast({ text: "Layout saved to profile", kind: "success", action: { label: "Undo", fn: () => movers.forEach(({ p }) => place(p, 0, 0)) } });
+  else Feedback.toast({ text: "Layout changes cancelled", kind: "info", priority: "low" });
+}
+$("#moverBtn").onclick = () => body.classList.contains("moving") ? exitMover(false) : enterMover();
+$("#moverDone").onclick = () => exitMover(false);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && body.classList.contains("moving")) exitMover(true); });
+const SNAP = 8, GUIDE = 6;
+movers.forEach(({ p, m }) => {
+  m.addEventListener("pointerdown", e => {
+    e.preventDefault(); m.setPointerCapture(e.pointerId); m.classList.add("dragging");
+    const start = { x: e.clientX, y: e.clientY }, o = offsets(p);
+    const sr = screen.getBoundingClientRect();
+    const move = ev => {
+      let x = Math.round((o.x + ev.clientX - start.x) / SNAP) * SNAP, y = Math.round((o.y + ev.clientY - start.y) / SNAP) * SNAP;
+      place(p, x, y);
+      const r = p.getBoundingClientRect(), cx = r.left + r.width / 2 - sr.left, cy = r.top + r.height / 2 - sr.top;
+      const gv = $("#guideV"), gh = $("#guideH");
+      if (Math.abs(cx - sr.width / 2) < GUIDE) { x += Math.round(sr.width / 2 - cx); place(p, x, y); gv.style.left = sr.width / 2 + "px"; gv.style.display = "block"; } else gv.style.display = "none";
+      if (Math.abs(cy - sr.height / 2) < GUIDE) { y += Math.round(sr.height / 2 - cy); place(p, x, y); gh.style.top = sr.height / 2 + "px"; gh.style.display = "block"; } else gh.style.display = "none";
+    };
+    const up = () => { m.classList.remove("dragging"); m.removeEventListener("pointermove", move); $("#guideV").style.display = $("#guideH").style.display = "none"; };
+    m.addEventListener("pointermove", move); m.addEventListener("pointerup", up, { once: true });
+  });
+  m.addEventListener("keydown", e => {
+    const d = e.shiftKey ? 10 : 1, o = offsets(p), k = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key];
+    if (k) { e.preventDefault(); place(p, o.x + k[0], o.y + k[1]); }
+  });
+});
+
+/* ===================== Boot ===================== */
+renderPlugins(); renderChat(); setAccent("#5B8CFF");
+setTimeout(() => {
+  Feedback.toast({ text: "Keystone loaded", sub: "6 of 8 running · 23 ms boot", kind: "success", priority: "low" });
+  Feedback.toast({ text: "1 conflict resolved", sub: "chat.frame: Chattynator (pinned) over Prat-3.0", kind: "warning", priority: "normal", ttl: 5000 });
+}, 400);
+</script>
+</body>
+</html>

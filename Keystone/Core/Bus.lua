@@ -1,0 +1,150 @@
+-- Keystone: one event frame for everything + internal message bus.
+-- Listener lists are copy-on-write, so (un)registering during dispatch is safe and dispatch allocates nothing.
+local _, ns = ...
+local Guard = ns.Guard
+local Bus = {
+  events = {},     -- event -> array of listeners { owner, fn, coalesce }
+  messages = {},   -- message -> array of listeners
+  unitFrames = {}, -- owner -> array of frames used for RegisterUnitEvent
+  pool = {},
+  invalid = {},    -- events the client rejected
+}
+ns.Bus = Bus
+
+local frame = CreateFrame("Frame")
+local unpack = unpack
+
+local function fire(l, event, ...)
+  if l.dead then return end
+  if l.owner then
+    Guard:Call(l.owner, event, l.fn, event, ...)
+  else
+    l.fn(event, ...)
+  end
+end
+
+local function coalesced(l, event, ...)
+  l.args = { ... }
+  if l.pending then return end
+  l.pending = true
+  C_Timer.After(l.coalesce, function()
+    l.pending = false
+    if not l.dead then fire(l, event, unpack(l.args)) end
+  end)
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+  local list = Bus.events[event]
+  if not list then return end
+  for i = 1, #list do
+    local l = list[i]
+    if l.coalesce then coalesced(l, event, ...) else fire(l, event, ...) end
+  end
+end)
+
+local function copyWithout(list, pred)
+  local out = {}
+  if list then
+    for i = 1, #list do
+      if pred(list[i]) then list[i].dead = true else out[#out + 1] = list[i] end
+    end
+  end
+  return out
+end
+
+-- owner: a ctx (nil = core). opts.coalesce = seconds to merge bursts into one call.
+function Bus:RegisterEvent(owner, event, fn, opts)
+  if self.invalid[event] then return false end
+  local list = self.events[event]
+  if not list then
+    local ok, registered = pcall(frame.RegisterEvent, frame, event)
+    if not ok or registered == false then
+      self.invalid[event] = true
+      ns.Telemetry:Log("WARN", owner and owner.id or "core", "Unknown event " .. event .. " on this client")
+      return false
+    end
+  end
+  local new = {}
+  if list then for i = 1, #list do new[i] = list[i] end end
+  new[#new + 1] = { owner = owner, fn = fn, coalesce = opts and opts.coalesce }
+  self.events[event] = new
+  return true
+end
+
+function Bus:UnregisterEvent(owner, event, fn)
+  local list = self.events[event]
+  if not list then return end
+  local new = copyWithout(list, function(l) return l.owner == owner and (fn == nil or l.fn == fn) end)
+  if #new == 0 then
+    self.events[event] = nil
+    frame:UnregisterEvent(event)
+  else
+    self.events[event] = new
+  end
+end
+
+-- Per-listener frame so the client filters by unit before Lua runs.
+function Bus:RegisterUnitEvent(owner, event, units, fn)
+  local f = table.remove(self.pool) or CreateFrame("Frame")
+  if type(units) == "string" then units = { units } end
+  local ok = pcall(f.RegisterUnitEvent, f, event, unpack(units))
+  if not ok then
+    self.pool[#self.pool + 1] = f
+    return false
+  end
+  f:SetScript("OnEvent", function(_, ev, ...) Guard:Call(owner, ev, fn, ev, ...) end)
+  local key = owner or self
+  self.unitFrames[key] = self.unitFrames[key] or {}
+  table.insert(self.unitFrames[key], f)
+  return true
+end
+
+function Bus:Listen(owner, msg, fn)
+  local list = self.messages[msg]
+  local new = {}
+  if list then for i = 1, #list do new[i] = list[i] end end
+  new[#new + 1] = { owner = owner, fn = fn }
+  self.messages[msg] = new
+end
+
+function Bus:Unlisten(owner, msg, fn)
+  local list = self.messages[msg]
+  if not list then return end
+  local new = copyWithout(list, function(l) return l.owner == owner and (fn == nil or l.fn == fn) end)
+  self.messages[msg] = #new > 0 and new or nil
+end
+
+function Bus:Send(msg, ...)
+  local list = self.messages[msg]
+  if not list then return end
+  for i = 1, #list do fire(list[i], msg, ...) end
+end
+
+function Bus:UnregisterAll(owner)
+  for event in pairs(self.events) do self:UnregisterEvent(owner, event) end
+  for msg in pairs(self.messages) do self:Unlisten(owner, msg) end
+  local frames = self.unitFrames[owner]
+  if frames then
+    for _, f in ipairs(frames) do
+      f:UnregisterAllEvents()
+      f:SetScript("OnEvent", nil)
+      self.pool[#self.pool + 1] = f
+    end
+    self.unitFrames[owner] = nil
+  end
+end
+
+-- Listener counts (used by the leak test).
+function Bus:Count(owner)
+  local n = 0
+  for _, list in pairs(self.events) do
+    for i = 1, #list do if owner == nil or list[i].owner == owner then n = n + 1 end end
+  end
+  for _, list in pairs(self.messages) do
+    for i = 1, #list do if owner == nil or list[i].owner == owner then n = n + 1 end end
+  end
+  for key, frames in pairs(self.unitFrames) do
+    if owner == nil or key == owner then n = n + #frames end
+  end
+  return n
+end

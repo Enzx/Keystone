@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Keystone - Adapters
+## Notes: Wraps third-party addons (Prat-3.0, Chattynator, Questie) and the default chat as Keystone capabilities.
+## Version: 0.1.0
+## Dependencies: Keystone
+## OptionalDeps: Prat-3.0, Chattynator, Questie
+## LoadOnDemand: 1
+## X-Keystone-Role: adapters
+
+Chat.lua
+Prat.lua
+Chattynator.lua
+Questie.lua

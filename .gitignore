@@ -1,0 +1,12 @@
+# This repository lives in Interface/AddOns, next to third-party addons.
+# Track only the Keystone addons and repo files; ignore everything else.
+/*
+!/.gitignore
+!/.gitattributes
+!/Keystone/
+!/Keystone_*/
+
+# Local/editor noise
+*.bak
+.DS_Store
+Thumbs.db

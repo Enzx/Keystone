@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Keystone - Dev
+## Notes: Self-tests for Keystone (/ks selftest): unit specs, resolver scenarios and a plugin leak test.
+## Version: 0.1.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Role: dev
+
+Runner.lua
+Specs\Semver.lua
+Specs\Manifest.lua
+Specs\Resolver.lua
+Specs\Visibility.lua
+Sandbox.lua

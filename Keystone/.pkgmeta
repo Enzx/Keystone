@@ -1,0 +1,8 @@
+package-as: Keystone
+
+# Development-only folders are left out of release packages.
+ignore:
+  - docs
+  - tests
+  - tools
+  - .luacheckrc

@@ -1,0 +1,31 @@
+-- Run Keystone's pure-Lua specs outside the game (Lua 5.1 / LuaJIT):
+--   cd Interface/AddOns && lua Keystone/tests/run.lua
+-- In-game specs (leak test) run with /ks selftest.
+local root = (arg and arg[0] and arg[0]:match("^(.*)Keystone[/\\]tests[/\\]run%.lua$")) or ""
+
+local ns = {}
+local function load(path)
+  local chunk = assert(loadfile(root .. path))
+  chunk("Keystone", ns)
+end
+
+for _, f in ipairs({
+  "Keystone/Core/Util.lua",
+  "Keystone/Core/Semver.lua",
+  "Keystone/Core/Manifest.lua",
+  "Keystone/Core/Resolver.lua",
+  "Keystone/UI/Layout.lua",
+}) do load(f) end
+
+for _, f in ipairs({
+  "Keystone_Dev/Runner.lua",
+  "Keystone_Dev/Specs/Semver.lua",
+  "Keystone_Dev/Specs/Manifest.lua",
+  "Keystone_Dev/Specs/Resolver.lua",
+  "Keystone_Dev/Specs/Visibility.lua",
+}) do assert(loadfile(root .. f))() end
+
+local passed, failed, failures, asserts = KeystoneDevRunner.Run(ns, false)
+for _, f in ipairs(failures) do print("FAIL " .. f) end
+print(("%d passed, %d failed, %d assertions"):format(passed, failed, asserts))
+os.exit(failed == 0 and 0 or 1)

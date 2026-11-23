@@ -1,0 +1,184 @@
+-- Keystone: /ks and /keystone commands.
+local _, ns = ...
+local Util, Storage, Settings, Telemetry, Compat = ns.Util, ns.Storage, ns.Settings, ns.Telemetry, ns.Compat
+local Slash = {}
+ns.Slash = Slash
+
+local function out(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff5b8cffKeystone|r " .. tostring(msg)) end
+Slash.Print = out
+local function L() return ns.Lifecycle end
+
+local HELP = {
+  "/ks - open the Keystone window",
+  "/ks status - list plugins and adapters with their state",
+  "/ks explain <id> - why a plugin is (not) running",
+  "/ks enable <id> | disable <id>",
+  "/ks pin <capability> <provider-id> | /ks pin <capability> (clear)",
+  "/ks plan - pending reload actions and conflicts  ·  /ks apply - apply them and reload",
+  "/ks get <plugin.key> | set <plugin.key> <value> | reset <plugin.key>",
+  "/ks profile [name] - show or switch profile (new names copy the current one)",
+  "/ks theme <name> | accent <theme|class|RRGGBB> | density <comfortable|compact> | feedback <off|subtle|normal|expressive>",
+  "/ks move - mover mode  ·  /ks reset <panel-id> - reset a panel position",
+  "/ks diag - diagnostics tab  ·  /ks report - copyable report  ·  /ks telemetry clear",
+  "/ks selftest - run tests (loads Keystone_Dev)  ·  /ks profile-cpu on|off",
+  "/ks safe on|off - safe mode on next login (only essential plugins)",
+}
+
+local handlers = {}
+
+handlers.help = function() for _, line in ipairs(HELP) do out(line) end end
+
+handlers.status = function()
+  local plan = L().plan
+  if not plan then out("not booted yet") return end
+  for _, n in ipairs(L().nodes) do
+    local st = plan.nodes[n.id]
+    out(("%s |cff%s%s|r %s"):format(n.id, ns.Theme:Hex(ns.Widgets.STATE_TOKENS[st.state] or "textMuted"), st.state, st.reason or ""))
+  end
+end
+
+handlers.explain = function(id)
+  if not id then out("usage: /ks explain <id>") return end
+  for _, line in ipairs(L():Explain(id)) do out(line) end
+end
+
+handlers.enable = function(id)
+  local ok, err = L():SetEnabled(id or "", true)
+  if not ok then out(err) return end
+  out(id .. ": " .. (ns.K:GetState(id) or "?"))
+end
+
+handlers.disable = function(id)
+  local ok, err = L():SetEnabled(id or "", false)
+  if not ok then out(err) return end
+  out(id .. " disabled")
+end
+
+handlers.pin = function(cap, id)
+  if not cap then out("usage: /ks pin <capability> [provider-id]") return end
+  L():Pin(cap, id)
+  out(id and (cap .. " pinned to " .. id) or (cap .. " pin cleared"))
+end
+
+handlers.plan = function()
+  local plan = L().plan
+  if not plan then out("not booted yet") return end
+  if #plan.reloadActions == 0 and #plan.issues == 0 then out("nothing pending") return end
+  for _, a in ipairs(plan.reloadActions) do out(("reload: %s %s (%s)"):format(a.op, a.addon, a.reason or "")) end
+  for _, i in ipairs(plan.issues) do out(("%s: %s"):format(i.kind, i.text or table.concat(i.addons, ", "))) end
+  out("/ks apply to apply reload actions")
+end
+
+handlers.apply = function()
+  if not L().plan then out("not booted yet") return end
+  if #L().plan.reloadActions == 0 then out("no reload actions") return end
+  L():ApplyReload()
+end
+
+handlers.get = function(path)
+  local id, key = Settings:SplitPath(path or "")
+  if not id then out("unknown setting " .. tostring(path)) return end
+  out(("%s.%s = %s%s"):format(id, key, tostring(Settings:Get(id, key)), Settings:IsInherited(id, key) and " (inherited)" or ""))
+end
+
+handlers.set = function(path, ...)
+  local id, key = Settings:SplitPath(path or "")
+  if not id then out("unknown setting " .. tostring(path)) return end
+  local value = table.concat({ ... }, " ")
+  local ok, err = Settings:Set(id, key, value)
+  out(ok and (id .. "." .. key .. " = " .. tostring(Settings:Get(id, key))) or ("not saved: " .. tostring(err)))
+end
+
+handlers.reset = function(path)
+  local id, key = Settings:SplitPath(path or "")
+  if id then
+    Settings:Set(id, key, nil)
+    out(id .. "." .. key .. " reset to inherited")
+  elseif path and ns.Layout.panels[path] then
+    ns.Layout:ResetPosition(path)
+    out("panel " .. path .. " position reset")
+  else
+    out("unknown setting or panel " .. tostring(path))
+  end
+end
+
+handlers.profile = function(name)
+  if not name then
+    out("profile: " .. Storage.profileName .. "  (available: " .. table.concat(Storage:ListProfiles(), ", ") .. ")")
+    return
+  end
+  ns.Manager:SwitchProfile(name, true)
+end
+
+handlers.theme = function(name)
+  if name and ns.Theme.themes[name] then ns.Theme:SetUI("theme", name) out("theme: " .. name)
+  else out("themes: " .. table.concat(ns.Theme:List(), ", ")) end
+end
+-- Theme names contain spaces: re-join everything after "theme".
+Slash.joinRest = { theme = true }
+
+handlers.accent = function(v)
+  if v == "theme" or v == "class" then ns.Theme:SetUI("accentMode", v)
+  elseif Util.IsHex(v) then
+    ns.Theme:UI().accent = v:gsub("#", ""):upper()
+    ns.Theme:SetUI("accentMode", "custom")
+  else out("usage: /ks accent theme|class|RRGGBB") return end
+  out("accent: " .. ns.Theme:Hex("accent"))
+end
+
+handlers.density = function(v)
+  if v ~= "comfortable" and v ~= "compact" then out("usage: /ks density comfortable|compact") return end
+  ns.Theme:SetUI("density", v)
+end
+
+handlers.feedback = function(v)
+  if v ~= "off" and v ~= "subtle" and v ~= "normal" and v ~= "expressive" then out("usage: /ks feedback off|subtle|normal|expressive") return end
+  ns.Theme:SetUI("intensity", v)
+end
+
+handlers.move = function() ns.Layout:SetMoverMode(not ns.Layout.moving) end
+handlers.diag = function() ns.Manager:Toggle("diagnostics") end
+handlers.report = function() ns.Manager:ShowCopyBox(Telemetry:Report(ns.Manager:ReportExtra())) end
+handlers.telemetry = function(sub)
+  if sub == "clear" then Telemetry:Clear() out("telemetry cleared")
+  elseif sub == "trace" then Telemetry.db.trace = not Telemetry.db.trace out("trace logging " .. (Telemetry.db.trace and "on" or "off"))
+  else out("usage: /ks telemetry clear|trace") end
+end
+handlers["profile-cpu"] = function(v)
+  ns.Guard.profile = v ~= "off"
+  out("sampled profiling " .. (ns.Guard.profile and "on" or "off"))
+end
+
+handlers.safe = function(v)
+  if v == "off" then
+    Storage.db.safeModeNext = nil
+    out("safe mode off" .. (L().safeMode and " - /reload to leave safe mode" or ""))
+  else
+    Storage.db.safeModeNext = true
+    out("safe mode on next login. /reload now to enter it.")
+  end
+end
+
+handlers.selftest = function()
+  if not Compat.IsAddOnLoaded("Keystone_Dev") then
+    local ok, reason = Compat.LoadAddOn("Keystone_Dev")
+    if not ok then out("Keystone_Dev could not load: " .. tostring(reason) .. " (is it enabled in the AddOns list?)") return end
+  end
+  if KeystoneDev and KeystoneDev.Run then KeystoneDev.Run() else out("Keystone_Dev did not register a runner") end
+end
+
+function Slash:Run(msg)
+  msg = Util.Trim(msg or "")
+  if msg == "" then ns.Manager:Toggle() return end
+  local args = {}
+  for word in msg:gmatch("%S+") do args[#args + 1] = word end
+  local cmd = table.remove(args, 1):lower()
+  local h = handlers[cmd]
+  if not h then out("unknown command '" .. cmd .. "'. /ks help") return end
+  if Slash.joinRest[cmd] and #args > 0 then args = { table.concat(args, " ") } end
+  h(unpack(args))
+end
+
+SLASH_KEYSTONE1 = "/ks"
+SLASH_KEYSTONE2 = "/keystone"
+SlashCmdList.KEYSTONE = function(msg) Slash:Run(msg) end

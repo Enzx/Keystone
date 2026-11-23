@@ -1,0 +1,490 @@
+# Keystone — WoW Addon Plugin System: Architecture & Design
+
+**Date:** 2026-11-23
+**Status:** v0.1.0 implemented (build steps 1–7); not yet run in-game — see §11
+**Target client:** `16001` (`_forever_`), with compat shims for other flavors
+
+Keystone ("working name") is a self-contained core addon that loads your features as load-on-demand plugins, resolves dependencies and conflicts before any plugin code runs, and wraps third-party addons in adapters so they can be enabled whole, partly, or not at all. The visual preview of the default theme lives in [`mockup/preview.html`](mockup/preview.html).
+
+---
+
+## 1. Goals
+
+- **Modular** — each feature is its own addon with a declared manifest; it can be toggled at runtime and leaves nothing behind.
+- **Easy to extend** — plugins declare options, panels and dependencies; the core generates UI, storage and wiring.
+- **Compatibility checking & resolution** — plugins depend on versioned *capabilities*, not addon names; a resolver detects missing dependencies, version mismatches, cycles and exclusive conflicts, and explains every decision.
+- **Selective third-party use** — enable third-party addons per profile/character, toggle their features through adapters, and theme them.
+
+## 2. Platform constraints (WoW)
+
+| Constraint | Design consequence |
+| --- | --- |
+| Lua can only come from addon folders listed in a `.toc` | a plugin is a separate addon (`LoadOnDemand: 1`), loaded with `C_AddOns.LoadAddOn` |
+| `GetAddOnMetadata` reads `X-` TOC fields of unloaded addons | the resolver works from TOC manifests before any plugin code runs |
+| `EnableAddOn` / `DisableAddOn` apply only after reload | whole-addon changes are a confirmed "reload plan"; feature toggles go through adapters |
+| Combat lockdown and taint | protected-frame changes queue until combat ends; hooks are `hooksecurefunc` only |
+| No network access | telemetry is local; data leaves only via SavedVariables or export strings |
+| New media files need a full client restart | user media folders are documented as "restart after adding files" |
+
+Example from the current install: **Prat-3.0 and Chattynator both replace chat.** On first login the resolver reports them as competing providers of `chat.frame` and asks which one to keep.
+
+---
+
+## 3. Core architecture
+
+The core is one always-loaded addon with no hard dependencies. It turns manifests plus user policy into a **Plan**, then loads, initializes, enables and disables plugins in dependency order.
+
+### 3.1 Concepts
+
+| Concept | What it is |
+| --- | --- |
+| Plugin | A LoD addon with a manifest and lifecycle hooks |
+| Capability | Named, versioned contract: `chat.frame@1`, `map.worldmap@1`, `quest.db@1` |
+| Contract | A capability's required methods/events, plus `exclusive` (one provider) or `shared` |
+| Adapter | A plugin that wraps a third-party addon and provides capabilities on its behalf |
+| Policy | User choices per profile: enabled plugins, provider pins, third-party on/off |
+| Plan | Resolver output: load order, reasons, and the actions that need a reload |
+
+### 3.2 Folder layout
+
+```
+AddOns/
+  Keystone/                core, always loaded, embeds LibStub
+    Core/     Compat Semver Manifest Registry Resolver Lifecycle Context Bus Storage Guard
+    Compat/   Contracts KnownConflicts
+    UI/       Slash Panel Theme Widgets Layout Mover OptionsGen Feedback
+    docs/     this document, mockups (excluded from release packages)
+  Keystone_Adapters/       LoD: wrappers around third-party addons
+  Keystone_Media/          default media pack (fonts, textures, sounds)
+  Keystone_Media_User/     empty, for user media
+  Keystone_Dev/            LoD: self-tests, profiler, fake third-party addons
+  Keystone_<Feature>/      LoD: one addon per plugin
+```
+
+### 3.3 Manifest (two layers)
+
+**Layer 1 — TOC.** The resolver reads this before any plugin code runs:
+
+```toc
+## Interface: 16001
+## Title: Keystone - Chat Timestamps
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: chat.timestamps
+## X-Keystone-Version: 1.2.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Provides: chat.timestamps@1
+## X-Keystone-Requires: chat.frame@^1
+## X-Keystone-Optional: ui.skin@^1
+## X-Keystone-Conflicts: addon:SomeTimestampAddon
+## X-Keystone-Priority: 50
+## X-Keystone-Category: Chat
+## X-Keystone-Flavors: classic
+```
+
+**Layer 2 — Lua.** Implementation, defaults, options and migrations:
+
+```lua
+local K = LibStub("Keystone-1.0")
+local P = K:NewPlugin("chat.timestamps")   -- id must match the TOC
+
+P.defaults   = { format = "%H:%M", color = "888888" }
+P.schema     = 2
+P.migrations = { [2] = function(db) db.format = db.fmt; db.fmt = nil end }
+
+function P:OnInitialize(ctx) end                  -- once, db ready
+function P:OnEnable(ctx)                          -- may run many times
+  local chat = ctx:Use("chat.frame")
+  ctx:Hook(chat, "AddMessageFilter", ...)
+  ctx:RegisterEvent("PLAYER_ENTERING_WORLD", ...)
+end
+function P:OnDisable(ctx) end                     -- optional; ctx cleans up anyway
+```
+
+If the TOC and Lua layers disagree on id or version, the plugin is marked `failed`.
+
+### 3.4 Capabilities and contracts
+
+```lua
+K:DefineContract("chat.frame",   { major = 1, exclusive = true,
+  methods = { "AddMessageFilter", "RemoveMessageFilter", "GetFrames", "Print" },
+  events  = { "MessageAdded" } })
+K:DefineContract("map.worldmap", { major = 1, exclusive = true,  methods = { ... } })
+K:DefineContract("map.pins",     { major = 1, exclusive = false, methods = { ... } })
+K:DefineContract("quest.db",     { major = 1, exclusive = true,  methods = { "GetQuest", "GetNPC" } })
+```
+
+- A provider missing a contract method is rejected at registration, with the reason recorded.
+- `ctx:Use(cap)` returns a proxy that caches the provider's functions; if the provider disappears, calls do nothing (with a warning) instead of throwing errors.
+- `ctx:Has(cap)` checks whether an optional capability is available.
+
+### 3.5 Resolver
+
+1. **Discover** — for every installed addon: name, version, enabled state, `X-Keystone-*` fields.
+2. **Policy** — drop user-disabled items; apply provider pins.
+3. **Graph** — nodes are plugins, adapters and capabilities; edges are requires, provides and conflicts.
+4. **Choose** — for each exclusive capability: user pin > priority > known-conflicts default > alphabetical; losing providers are marked `suppressed` with a reason.
+5. **Validate** — semver range checks; a missing requirement makes the item `blocked`, and everything depending on it is blocked too.
+6. **Cycles** — Tarjan SCC; every node in a cycle is `blocked`.
+7. **Order** — topological sort gives the load order.
+8. **Diff** — `runtimeActions` (applied now) and `reloadActions` (third-party enable/disable, applied only after the user confirms and reloads).
+
+Every decision carries a reason, so `/ks explain <id>` can answer "why isn't this running?":
+
+```
+chat.timestamps  BLOCKED
+  requires chat.frame@^1
+    adapter.prat         suppressed: Prat-3.0 is disabled in profile "Main"
+    adapter.chattynator  provides chat.frame@1 -> would satisfy; /ks pin chat.frame chattynator
+```
+
+### 3.6 Lifecycle
+
+```
+discovered -> resolved -> loaded -> initialized -> enabled <-> disabled
+                 |           |           |            |
+              blocked     failed      failed       errored (auto-disabled this session)
+              suppressed
+```
+
+Boot sequence:
+
+1. `ADDON_LOADED("Keystone")` — load SavedVariables, define contracts, read all TOC manifests.
+2. `PLAYER_LOGIN` — run adapter `detect()`, resolve, `LoadAddOn` plugins in order, then initialize and enable them.
+3. If the Plan contains `reloadActions`, show them once with an "Apply & Reload" prompt. Nothing changes without the user's confirmation.
+
+Plugins enable in dependency order and disable in reverse. Disabling a provider first disables its dependents, or switches them to another provider.
+
+### 3.7 Third-party addons, selectively
+
+| Level | Scope | Mechanism | Reload |
+| --- | --- | --- | --- |
+| 1. Whole addon | per profile / character | `C_AddOns.EnableAddOn/DisableAddOn(name, character)` from the Plan | yes |
+| 2. Adapter | features, capabilities, theming | `K:NewAdapter` with `detect`, `activate`, `features`, `skin` and a target version range | no |
+| 3. Shim | addons without an API | `hooksecurefunc` / `HookScript` only, undone through `ctx` | no |
+
+```lua
+K:NewAdapter("adapter.prat", {
+  target   = "Prat-3.0",
+  versions = ">=3.9",
+  provides = { "chat.frame@1" },
+  detect   = function() return C_AddOns.IsAddOnLoaded("Prat-3.0") and Prat ~= nil end,
+  activate = function(ctx) return PratChatFrameImpl end,
+  features = { timestamps = { get = ..., set = function(on) ... end } },
+  skin     = function(theme) ... end,
+})
+```
+
+- `detect()` is cheap and always runs. `activate()` runs only when the resolver selects the adapter.
+- A target version outside the declared range makes the adapter `incompatible`, and none of its code runs.
+- `Compat/KnownConflicts.lua` adds knowledge that manifests can't express, such as `{ "Prat-3.0", "Chattynator" }` being exclusive for `chat.frame`, or XPerl replacing `blizzard.unitframes`.
+
+### 3.8 Context (`ctx`)
+
+Everything a plugin registers goes through `ctx` and is undone automatically on disable:
+
+```lua
+ctx.db / ctx.char                         -- namespaced profile / character storage
+ctx:RegisterEvent(ev, fn, opts)           -- shared event frame; opts.coalesce
+ctx:RegisterUnitEvent(ev, units, fn)
+ctx:Send(msg, ...) / ctx:Listen(msg, fn)
+ctx:Use(cap) / ctx:UseRaw(cap) / ctx:Has(cap)
+ctx:Hook(obj, method, fn)                 -- secure post-hooks only
+ctx:After(sec, fn) / ctx:Ticker(sec, fn) / ctx:Job(fn)
+ctx:Secure(fn)                            -- now, or queued until PLAYER_REGEN_ENABLED
+ctx:UI() / ctx:Panel(id, spec) / ctx:Themed(frame, applyFn)
+ctx:Feedback(kind, opts)
+ctx:Log(level, ...)
+```
+
+### 3.9 Guard, storage, versioning
+
+- **Guard** — every callback runs in `xpcall`; 5 errors per minute auto-disables the plugin for the session; protected-frame work is queued until combat ends.
+- **Storage** — `KeystoneDB` holds profiles, the character-to-profile map and per-plugin namespaces. Migrations run on a copy and are committed only if they succeed (the old data is kept in `_backup`).
+- **Versioning** — the core API follows semver (`X-Keystone-Api: ^1.0`) and each contract has its own major version. `Compat.lua` handles flavor differences (`C_AddOns` vs legacy globals, `Settings` vs `InterfaceOptions`, `WOW_PROJECT_ID`).
+
+### 3.10 Slash commands
+
+`/ks status` · `explain <id>` · `enable|disable <id>` · `pin <cap> <provider>` · `plan` · `apply` · `profile <name>` · `set|get <path>` · `move` · `diag` · `report` · `selftest` · `safe` · `dev`
+
+---
+
+## 4. Performance
+
+### 4.1 Budgets (enforced by Guard, reported by `/ks diag`)
+
+| Metric | Budget |
+| --- | --- |
+| Core idle CPU | ~0 (no `OnUpdate` while nothing is scheduled) |
+| Core login overhead (discover + resolve + boot) | < 30 ms |
+| Plugin init + enable | < 10 ms each, < 50 ms total |
+| Event handler p95 | < 0.3 ms; CLEU / `UNIT_AURA` handlers < 0.05 ms |
+| Single-frame spike from one plugin | none > 5 ms |
+| Baseline memory per plugin | < 1 MB |
+| Idle garbage | ~0 KB/s |
+| Theme switch, all visible widgets | < 15 ms |
+| Options panel open | < 20 ms |
+| Feedback service at peak | < 0.2 ms per frame; 0 when idle |
+| Texture memory per media pack | < 4 MB |
+
+### 4.2 How the framework stays fast
+
+- A single event frame; dispatch is a table lookup that passes the original arguments through, with no per-event allocation.
+- Capability proxies cache provider functions; `ctx:UseRaw()` skips the proxy for hot paths.
+- Profiling uses sampled `debugprofilestop` (1 in 50 calls) and is off by default. It never uses `scriptProfile`.
+- Event bursts are coalesced (`{ coalesce = 0.1 }`), and `RegisterUnitEvent` lets the client filter by unit.
+- `ctx:Job` runs time-sliced coroutines with a shared 3 ms per-frame budget.
+- UI is built lazily; frames and tables are pooled; one shared timer wheel serves all plugins.
+- **Plugin code rules:** make globals local, no string building in hot paths, no unthrottled `OnUpdate`, never call `UpdateAddOnMemoryUsage` in normal paths.
+
+---
+
+## 5. Telemetry (local only)
+
+WoW addons cannot make network requests. Telemetry is local diagnostics stored in a separate, size-limited `KeystoneTelemetryDB`.
+
+| Stream | Content | Retention |
+| --- | --- | --- |
+| Errors | message, stack, versions, combat flag, count, first/last seen | deduplicated by stack hash, newest 50 |
+| Performance | per plugin: calls, total ms, p50/p95/max histogram, worst spike | last 10 sessions |
+| Lifecycle | Plan, state changes, reasons, adapter detection | last 10 sessions |
+| Boot timing | per phase, per plugin init | last 10 sessions |
+| Logs | `ctx:Log` ring buffer | `WARN`+ persisted, 200 entries |
+
+- **Privacy** — no player names, chat text or GUIDs are recorded. Errors are on by default, perf is sampled, tracing is opt-in. `/ks telemetry clear` wipes the data.
+- **Getting it out**
+    - `/ks report` builds an export string for bug reports.
+    - Errors are forwarded to BugGrabber/BugSack when installed.
+    - An offline analyzer reads `WTF/Account/*/SavedVariables/Keystone*.lua` and produces trend reports.
+    - `/ks compare` (opt-in) exchanges version and Plan hashes with group members over an addon-message prefix.
+
+---
+
+## 6. Quality practices
+
+| Area | Practice |
+| --- | --- |
+| Static checks | luacheck (WoW globals, no new globals allowed), LuaLS annotations, StyLua, TOC validator script |
+| Unit tests | busted with a stubbed WoW API: Semver, Resolver, Registry, Manifest, migrations |
+| Resolver scenarios | table-driven fixtures (manifests + policy in, expected Plan out): cycles, conflicts, pins, mismatches |
+| Contract tests | one shared suite per contract, run against every provider and adapter |
+| UI tests | golden tests for OptionsGen; layout tests for anchor chains, cycles and UI scales; fuzzing of the import parser |
+| In-game | `/ks selftest` toggles a sandbox plugin 100× and checks for leaked events, hooks, frames and memory; taint log checked in and out of combat |
+| Release | CI on push, BigWigs packager, semver and a CHANGELOG for core, each contract and each plugin; deprecations warn in dev mode and are removed at the next major version |
+| Resilience | `/ks safe` boot (automatic after a crash during boot), error budget, migrations on a copy with `_backup` |
+| Review checklist | no globals; events via `ctx`; allocation-free hot paths; protected work via `ctx:Secure`; migrations for schema changes; contract version bumps |
+
+---
+
+## 7. Customization
+
+### 7.1 Layers
+
+```
+defaults -> theme -> profile -> character -> live edits
+```
+
+`ctx:Get(path)` walks the layers. The panel shows where each value comes from and offers "reset to inherited". Changes broadcast `SettingChanged:<plugin>:<path>`, and widgets update in place without a reload.
+
+### 7.2 Declarative settings
+
+```lua
+P.options = {
+  { key = "format", type = "select", values = { "%H:%M", "%H:%M:%S" } },
+  { key = "size",   type = "range",  min = 8, max = 24, step = 1, theme = "font.size.body" },
+  { key = "font",   type = "media",  mediatype = "font" },
+  { key = "advanced", type = "group", collapsed = true, children = { ... } },
+  { key = "hideInCombat", type = "toggle", scope = "character" },
+}
+```
+
+Supported types: `toggle`, `range`, `select`, `multiselect`, `color`, `media`, `keybind`, `text`, `group`, `header`, `execute`. From one declaration the core generates the options panel (via the `Settings` API or `InterfaceOptions`), `/ks set|get`, validation and search.
+
+### 7.3 Themes
+
+- A theme is plain data made of semantic tokens: `color`, `font`, `texture`, `metric`, `sound`, `motion`.
+- Themes inherit from each other, and a profile can override single tokens.
+- Dynamic tokens: `classColor` (respects `CUSTOM_CLASS_COLORS`), `reactionColor`, `powerColor`.
+- Switching sends `ThemeChanged`; everything registered with `ctx:Themed` re-applies its tokens.
+- Built-in themes: **Modern Dark** (default, §8), Blizzard-like, High Contrast.
+- Accessibility: global font scale, minimum font size, colorblind-safe palette, reduced motion.
+
+### 7.4 Media
+
+- Media lives in addon folders: textures as `.blp`/`.tga` with power-of-two sizes, fonts as `.ttf`, sounds as `.ogg`. A brand-new file needs a client restart.
+- All media is registered with **LibSharedMedia-3.0**, so it is shared both ways with Prat, Bartender4 and others.
+- Media packs are plugins (`media.pack@1`). `Keystone_Media_User` takes user files listed in a plain data manifest.
+- Textures are packed into atlases and selected with texture coordinates. Button skins go through **Masque** when it is installed.
+
+### 7.5 Widget kit
+
+| Widget | Notes |
+| --- | --- |
+| Panel | themed background and border, title bar; `BackdropTemplate` or NineSlice per client |
+| Button, IconButton, Toggle, Slider, Dropdown, ColorSwatch, EditBox | every interaction state (§8.3), keyboard focus |
+| StatusBar | smooth fill using AnimationGroups, optional text and spark |
+| List | virtualized and pooled; ScrollBox where the client has it |
+| Tabs, Tooltip, ContextMenu, Toast, Icon | themed |
+
+Pixel-perfect: sizes and borders snap to whole screen pixels (`PixelUtil` plus effective-scale math).
+
+### 7.6 Panels and layout
+
+```lua
+ctx:Panel("xp.bar", {
+  title = L.XPBar,
+  default = { point = "BOTTOM", rel = "UIParent", relPoint = "BOTTOM", x = 0, y = 4, w = 500, h = 12 },
+  min = { w = 100, h = 6 }, max = { w = 2000, h = 60 },
+  movable = true, resizable = true, scalable = true, strata = "MEDIUM",
+  secure = false,
+  visibility = "[combat] show; [mod:alt] show; fade",
+  fade = { idleAlpha = 0.3, mouseover = 1, delay = 1.5 },
+  build = function(frame, ctx) end,
+})
+```
+
+- Positions are stored per profile, relative to `UIParent` or another panel. Anchor chains are allowed; cycles are blocked. Positions survive changes in resolution and UI scale.
+- **Mover mode** (`/ks move`): drag, resize, arrow-key nudge (Shift = 10 px), snapping to grid, edges, centre lines and other panels, alignment guides, undo/redo, cancel. Secure panels lock in combat.
+- **Edit Mode**: integrates through LibEditMode on clients that have it.
+- Visibility conditions: `combat`, `group`, `raid`, `instance`, `mounted`, `resting`, `target`, `mod:*`, `mouseover`, `fade`. Secure panels use `RegisterStateDriver`.
+- Layout presets are saved per profile. Docking containers come in a later phase.
+
+### 7.7 Third-party theming, sharing, safety
+
+- Adapter `skin(theme)` uses the target's own API or LibSharedMedia names first, and frame hooks on non-secure frames as a fallback. Each third-party skin can be switched off individually.
+- Profiles, themes, layouts and full setups use one versioned, compressed string format. Import is partial (pick parts) and shows a diff preview first.
+- Imports are **data only**: nothing is ever executed, and every value is checked against the option schema.
+
+---
+
+## 8. Default theme: Modern Dark
+
+**Principles:** quiet by default; depth from layered surfaces rather than heavy borders; one accent, used only for focus and active elements; every interaction gets feedback scaled to its importance and context.
+
+### 8.1 Tokens
+
+**Surfaces**
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| `surface.0` | `#0B0C10` | backdrop / overlay dim (alpha 0.6) |
+| `surface.1` | `#111318` | panel body (alpha 0.94; user can lower to 0.75) |
+| `surface.2` | `#171A21` | cards, title bars |
+| `surface.3` | `#1F232C` | inputs, row hover |
+| `surface.4` | `#282D38` | pressed / selected |
+| `border.subtle` | `#2A2F3A` | hairlines, dividers |
+| `border.strong` | `#3A4150` | input outlines |
+
+**Text and semantic colors**
+
+| Token | Hex | Notes |
+| --- | --- | --- |
+| `text.primary` | `#E7E9EE` | ~15:1 on `surface.1` |
+| `text.secondary` | `#A3A9B5` | ~7.5:1 |
+| `text.muted` | `#6E7583` | hints and labels only |
+| `accent` | `#5B8CFF` | user can switch to class color or a custom color |
+| `success` | `#3DDC97` | |
+| `warning` | `#FFB547` | |
+| `danger` | `#FF5C6A` | |
+| `info` | `#5CC8FF` | |
+
+Semantic colors always come with an icon or shape (✓ ⚠ ✕ ●), so color is never the only signal. A colorblind preset switches to blue and orange.
+
+**Typography** — Inter (title 14 SemiBold, body 12 Medium, small 10) and JetBrains Mono Medium 12 with tabular figures for numbers. Both fonts are OFL-licensed and bundled with their license files. CJK locales fall back to the client's own fonts.
+
+**Metrics** — Comfortable: radius 4, border 1 px, padding 10, gap 6, row 24, title bar 26, icon 16. Compact: 3 / 1 / 6 / 4 / 20 / 20 / 14.
+
+**Motion** — instant 80 ms, quick 150 ms, normal 250 ms, slow 400 ms; ease-out. Reduced motion removes movement and pulses but keeps opacity and color changes.
+
+### 8.2 Status language
+
+| Meaning | Mark | Color |
+| --- | --- | --- |
+| Enabled / healthy | ● | success |
+| Disabled by user | ○ | muted |
+| Suppressed / inactive | ◐ | warning |
+| Blocked / failed | ✕ | danger |
+| Working | ◌ spinner | info |
+| Reload pending | ⟳ | warning |
+
+### 8.3 Interaction states
+
+| State | Visual |
+| --- | --- |
+| Rest | `surface.3` fill, `border.strong` |
+| Hover | one step lighter (`surface.4`), 80 ms |
+| Pressed | `surface.4`, content shifts down 1 px |
+| Focus | 1 px accent ring plus a soft `accent.muted` glow |
+| Selected | accent fill, or an accent left bar on rows |
+| Disabled | 40% opacity, tooltip explains why |
+| Loading | shimmer, or a spinner on buttons |
+| Invalid | danger border plus an inline message; the bad value is not saved |
+| Changed, not applied | warning dot plus "Apply / reload required" |
+
+### 8.4 Smart feedback
+
+All feedback goes through `ctx:Feedback(kind, opts)`. Kinds: `success`, `error`, `changed`, `attention`, `threshold`, `progress`, `toast`.
+
+1. **Priority** — `low`, `normal`, `high`, `critical`; higher feedback on a target pre-empts lower.
+2. **Coalescing** — repeats on the same target within 0.5 s merge (ten XP ticks become one "+1,240 XP" badge).
+3. **Combat-aware** — in combat only `high`+ is shown, without sound; lower-priority toasts become a single summary toast after combat.
+4. **Attention decay** — the first pulse is full strength; repeats within 30 s fade to a static accent edge. Nothing pulses in a loop.
+5. **Thresholds trigger once** — bars blend accent → warning → danger and pulse once when crossing a threshold; recovering gives a short success tint.
+6. **Delta indicators** — numbers count over 400 ms in the mono font; a `+350` / `−20` badge (▲▼) floats up and fades.
+7. **Idle fade** — panels drop to their idle alpha out of combat and come back when something relevant changes.
+8. **Undo instead of confirm** — reversible actions apply immediately with a 5 s Undo toast; only irreversible actions ask for confirmation.
+9. **Explain in place** — non-running states show a reason line on the row itself, linked to `/ks explain`.
+10. **Safety limits** — at most 3 flashes per second and 3 toasts on screen (older ones stack as "+N more").
+
+**Intensity setting:** Off · Subtle · **Normal** (default) · Expressive. Sounds (`click`, `confirm`, `alert`) play on the SFX channel and are muted in combat by default.
+
+**Performance:** shared, pooled AnimationGroups; one interpolation driver that has an `OnUpdate` only while something is animating; coalescing happens before any frame is touched.
+
+### 8.5 Media assets (`Keystone_Media`)
+
+| File | Size | Contents |
+| --- | --- | --- |
+| `Textures/Keystone.tga` | 256×256 | rounded 9-slice (r4), shadow 9-slice, glow, focus ring, spinner, shimmer |
+| `Textures/Bar.tga` | 256×32 | flat statusbar with a faint vertical gradient |
+| `Textures/Icons.tga` | 256×256 | 16 px line icons drawn at 32 px |
+| `Fonts/*.ttf` | — | Inter, JetBrains Mono, OFL license files |
+| `Sounds/*.ogg` | < 30 KB each | click, confirm, alert |
+
+Most visuals tint `Interface\Buttons\WHITE8X8`. Source art is SVG in the repo, rendered to TGA by a script.
+
+---
+
+## 9. Build order
+
+1. Core + tooling: Compat, Semver, Manifest, Registry, Resolver; luacheck, StyLua, busted, TOC validator.
+2. Lifecycle, Context, Bus, Guard, Storage; telemetry ring buffers; `/ks report`.
+3. Slash commands: `status`, `explain`, `plan`, `apply`.
+4. Modern Dark tokens, widget kit with every state, OptionsGen, feedback service, `Keystone_Media` assets.
+5. `Keystone_Dev`: self-test and leak test.
+6. First contracts and adapters: `chat.frame` (Prat, Chattynator), `quest.db` (Questie).
+7. Migrate your first own addon to a plugin.
+8. Panels, mover mode, layout presets.
+9. Third-party skins, import/export, offline SavedVariables analyzer, docking.
+
+## 10. Implementation notes (v0.1.0)
+
+Where the code differs from the design above, and why:
+
+- **Safe mode is not automatic after a client crash.** SavedVariables are written only on logout or reload, so a "boot in progress" flag can't survive a crash. Instead, a Lua error during boot switches that session to safe mode, and `/ks safe on` arms it for the next login.
+- **Hooks are installed once per (object, method)** and call a list of functions that teardown clears. This makes re-enabling safe even when a plugin passes a fresh closure each time; the leak test checks it.
+- **No custom textures yet.** Everything is drawn by tinting `WHITE8X8`, with circle masks for dots and knobs. The texture atlas and soft shadows from §8.5 are deferred.
+- **Fonts are optional.** `Keystone_Media` registers Inter / JetBrains Mono only if the `.ttf` files load; otherwise Arial Narrow (or the localized client font) is used.
+- **Import/export strings, docking and the offline analyzer** are not built yet (build step 9).
+- **The third-party `chat.frame` adapters wrap `ChatFrameN.AddMessage`** (default chat and Prat) or use `Chattynator.API.AddModifier`. Wrappers are never removed, to avoid clobbering other addons' wrappers.
+
+## 11. Verification status
+
+- Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
+- Pure specs and the leak test are written (`Keystone_Dev/Specs`) but have **not been executed**: there is no Lua interpreter on this machine, and the addon has not been run in-game yet. First run: `/ks selftest`.
+
+## 12. Open questions
+
+- Which of the installed addons are yours (ForeverPlus, XPForever, OpenMap?) — they become the first plugins.
+- Accent default: fixed blue `#5B8CFF` or the player's class color? (implemented: blue, class color selectable)
+
+Decided while implementing (change if wrong): self-contained core (LibStub, CallbackHandler and LibSharedMedia embedded, no Ace3); `16001` client first, with the flavor/API shims in place for others.
