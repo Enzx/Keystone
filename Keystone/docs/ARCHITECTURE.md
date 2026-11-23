@@ -493,7 +493,7 @@ Where the code differs from the design above, and why:
 - In-game (second report, 2026-11-23): flavor detected as `classic`; boot phases take 0.4–2.6 ms each (about 5 ms in total, after a 5.5 s loading screen). `/ks export` and `/ks import` work.
 - Mover mode and layout presets (save and load) work in-game.
 - Questie tracker skin: applying it works in-game. The first in-game test found that reverting didn't restore an original of `false` (the background setting), because of an `a and b or c` pattern in `Skins.Plan`. That is fixed and has a spec, and the user confirmed it in-game.
-- Not yet run in-game: edge docking.
+- Edge docking works in-game.
 
 ## 12. Open questions
 
