@@ -480,7 +480,7 @@ Where the code differs from the design above, and why:
 ## 11. Verification status
 
 - Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
-- Pure specs and the leak test are written (`Keystone_Dev/Specs`) but have **not been executed**: there is no Lua interpreter on this machine, and the addon has not been run in-game yet. First run: `/ks selftest`.
+- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 19 passed, 0 failed, 92 assertions. Every Lua file compiles under LuaJIT. The leak test and everything that touches WoW APIs have not been run in-game yet. First run: `/ks selftest`.
 
 ## 12. Open questions
 

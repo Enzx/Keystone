@@ -105,7 +105,7 @@ K:NewAdapter("adapter.someaddon", {
 | --- | --- |
 | Lua structure (blocks, brackets, non-Lua operators) | `python Keystone/tools/check_lua.py Keystone Keystone_*` |
 | TOC files (files exist, manifest fields valid) | `python Keystone/tools/validate_toc.py .` |
-| Pure specs (Semver, Manifest, Resolver, visibility rules) | `lua Keystone/tests/run.lua` (Lua 5.1 or LuaJIT, from `Interface/AddOns`) |
+| Pure specs (Semver, Manifest, Resolver, visibility rules) | `luajit Keystone/tests/run.lua` (LuaJIT or Lua 5.1, from `Interface/AddOns`; `winget install DEVCOM.LuaJIT`) |
 | Everything incl. the leak test | in game: `/ks selftest` |
 | Lint | `luacheck Keystone Keystone_*` (config in `Keystone/.luacheckrc`) |
 
