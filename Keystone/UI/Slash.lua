@@ -19,6 +19,8 @@ local HELP = {
   "/ks profile [name] - show or switch profile (new names copy the current one)",
   "/ks theme <name> | accent <theme|class|RRGGBB> | density <comfortable|compact> | feedback <off|subtle|normal|expressive>",
   "/ks move - mover mode  ·  /ks reset <panel-id> - reset a panel position",
+  "/ks layout [save|load|delete <name>] - layout presets (no argument lists them)",
+  "/ks export [all|appearance|layout|presets|settings|plugins|addons ...] - copyable string  ·  /ks import - paste one",
   "/ks diag - diagnostics tab  ·  /ks report - copyable report  ·  /ks telemetry clear",
   "/ks selftest - run tests (loads Keystone_Dev)  ·  /ks profile-cpu on|off",
   "/ks safe on|off - safe mode on next login (only essential plugins)",
@@ -137,6 +139,45 @@ handlers.feedback = function(v)
 end
 
 handlers.move = function() ns.Layout:SetMoverMode(not ns.Layout.moving) end
+
+handlers.layout = function(sub, ...)
+  local Layout = ns.Layout
+  local name = table.concat({ ... }, " ")
+  sub = sub and sub:lower()
+  if not sub or sub == "list" then
+    local names = Layout:ListPresets()
+    out(#names == 0 and "no layout presets yet. /ks layout save <name>" or ("layout presets: " .. table.concat(names, ", ")))
+    return
+  end
+  local fn = ({ save = Layout.SavePreset, load = Layout.LoadPreset, delete = Layout.DeletePreset })[sub]
+  if not fn then out("usage: /ks layout [save|load|delete <name>]") return end
+  local ok, err = fn(Layout, name)
+  if not ok then out(err) end
+end
+
+handlers.export = function(...)
+  local selected, any = {}, false
+  local words = { ... }
+  if #words == 0 then words = { "all" } end
+  for _, w in ipairs(words) do
+    w = w:lower()
+    if w == "all" then
+      for _, p in ipairs(ns.Share.PARTS) do selected[p.id] = true end
+      any = true
+    elseif ns.Share.PART_BY_ID[w] then
+      selected[w], any = true, true
+    else
+      out("unknown part '" .. w .. "'. Parts: all, appearance, layout, presets, settings, plugins, addons")
+      return
+    end
+  end
+  if not any then return end
+  local str, err = ns.Share:Export(selected)
+  if not str then out("export failed: " .. tostring(err)) return end
+  ns.Manager:ShowCopyBox(str)
+end
+
+handlers.import = function() ns.Manager:ShowShare("import") end
 handlers.diag = function() ns.Manager:Toggle("diagnostics") end
 handlers.report = function() ns.Manager:ShowCopyBox(Telemetry:Report(ns.Manager:ReportExtra())) end
 handlers.telemetry = function(sub)

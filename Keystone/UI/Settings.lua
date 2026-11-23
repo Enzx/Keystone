@@ -119,6 +119,55 @@ function Settings:Set(pluginId, key, value)
   return true
 end
 
+-- After a bulk change (import, undo): tell active plugins about every key whose value changed.
+-- before: { pluginId = { key = value } } as the profile store looked before the change.
+function Settings:NotifyAll(before)
+  local now = Storage.profile.settings
+  local ids = {}
+  for id in pairs(before) do ids[id] = true end
+  for id in pairs(now) do ids[id] = true end
+  for id in pairs(ids) do
+    local old, new = before[id] or {}, now[id] or {}
+    local keys = {}
+    for k in pairs(old) do keys[k] = true end
+    for k in pairs(new) do keys[k] = true end
+    local plugin = Registry.plugins[id]
+    local ctx = plugin and plugin.ctx
+    for key in pairs(keys) do
+      if old[key] ~= new[key] then
+        local opt = self:Find(id, key)
+        if opt and opt.requiresReload then self.pendingReload[id .. "." .. key] = true end
+        local after = self:Get(id, key)
+        if plugin and plugin.OnSettingChanged and ctx and ctx.active then
+          Guard:Try(ctx, "OnSettingChanged", plugin.OnSettingChanged, plugin, ctx, key, after)
+        end
+        Bus:Send("KS_SETTING_CHANGED", id, key, after)
+      end
+    end
+  end
+end
+
+-- Called when a plugin loads: stored values that fail its option checks are reset to inherited.
+-- Unknown keys are kept (they may belong to a newer version of the plugin) and are never read.
+function Settings:SanitizeStored(pluginId)
+  if not self:Options(pluginId) then return end
+  for _, scope in ipairs({ "profile", "character", "global" }) do
+    local store = Storage:SettingsStore(pluginId, scope)
+    for key, value in pairs(store) do
+      local opt = self:Find(pluginId, key)
+      if opt and (opt.scope or "profile") == scope then
+        local ok, v = self:Check(opt, value)
+        if ok then
+          store[key] = v
+        else
+          store[key] = nil
+          ns.Telemetry:Log("WARN", pluginId, ("setting %s reset (%s)"):format(key, tostring(v)))
+        end
+      end
+    end
+  end
+end
+
 function Settings:NeedsReload(pluginId, key) return self.pendingReload[pluginId .. "." .. key] == true end
 
 -- "xp.bar.width" -> "xp.bar", "width" (longest plugin id prefix wins)

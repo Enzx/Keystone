@@ -243,6 +243,63 @@ function Layout:ResetPosition(id)
   if p then self:ApplyPosition(p) end
 end
 
+function Layout:ApplyAll()
+  for _, p in pairs(self.panels) do self:ApplyPosition(p) end
+  self:EvaluateAll()
+end
+
+function Layout:RestoreLayout(layout)
+  Storage.profile.layout = layout
+  self:ApplyAll()
+end
+
+-- Layout presets (per profile) ---------------------------------------------------------------------------------
+-- Returns the trimmed name, or nil and a message.
+function Layout.ValidPresetName(name)
+  name = Util.Trim(tostring(name or ""))
+  if name == "" then return nil, "the name is empty" end
+  if #name > 32 then return nil, "the name is longer than 32 characters" end
+  if name:find("[%c|]") then return nil, "the name contains control characters or '|'" end
+  return name
+end
+
+function Layout:ListPresets() return Util.SortedKeys(Storage.profile.layoutPresets) end
+
+function Layout:SavePreset(name)
+  local n, err = Layout.ValidPresetName(name)
+  if not n then return false, err end
+  local presets = Storage.profile.layoutPresets
+  local existed = presets[n]
+  presets[n] = { layout = Util.DeepCopy(Storage.profile.layout), saved = time() }
+  ns.Feedback:Toast({ text = (existed and "Updated layout preset " or "Saved layout preset ") .. n, kind = "success",
+    action = { label = "Undo", fn = function() presets[n] = existed end } })
+  return true
+end
+
+function Layout:LoadPreset(name)
+  local preset = Storage.profile.layoutPresets[name or ""]
+  if not preset then return false, "no layout preset named " .. tostring(name) end
+  if InCombatLockdown() then return false, "can't change the layout in combat" end
+  local before = Util.DeepCopy(Storage.profile.layout)
+  self:RestoreLayout(Util.DeepCopy(preset.layout or {}))
+  ns.Feedback:Toast({ text = "Loaded layout preset " .. name, kind = "success",
+    action = { label = "Undo", fn = function()
+      if InCombatLockdown() then return end
+      Layout:RestoreLayout(before)
+    end } })
+  return true
+end
+
+function Layout:DeletePreset(name)
+  local presets = Storage.profile.layoutPresets
+  local old = presets[name or ""]
+  if not old then return false, "no layout preset named " .. tostring(name) end
+  presets[name] = nil
+  ns.Feedback:Toast({ text = "Deleted layout preset " .. name, kind = "info",
+    action = { label = "Undo", fn = function() presets[name] = old end } })
+  return true
+end
+
 -- Mover mode -----------------------------------------------------------------------------------------------------------
 function Layout:CreateMover(p)
   local f = p.frame
@@ -427,17 +484,16 @@ function Layout:SetMoverMode(on, cancel)
     local snapshot = self.snapshot
     self.snapshot = nil
     if cancel and snapshot then
-      Storage.profile.layout = snapshot
-      for _, p in pairs(self.panels) do self:ApplyPosition(p) end
+      self:RestoreLayout(snapshot)
       ns.Feedback:Toast({ text = "Layout changes cancelled", kind = "info", priority = "low" })
     else
+      self:EvaluateAll()
       ns.Feedback:Toast({ text = "Layout saved to profile " .. Storage.profileName, kind = "success",
         action = snapshot and { label = "Undo", fn = function()
-          Storage.profile.layout = snapshot
-          for _, p in pairs(Layout.panels) do Layout:ApplyPosition(p) end
+          if InCombatLockdown() then return end
+          Layout:RestoreLayout(snapshot)
         end } or nil })
     end
-    self:EvaluateAll()
   end
   Bus:Send("KS_MOVER_MODE", on)
 end

@@ -462,9 +462,9 @@ Most visuals tint `Interface\Buttons\WHITE8X8`. Source art is SVG in the repo, r
 4. Modern Dark tokens, widget kit with every state, OptionsGen, feedback service, `Keystone_Media` assets.
 5. `Keystone_Dev`: self-test and leak test.
 6. First contracts and adapters: `chat.frame` (Prat, Chattynator), `quest.db` (Questie).
-7. Migrate your first own addon to a plugin.
-8. Panels, mover mode, layout presets.
-9. Third-party skins, import/export, offline SavedVariables analyzer, docking.
+7. ~~Migrate your first own addon to a plugin.~~ Skipped: none of the installed addons are your own, so `Keystone_XPBar` and `Keystone_ChatTimestamps` are the reference plugins.
+8. Panels, mover mode, layout presets. **Done.**
+9. Import/export (**done**), third-party skins, offline SavedVariables analyzer, docking.
 
 ## 10. Implementation notes (v0.1.0)
 
@@ -474,17 +474,24 @@ Where the code differs from the design above, and why:
 - **Hooks are installed once per (object, method)** and call a list of functions that teardown clears. This makes re-enabling safe even when a plugin passes a fresh closure each time; the leak test checks it.
 - **No custom textures yet.** Everything is drawn by tinting `WHITE8X8`, with circle masks for dots and knobs. The texture atlas and soft shadows from §8.5 are deferred.
 - **Fonts are optional.** `Keystone_Media` registers Inter / JetBrains Mono only if the `.ttf` files load; otherwise Arial Narrow (or the localized client font) is used.
-- **Import/export strings, docking and the offline analyzer** are not built yet (build step 9).
+- **Import/export strings** (`Core/Share.lua`) look like `!KS1!<payload>`. The payload is a strict data-only serialization (booleans, finite numbers, strings up to 4 KB, tables with string or number keys; never `loadstring`), with a checksum, DEFLATE compression (embedded LibDeflate) and a printable encoding. The parser caps input size, nesting depth and value count. A schema then keeps only known profile keys with valid values and lists everything it skipped. Plugin settings are checked against the plugin's option schema at import, or when the plugin next loads if it isn't loaded yet (`Settings:SanitizeStored`).
+- **Parts** are Appearance, Panel positions, Layout presets, Plugin settings, Plugins/providers/skins, and Third-party addon choices. Importing a part replaces it wholesale (defaults fill any gaps), shows a value-by-value diff first, and offers Undo afterwards. Exports never contain character names, chat or free-form plugin data. Third-party addon choices only set the desired state; the usual reload plan (`/ks apply`) does the rest.
+- **Layout presets** are stored per profile (`layoutPresets`). Each one is a named copy of the panel positions. `/ks layout save|load|delete <name>` or the Appearance tab manage them; loading and deleting both offer Undo, and loading is blocked in combat.
+- **Flavor detection** falls back to the interface number when `WOW_PROJECT_ID` matches no known project constant (the 16001 client does this), so 16001 counts as `classic`.
+- **Boot timings** in `/ks report` show each phase's own time and the cumulative time. The `login (loading screen)` phase is the wait between the core loading and `PLAYER_LOGIN`, not Keystone work.
+- **Docking and the offline analyzer** are not built yet (build step 9).
 - **The third-party `chat.frame` adapters wrap `ChatFrameN.AddMessage`** (default chat and Prat) or use `Chattynator.API.AddModifier`. Wrappers are never removed, to avoid clobbering other addons' wrappers.
 
 ## 11. Verification status
 
 - Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
-- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 19 passed, 0 failed, 92 assertions. Every Lua file compiles under LuaJIT. The leak test and everything that touches WoW APIs have not been run in-game yet. First run: `/ks selftest`.
+- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 28 passed, 0 failed, 155 assertions. Every Lua file compiles under LuaJIT.
+- In-game (first report, 2026-11-23): boot resolves every plugin and adapter with no errors, and the self-test ran. Keystone's own boot work (discover through ready) took about 5.5 ms.
+- In-game (second report, 2026-11-23): flavor detected as `classic`; boot phases take 0.4–2.6 ms each (about 5 ms in total, after a 5.5 s loading screen). `/ks export` and `/ks import` work.
+- Mover mode and layout presets (save and load) work in-game.
 
 ## 12. Open questions
 
-- Which of the installed addons are yours (ForeverPlus, XPForever, OpenMap?) — they become the first plugins.
 - Accent default: fixed blue `#5B8CFF` or the player's class color? (implemented: blue, class color selectable)
 
 Decided while implementing (change if wrong): self-contained core (LibStub, CallbackHandler and LibSharedMedia embedded, no Ace3); `16001` client first, with the flavor/API shims in place for others.

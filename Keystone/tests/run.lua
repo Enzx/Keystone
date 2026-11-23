@@ -1,5 +1,5 @@
 -- Run Keystone's pure-Lua specs outside the game (Lua 5.1 / LuaJIT):
---   cd Interface/AddOns && lua Keystone/tests/run.lua
+--   cd Interface/AddOns && luajit Keystone/tests/run.lua
 -- In-game specs (leak test) run with /ks selftest.
 local root = (arg and arg[0] and arg[0]:match("^(.*)Keystone[/\\]tests[/\\]run%.lua$")) or ""
 
@@ -9,8 +9,12 @@ local function load(path)
   chunk("Keystone", ns)
 end
 
+-- Without LibStub, LibDeflate only returns itself; Share falls back to the LibDeflate global.
+LibDeflate = assert(loadfile(root .. "Keystone/Libs/LibDeflate/LibDeflate.lua"))()
+
 for _, f in ipairs({
   "Keystone/Core/Util.lua",
+  "Keystone/Core/Share.lua",
   "Keystone/Core/Semver.lua",
   "Keystone/Core/Manifest.lua",
   "Keystone/Core/Resolver.lua",
@@ -23,6 +27,7 @@ for _, f in ipairs({
   "Keystone_Dev/Specs/Manifest.lua",
   "Keystone_Dev/Specs/Resolver.lua",
   "Keystone_Dev/Specs/Visibility.lua",
+  "Keystone_Dev/Specs/Share.lua",
 }) do assert(loadfile(root .. f))() end
 
 local passed, failed, failures, asserts = KeystoneDevRunner.Run(ns, false)

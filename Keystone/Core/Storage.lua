@@ -15,6 +15,7 @@ Storage.PROFILE_DEFAULTS = {
   data = {},             -- plugin id -> free-form plugin data (defaults merged)
   settings = {},         -- plugin id -> option overrides (nil = inherited)
   layout = {},           -- panel id -> { point, rel, relPoint, x, y, w, h, scale }
+  layoutPresets = {},    -- name -> { layout = <copy of layout>, saved = time() }
   ui = {
     theme = "Modern Dark",
     accentMode = "theme",  -- theme | class | custom

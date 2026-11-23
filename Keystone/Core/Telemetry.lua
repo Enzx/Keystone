@@ -127,7 +127,12 @@ function Telemetry:Report(extra)
   if extra then for _, line in ipairs(extra) do add(line) end end
   add("")
   add("boot:")
-  for _, b in ipairs(self.session and self.session.boot or {}) do add(("  %-22s %7.1f ms"):format(b.phase, b.ms)) end
+  -- "took" is the time since the previous mark; "at" is since the core started loading.
+  local prev = 0
+  for _, b in ipairs(self.session and self.session.boot or {}) do
+    add(("  %-22s took %7.1f ms   at %7.1f ms"):format(b.phase, b.ms - prev, b.ms))
+    prev = b.ms
+  end
   add("")
   add("perf (sampled):")
   for _, src in ipairs(Util.SortedKeys(self.session and self.session.perf or {})) do

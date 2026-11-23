@@ -9,6 +9,7 @@
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
 Libs\LibSharedMedia-3.0\lib.xml
+Libs\LibDeflate\LibDeflate.lua
 
 Core\Util.lua
 Core\Compat.lua
@@ -24,6 +25,7 @@ Core\Jobs.lua
 Core\Context.lua
 Core\Lifecycle.lua
 Core\API.lua
+Core\Share.lua
 
 Compat\Contracts.lua
 Compat\KnownConflicts.lua

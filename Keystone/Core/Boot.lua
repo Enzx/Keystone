@@ -36,6 +36,7 @@ Bus:RegisterEvent(nil, "ADDON_LOADED", function(_, name)
 end)
 
 Bus:RegisterEvent(nil, "PLAYER_LOGIN", function()
+  Telemetry:Mark("login (loading screen)")
   -- Media packs (Keystone_Media) load after the core: restyle once so their fonts apply.
   ns.Theme:Changed()
   local ok, err = pcall(Lifecycle.Boot, Lifecycle)

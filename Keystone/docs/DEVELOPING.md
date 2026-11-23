@@ -111,4 +111,4 @@ K:NewAdapter("adapter.someaddon", {
 
 ## Slash commands
 
-`/ks` opens the window. `/ks help` lists the rest: `status`, `explain <id>`, `enable|disable <id>`, `pin <cap> [id]`, `plan`, `apply`, `get|set|reset <plugin.key>`, `profile [name]`, `theme`, `accent`, `density`, `feedback`, `move`, `diag`, `report`, `selftest`, `safe on|off`.
+`/ks` opens the window. `/ks help` lists the rest: `status`, `explain <id>`, `enable|disable <id>`, `pin <cap> [id]`, `plan`, `apply`, `get|set|reset <plugin.key>`, `profile [name]`, `theme`, `accent`, `density`, `feedback`, `move`, `layout [save|load|delete <name>]`, `export [parts]`, `import`, `diag`, `report`, `selftest`, `safe on|off`.

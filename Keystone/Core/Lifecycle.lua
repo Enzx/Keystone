@@ -220,6 +220,7 @@ function L:EnableNode(id)
     plugin.ctx = ctx
     ctx.title = plugin.title or node.title or id
     if not ctx.initialized then
+      ns.Settings:SanitizeStored(id)
       local data, migrated, err = Storage:PluginData(id, plugin.defaults, plugin.schema, plugin.migrations)
       if not migrated then Telemetry:Log("ERROR", id, "Migration failed, defaults used, old data in _backup: " .. tostring(err)) end
       ctx.db = data

@@ -50,8 +50,19 @@ do
   if WOW_PROJECT_WRATH_CLASSIC then map[WOW_PROJECT_WRATH_CLASSIC] = "wrath" end
   if WOW_PROJECT_CATACLYSM_CLASSIC then map[WOW_PROJECT_CATACLYSM_CLASSIC] = "cata" end
   if WOW_PROJECT_MISTS_CLASSIC then map[WOW_PROJECT_MISTS_CLASSIC] = "mists" end
-  Compat.flavor = (id and map[id]) or "unknown"
   Compat.interface = select(4, GetBuildInfo())
+  Compat.flavor = id and map[id]
+  -- Some clients (e.g. 16001) report a project id with no matching constant: fall back to the interface number.
+  if not Compat.flavor then
+    local toc = tonumber(Compat.interface) or 0
+    if toc >= 100000 then Compat.flavor = "retail"
+    elseif toc >= 50000 then Compat.flavor = "mists"
+    elseif toc >= 40000 then Compat.flavor = "cata"
+    elseif toc >= 30000 then Compat.flavor = "wrath"
+    elseif toc >= 20000 then Compat.flavor = "tbc"
+    elseif toc >= 10000 then Compat.flavor = "classic"
+    else Compat.flavor = "unknown" end
+  end
 end
 
 Compat.After = C_Timer.After
