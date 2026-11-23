@@ -62,6 +62,7 @@ Theme.themes["Graphite"] = {
 local FRIZ = "Friz Quadrata TT"
 Theme.themes["Blizzard"] = {
   inherits = "Modern Dark",
+  controls = "blizzard", -- the options window's checkboxes, dropdowns, sliders and red buttons
   color = {
     surface0 = "000000", surface1 = "000000", surface2 = "1A1712", surface3 = "241F18", surface4 = "352D22",
     borderSubtle = "5C4D33", borderStrong = "8C7853",
@@ -117,7 +118,8 @@ Theme.themes["Quest Log"] = {
   },
   frame = {
     panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
-      art = { { atlas = "QuestLog-main-background" }, { file = "Interface\\FrameGeneral\\UI-Background-Rock" } } },
+      art = { { atlas = "QuestLog-main-background" }, { file = "Interface\\FrameGeneral\\UI-Background-Rock" } },
+      window = "ButtonFrameTemplateNoPortrait" },
   },
 }
 
@@ -128,7 +130,8 @@ Theme.themes["Professions"] = {
   frame = {
     panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
       art = { { atlas = "Professions-Background-Overview" }, { atlas = "Profession-Background-Overview" },
-              { atlas = "Professions-background-summarylist" }, { atlas = "QuestLog-main-background" } } },
+              { atlas = "Professions-background-summarylist" }, { atlas = "QuestLog-main-background" } },
+      window = "ButtonFrameTemplateNoPortrait" },
   },
 }
 
@@ -137,6 +140,7 @@ Theme.themes["Professions"] = {
 Theme.themes["Parchment"] = {
   inherits = "Blizzard",
   tone = "light",
+  controls = "keystone", -- Blizzard's controls are drawn for dark windows
   color = {
     surface0 = "BFA672", surface1 = "E8D9B5", surface2 = "DCC89E", surface3 = "F4E8CC", surface4 = "E6D2A6",
     borderSubtle = "9C7E4C", borderStrong = "6B4F2A",
@@ -149,7 +153,8 @@ Theme.themes["Parchment"] = {
   frame = {
     panel = { bg = "Solid", border = "Blizzard Dialog", edge = 32, inset = 11, tintBorder = false,
       art = { { atlas = "questbg-parchment" }, { atlas = "QuestDetailsBackgrounds" },
-              { file = "Interface\\QuestFrame\\QuestBG" }, { file = "Interface\\Spellbook\\Spellbook-Page-1" } } },
+              { file = "Interface\\QuestFrame\\QuestBG" }, { file = "Interface\\Spellbook\\Spellbook-Page-1" } },
+      window = "ButtonFrameTemplateNoPortrait" },
     toast = { bg = "Solid", border = "Blizzard Tooltip", edge = 16, inset = 4, tintBorder = false },
   },
 }
@@ -286,6 +291,35 @@ function Theme:Chrome(key)
   return v == nil or v
 end
 
+-- Window chrome --------------------------------------------------------------------------------------------------
+-- Titled panels can wear Blizzard's own window: the nine-slice layout ButtonFrameTemplateNoPortrait (metal frame
+-- with a title bar; bronze on WoW: Forever) and UIPanelCloseButton, as OpenMap does on this client. Geometry is
+-- that layout's: a 21 px title bar, content 6 px in from the left, 2 from the right, 3 from the bottom.
+Theme.WINDOWS = {
+  ButtonFrameTemplateNoPortrait = { l = 6, t = 21, r = 2, b = 3, closeX = 1, closeY = 0 },
+}
+
+-- Layout name for a panel kind, or nil. ui.window: nil = the theme's choice, "blizzard", "plain".
+-- has(layout) checks the client (defaults to NineSliceUtil.GetLayout).
+function Theme:WindowLayout(kind, has)
+  if kind ~= "panel" then return nil end
+  local choice, layout = self:UI().window, nil
+  if choice == "plain" then return nil end
+  if choice == "blizzard" then
+    layout = "ButtonFrameTemplateNoPortrait"
+  else
+    local style = lookup(self:Name(), "frame", "panel")
+    layout = style and style.window
+  end
+  if not layout or not Theme.WINDOWS[layout] then return nil end
+  has = has or function(name)
+    local util = NineSliceUtil
+    return util ~= nil and util.GetLayout ~= nil and util.GetLayout(name) ~= nil
+  end
+  if not has(layout) then return nil end
+  return layout
+end
+
 -- "light" for themes with light surfaces and dark text (Parchment); "dark" otherwise.
 function Theme:Tone()
   local name, depth = self:Name(), 0
@@ -296,6 +330,27 @@ function Theme:Tone()
     name, depth = t.inherits, depth + 1
   end
   return "dark"
+end
+
+-- Controls: "blizzard" builds checkboxes, dropdowns, sliders, buttons and inputs from the game's own
+-- templates (the options window's look); "keystone" draws Keystone's. ui.controls overrides the theme.
+function Theme:ControlsWanted()
+  local choice = self:UI().controls
+  if choice == "blizzard" or choice == "keystone" then return choice end
+  local name, depth = self:Name(), 0
+  while name and depth < 8 do
+    local t = self.themes[name]
+    if not t then break end
+    if t.controls then return t.controls end
+    name, depth = t.inherits, depth + 1
+  end
+  return "keystone"
+end
+
+-- Widgets are built once, so the choice made when the first one is built holds until /reload.
+function Theme:Controls()
+  if not self.controlsLatched then self.controlsLatched = self:ControlsWanted() end
+  return self.controlsLatched
 end
 
 -- Picture for panel backgrounds: the user's choice (Appearance > Panel art) if the client has it, else the

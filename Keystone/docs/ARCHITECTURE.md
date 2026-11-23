@@ -309,6 +309,9 @@ Supported types: `toggle`, `range`, `select`, `multiselect`, `color`, `media`, `
 - Built-in themes: **Modern Dark** (default, §8), Graphite, High Contrast, and three Blizzard looks built from client art: **Blizzard** (dialog background and metal dialog border, Friz Quadrata, gold titles, classic status bar), **Blizzard Dark** (dark dialog background with the silver tooltip border), and **Tooltip** (navy GameTooltip).
 - Besides tokens, a theme has **frame styles** per kind (`panel`, `toast`, `control`, `small`, `bar`; `flat` is always 1 px). Each style names a background and a border by their LibSharedMedia names, plus edge size, inset and tiling, and says whether the art is tinted with the color tokens or shown in its own colors. It also has **chrome** flags (filled title bar, accent gem, shadow).
 - **Panel art** is a picture stretched over a panel (not tiled), the way the spellbook and the quest log draw their pages. A theme can list candidates, and the first one the client has wins: **Quest Log** uses the quest log's dark paper, **Parchment** uses quest parchment or a spellbook page, with ink text and light controls (`tone = "light"`). The art browser (`/ks art`) reads the large textures straight off Blizzard windows that are open (spellbook, professions, quest log, character, any `UIPanelWindows` entry). It also checks a list of known backgrounds against the client (atlases through `C_Texture.GetAtlasInfo`; files by `SetTexture` returning `false`). Clicking one saves it as `ui.panelArt`; `false` means no art, and nil means the theme's.
+- **Window frame.** Titled panels can wear Blizzard's own window, the frame the options, quest log and profession windows have. That means the nine-slice layout `ButtonFrameTemplateNoPortrait` (metal frame with a title bar; bronze on WoW: Forever) and `UIPanelCloseButton`, which OpenMap uses on this client too. Content goes 6 px in from the left, 21 below the title bar, 2 from the right and 3 from the bottom; the panel's art, or a plain fill, draws the background. Quest Log, Professions and Parchment use it by default; Appearance > Window frame switches between Theme default, Blizzard window and Plain on any theme. Without the layout (other clients), panels keep the theme's own frame.
+- **Blizzard controls.** With `controls = "blizzard"` (the Blizzard themes) or Appearance > Controls, widgets are built from the options window's own templates. That's the same set Questie's options use on this client: `UIPanelButtonTemplate` (red buttons), `SettingsCheckboxTemplate`, `WowStyle1DropdownTemplate` (modern menu with radio entries), `OptionsSliderTemplate` redrawn with the `Minimal_SliderBar_*` atlases, and `InputBoxTemplate`. Section headers (`W.Section`) use `GameFontNormalMed1` with the `Options_HorizontalDivider` line, and the Keystone window shows its categories as a left-hand list (`W.NavList`) instead of top tabs. Every native widget keeps the methods pages call, and a missing template falls back to Keystone's widget. Widgets are built once, so the choice is fixed for the session (`Theme:Controls()`), and changing it offers a reload. Parchment keeps Keystone's controls, because Blizzard's are drawn for dark windows. Ghost buttons and segmented choices stay Keystone's.
+- The Appearance tab is grouped into sections: Theme, Textures and fonts, Color and size, Feedback and accessibility, Profile and layout. Plugin option groups use the same section headers.
 - The user can override the panel background, panel border, bar texture and font on any theme (Appearance tab). The lists come from LibSharedMedia, so media other addons register appears too. Art only later clients ship (Garrison, Collections, Achievement folders) is hidden on classic.
 - Accessibility: global font scale, minimum font size, colorblind-safe palette, reduced motion.
 
@@ -468,6 +471,42 @@ Most visuals tint `Interface\Buttons\WHITE8X8`. Source art is SVG in the repo, r
 7. ~~Migrate your first own addon to a plugin.~~ Skipped: none of the installed addons are your own, so `Keystone_XPBar` and `Keystone_ChatTimestamps` are the reference plugins.
 8. Panels, mover mode, layout presets. **Done.**
 9. Import/export, third-party skins (framework, plus a Questie tracker skin), offline SavedVariables analyzer, edge docking. **Done.** Tabbed dock containers are not planned yet.
+10. Element looks and easy customization (§9.1). **Planned.**
+
+### 9.1 Element looks and easy customization (planned)
+
+**Direction (decided 2026-11-23).** Keystone grows its own ecosystem of elements. Other addons are studied for ideas, but their code is not copied: each one is rebuilt Keystone's way. Adapters remain for addons a user wants to keep. Customization happens in Keystone's mover, which gives more control than Blizzard's Edit Mode. Advanced settings are hidden by default.
+
+**Principles**
+
+- **Looks, not knobs.** Each element offers two to four named, previewed looks. "Match theme" is the default, so an untouched UI stays consistent. Users never see inheritance levels: an element's value is either "Match theme" or something they picked.
+- **Customize where the element is.** In mover mode, clicking an element opens its style popover. The popover has a look gallery (hover previews live, click applies), the element's few real options (size, opacity, text, visibility rule), Reset to theme, and an **Advanced** expander for per-element textures and fonts. Moving, snapping, docking and presets work as today.
+- **One question on first run.** A single prompt with preview cards (Modern Dark, Blizzard, Quest Log, Professions); one click and done, changeable later. The idea is borrowed from XPForever's one-time Modern/Classic prompt.
+- **Short Appearance tab.** A theme gallery with previews, accent and size at the top. Textures, fonts, controls, window frame and panel art go under a collapsed **Advanced** section.
+- **Always reversible.** Live preview on hover, Undo on every change, Reset per element and Reset everything.
+
+**XP bar looks (first element)**
+
+| Look | What it is |
+| --- | --- |
+| Match theme | today's bar in the theme's frame and bar texture |
+| Blizzard | the game's own XP bar art (`UI-HUD-ExperienceBar-*` atlases, checked with `C_Texture.GetAtlasInfo`), optionally sitting where the default bar was |
+| Bronze | the WoW: Forever action-bar style: bronze edge with light and dark bevel, dark track, segment dividers |
+| Minimal | a thin line with no frame |
+
+Feature ideas taken from XPForever's design and rebuilt: segment dividers, a spark at the fill edge, a flash on XP gain, a slow pulse while rested, and XP from completed quests shown ahead of the fill.
+
+**Data and API**
+
+- Per profile: `elements[id] = { look, scale, alpha, options = {}, advanced = { statusbar, font, background, border } }`. Missing values mean "Match theme". Import/export gets an "Element styles" part.
+- Plugins declare looks with their panels: `ctx:Panel(id, { looks = { key = { label, available(), apply(frame, theme) } }, options = { ... } })`. A look whose art is missing falls back to "Match theme".
+
+**Phases**
+
+1. Advanced expander, and the theme gallery on the Appearance tab.
+2. Element style data, plus the mover popover (looks, options, advanced, reset, undo).
+3. XP bar looks and the new XP bar features.
+4. First-run style prompt.
 
 ## 10. Implementation notes (v0.1.0)
 
@@ -493,7 +532,7 @@ Where the code differs from the design above, and why:
 ## 11. Verification status
 
 - Structure check of all Lua files and TOC validation: passing (`Keystone/tools`).
-- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 61 passed, 0 failed, 304 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
+- Pure specs (`Keystone_Dev/Specs`) run offline under LuaJIT 2.1 (Lua 5.1 semantics, installed via `winget install DEVCOM.LuaJIT`): `luajit Keystone/tests/run.lua` from `Interface/AddOns` gives 63 passed, 0 failed, 321 assertions (including the analyzer's offline-only specs). Every Lua file compiles under LuaJIT.
 - In-game (first report, 2026-11-23): boot resolves every plugin and adapter with no errors, and the self-test ran. Keystone's own boot work (discover through ready) took about 5.5 ms.
 - In-game (second report, 2026-11-23): flavor detected as `classic`; boot phases take 0.4–2.6 ms each (about 5 ms in total, after a 5.5 s loading screen). `/ks export` and `/ks import` work.
 - Mover mode and layout presets (save and load) work in-game.
@@ -501,7 +540,7 @@ Where the code differs from the design above, and why:
 - Edge docking works in-game.
 - Blizzard, Blizzard Dark and Tooltip themes and the texture and font overrides work in-game.
 - Panel art, the art browser (`/ks art`) and the Quest Log theme work in-game; the user picked the profession window backgrounds. (A broken profession window seen while testing turned out to be the character being dead, not Keystone; the scan still skips regions whose layout is not settled.)
-- Not yet run in-game: the Parchment and Professions themes.
+- Not yet run in-game: the Parchment and Professions themes, the Blizzard window frame, Blizzard controls, section headers and the category list.
 
 ## 12. Open questions
 

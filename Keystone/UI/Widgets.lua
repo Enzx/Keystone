@@ -60,6 +60,12 @@ end
 local function backdropColors(o)
   local style = o._ksStyle
   local transparent = o._bg == "transparent"
+  if o._ksWindow then
+    -- Blizzard window: its nine-slice draws the frame, the panel's art/fill draws the background.
+    o:SetBackdropColor(0, 0, 0, 0)
+    o:SetBackdropBorderColor(0, 0, 0, 0)
+    return
+  end
   if o._ksArt then
     o:SetBackdropColor(0, 0, 0, 0) -- panel art covers the background
   elseif style.tintBg or transparent then
@@ -142,7 +148,9 @@ function W.Tip(frame, title, text)
 end
 
 -- Panel -------------------------------------------------------------------------------------------
--- opts: name, title, width, height, strata, closable, movable, onMoved(frame), onClose
+-- opts: name, title, width, height, strata, closable, movable, onMoved(frame), onClose, kind ("panel" | "toast")
+-- Titled panels can wear Blizzard's window (nine-slice frame with title bar, UIPanelCloseButton) when the
+-- theme or the user's "Window frame" setting asks for it and the client has the layout.
 function W.Panel(parent, opts)
   opts = opts or {}
   local f = CreateFrame("Frame", opts.name, parent or UIParent, "BackdropTemplate")
@@ -157,34 +165,82 @@ function W.Panel(parent, opts)
   shadow:SetBackdrop({ edgeFile = WHITE, edgeSize = 3 })
   shadow:SetBackdropBorderColor(0, 0, 0, 0.35)
   f.shadow = shadow
-  Theme:Style(shadow, function(o) o:SetShown(Theme:Chrome("shadow")) end)
 
   local kind = opts.kind or "panel"
+  local titled = opts.title ~= false
   f._panelKind = kind
   W.Backdrop(f, "surface1", "borderSubtle", "panel", kind)
 
-  -- Panel art: a picture stretched inside the frame art (quest log paper, parchment, spellbook pages).
+  -- Window chrome -----------------------------------------------------------------------------------
+  -- Geometry of the Blizzard window this panel wears now, or nil for the theme's own frame.
+  local function window()
+    if not titled or f._nineBroken then return nil end
+    local layout = Theme:WindowLayout(kind)
+    return layout and Theme.WINDOWS[layout], layout
+  end
+  -- Content insets: left, top (below any title bar for windows), right, bottom.
+  local function insets()
+    local w = window()
+    if w then return w.l, w.t, w.r, w.b end
+    local i = Theme:FrameInset(kind)
+    return i, i, i, i
+  end
+
+  local function applyNine(layout)
+    if not f.nine then
+      local ok, nine = pcall(CreateFrame, "Frame", nil, f, "NineSlicePanelTemplate")
+      if not ok or not nine then f._nineBroken = true return false end
+      nine:SetAllPoints()
+      f.nine = nine
+    end
+    if f.nineLayout ~= layout then
+      if not pcall(NineSliceUtil.ApplyLayoutByName, f.nine, layout) then f._nineBroken = true return false end
+      f.nineLayout = layout
+    end
+    return true
+  end
+
+  -- Runs after the backdrop's own style (same object, registered later).
+  Theme:Style(f, function(o)
+    local w, layout = window()
+    if w and not applyNine(layout) then w = nil end
+    if f.nine then
+      f.nine:SetShown(w ~= nil)
+      f.nine:SetFrameLevel(f:GetFrameLevel())
+    end
+    o._ksWindow = w
+    if o._ksStyle then backdropColors(o) end
+  end)
+  Theme:Style(shadow, function(o) o:SetShown(Theme:Chrome("shadow") and window() == nil) end)
+
+  -- Background inside the frame: panel art (quest log paper, parchment, spellbook pages), or a plain fill
+  -- when a Blizzard window has no art (its nine-slice has no center).
+  local fill = f:CreateTexture(nil, "BACKGROUND", nil, 6)
   local art = f:CreateTexture(nil, "BACKGROUND", nil, 7)
-  f.art = art
+  f.art, f.fill = art, fill
   Theme:Style(art, function(o)
+    local l, t, r, b = insets()
+    for _, tex in ipairs({ o, fill }) do
+      tex:ClearAllPoints()
+      tex:SetPoint("TOPLEFT", l, -t)
+      tex:SetPoint("BOTTOMRIGHT", -r, b)
+    end
     local spec = kind == "panel" and Theme:PanelArt()
-    local inset = Theme:FrameInset(kind)
-    o:ClearAllPoints()
-    o:SetPoint("TOPLEFT", inset, -inset)
-    o:SetPoint("BOTTOMRIGHT", -inset, inset)
     local shown = spec and Media:ApplyArt(o, spec) or false
     if shown then
       o:SetVertexColor(1, 1, 1)
       o:SetAlpha(Theme:UI().alpha or 0.94)
     end
     o:SetShown(shown)
+    fill:SetColorTexture(Theme:C("surface1", "panel"))
+    fill:SetShown(window() ~= nil and not shown)
     if f._ksArt ~= shown then
       f._ksArt = shown
       if f._ksStyle then backdropColors(f) end
     end
   end)
 
-  if opts.title ~= false then
+  if titled then
     local head = CreateFrame("Frame", nil, f)
     local bg = W.Fill(head, "surface2", "BACKGROUND")
     bg:SetAllPoints()
@@ -195,40 +251,76 @@ function W.Panel(parent, opts)
     gem:SetSize(7, 7)
     gem:SetRotation(math.rad(45))
     local title = W.Text(head, "title", "title")
-    title:SetPoint("RIGHT", head, "RIGHT", -34, 0)
-    title:SetJustifyH("LEFT")
     f.head, f.title, f.gem = head, title, gem
+
+    local function close()
+      f:Hide()
+      if opts.onClose then opts.onClose(f) end
+    end
+    if opts.closable then
+      local x = W.Button(head, "x", "ghost", close)
+      x:SetSize(22, 18)
+      x:SetPoint("RIGHT", -4, 0)
+      f.closeButton = x
+    end
+
     Theme:Style(head, function(h)
-      -- Textured frames (dialog borders) need the title bar inside their art.
-      local inset = Theme:FrameInset(kind)
-      local filled, showGem = Theme:Chrome("header"), Theme:Chrome("gem")
+      local w = window()
       h:ClearAllPoints()
-      h:SetPoint("TOPLEFT", inset, -inset)
-      h:SetPoint("TOPRIGHT", -inset, -inset)
-      h:SetHeight(Theme:M("titlebar"))
-      bg:SetShown(filled)
-      line:SetShown(filled)
-      gem:SetShown(showGem)
-      gem:ClearAllPoints()
-      gem:SetPoint("LEFT", h, "LEFT", Theme:M("pad"), 0)
       title:ClearAllPoints()
-      if showGem then
-        title:SetPoint("LEFT", gem, "RIGHT", 8, 0)
+      if w then
+        -- Blizzard window: the title sits centered in the nine-slice's title bar.
+        h:SetPoint("TOPLEFT", w.l, 0)
+        h:SetPoint("TOPRIGHT", -(w.r + 22), 0)
+        h:SetHeight(w.t)
+        bg:Hide()
+        line:Hide()
+        gem:Hide()
+        title:SetPoint("LEFT", h, "LEFT", 22, -1)
+        title:SetPoint("RIGHT", h, "RIGHT", 0, -1)
+        title:SetJustifyH("CENTER")
       else
-        title:SetPoint("LEFT", h, "LEFT", Theme:M("pad"), 0)
+        -- Textured frames (dialog borders) need the title bar inside their art.
+        local inset = Theme:FrameInset(kind)
+        local filled, showGem = Theme:Chrome("header"), Theme:Chrome("gem")
+        h:SetPoint("TOPLEFT", inset, -inset)
+        h:SetPoint("TOPRIGHT", -inset, -inset)
+        h:SetHeight(Theme:M("titlebar"))
+        bg:SetShown(filled)
+        line:SetShown(filled)
+        gem:SetShown(showGem)
+        gem:ClearAllPoints()
+        gem:SetPoint("LEFT", h, "LEFT", Theme:M("pad"), 0)
+        if showGem then
+          title:SetPoint("LEFT", gem, "RIGHT", 8, 0)
+        else
+          title:SetPoint("LEFT", h, "LEFT", Theme:M("pad"), 0)
+        end
+        title:SetPoint("RIGHT", h, "RIGHT", -34, 0)
+        title:SetJustifyH("LEFT")
       end
-      title:SetPoint("RIGHT", h, "RIGHT", -34, 0)
+      if opts.closable then
+        -- Blizzard's close button with Blizzard's window; ours otherwise.
+        if w and not f.blizzardClose and not f._noBlizzardClose then
+          local ok, b = pcall(CreateFrame, "Button", nil, f, "UIPanelCloseButton")
+          if ok and b then
+            b:SetScript("OnClick", close)
+            f.blizzardClose = b
+          else
+            f._noBlizzardClose = true
+          end
+        end
+        local blizzard = w and f.blizzardClose
+        if blizzard then
+          blizzard:ClearAllPoints()
+          blizzard:SetPoint("TOPRIGHT", w.closeX, w.closeY)
+          blizzard:SetFrameLevel(f:GetFrameLevel() + 20)
+        end
+        if f.blizzardClose then f.blizzardClose:SetShown(blizzard and true or false) end
+        f.closeButton:SetShown(not blizzard)
+      end
     end)
     title:SetText(opts.title or "")
-    if opts.closable then
-      local close = W.Button(head, "x", "ghost", function()
-        f:Hide()
-        if opts.onClose then opts.onClose(f) end
-      end)
-      close:SetSize(22, 18)
-      close:SetPoint("RIGHT", -4, 0)
-      f.closeButton = close
-    end
     if opts.movable then
       f:SetMovable(true)
       head:EnableMouse(true)
@@ -245,9 +337,15 @@ function W.Panel(parent, opts)
   f.body = body
   Theme:Style(body, function(b)
     local pad = Theme:M("pad")
+    local w = window()
+    b:ClearAllPoints()
+    if w then
+      b:SetPoint("TOPLEFT", f, "TOPLEFT", w.l + pad, -(w.t + pad))
+      b:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -(w.r + pad), w.b + pad)
+      return
+    end
     local inset = Theme:FrameInset(kind)
     local edge = pad + inset - 1
-    b:ClearAllPoints()
     if f.head then
       b:SetPoint("TOPLEFT", f.head, "BOTTOMLEFT", pad - 1, -pad)
     else
@@ -260,9 +358,63 @@ function W.Panel(parent, opts)
   return f
 end
 
+-- Blizzard controls -------------------------------------------------------------------------------------
+-- With Theme:Controls() == "blizzard", widgets are built from the game's own templates (the options window's
+-- look), the same ones Questie's options use on this client: UIPanelButtonTemplate, SettingsCheckboxTemplate,
+-- OptionsSliderTemplate with the Minimal_SliderBar atlases, InputBoxTemplate, WowStyle1DropdownTemplate.
+-- Each keeps the methods Keystone's pages call; a template that's missing falls back to Keystone's widget.
+local function native() return Theme:Controls() == "blizzard" end
+W.IsNative = native
+
+local function tryCreate(objectType, parent, template)
+  local ok, f = pcall(CreateFrame, objectType, nil, parent, template)
+  if ok then return f end
+end
+
+local function hasAtlas(name)
+  return C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(name) ~= nil
+end
+
+local function nativeButton(parent, text, kind, onClick)
+  local b = tryCreate("Button", parent, "UIPanelButtonTemplate")
+  if not b then return nil end
+  b._native, b.kind, b.minWidth = true, kind or "default", 0
+  b:SetHeight(22)
+  function b:Refresh() end
+  function b:SetLabel(t)
+    self:SetText(t or "")
+    self.label = self:GetFontString()
+    local w = self.GetTextWidth and self:GetTextWidth() or (self.label and self.label:GetStringWidth()) or 40
+    self:SetWidth(math_max(self.minWidth, w + 26))
+  end
+  function b:SetSelected(on)
+    self.selected = on and true or false
+    if on then self:LockHighlight() else self:UnlockHighlight() end
+  end
+  function b:SetLoading(on)
+    if on then
+      self._idleText = self:GetText()
+      self:SetText("...")
+      self:Disable()
+    else
+      self:SetText(self._idleText or self:GetText() or "")
+      self:Enable()
+    end
+  end
+  b:SetScript("OnClick", function(self, button) if onClick then onClick(self, button) end end)
+  b:SetLabel(text)
+  return b
+end
+
 -- Button --------------------------------------------------------------------------------------------
 -- kind: "default" | "primary" | "ghost" | "danger"
-function W.Button(parent, text, kind, onClick)
+-- keystoneOnly: always Keystone's button (the fallback dropdown is built on one).
+function W.Button(parent, text, kind, onClick, keystoneOnly)
+  -- Ghost buttons (tabs, close, "+N more") stay Keystone's: Blizzard has no quiet button.
+  if kind ~= "ghost" and not keystoneOnly and native() then
+    local nb = nativeButton(parent, text, kind, onClick)
+    if nb then return nb end
+  end
   local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
   b.kind = kind or "default"
   b:SetMotionScriptsWhileDisabled(true)
@@ -356,8 +508,26 @@ function W.Button(parent, text, kind, onClick)
 end
 
 -- Toggle ----------------------------------------------------------------------------------------------
+-- onChange(checked, toggle) runs after a click; t:SetOnChange(fn) replaces it. (A Blizzard checkbox flips
+-- itself before its click handler runs, so pages never flip toggles by hand.)
 function W.Toggle(parent, onChange)
+  if native() then
+    local c = tryCreate("CheckButton", parent, "SettingsCheckboxTemplate") or tryCreate("CheckButton", parent, "UICheckButtonTemplate")
+    if c then
+      c._native, c._onChange = true, onChange
+      local rawGet = c.GetChecked
+      function c:GetChecked() return rawGet(self) and true or false end
+      function c:Refresh() end
+      function c:SetOnChange(fn) self._onChange = fn end
+      c:SetScript("OnClick", function(self)
+        if self._onChange then self._onChange(self:GetChecked(), self) end
+      end)
+      return c
+    end
+  end
   local t = CreateFrame("Button", nil, parent, "BackdropTemplate")
+  t._onChange = onChange
+  function t:SetOnChange(fn) self._onChange = fn end
   t:SetSize(30, 16)
   t:SetMotionScriptsWhileDisabled(true)
   local knob = W.Circle(t, 10, "text2", "OVERLAY")
@@ -375,7 +545,7 @@ function W.Toggle(parent, onChange)
   function t:GetChecked() return self.checked end
   t:SetScript("OnClick", function(self)
     self:SetChecked(not self.checked)
-    if onChange then onChange(self.checked, self) end
+    if self._onChange then self._onChange(self.checked, self) end
   end)
   t:SetScript("OnEnable", function(self) self:Refresh() end)
   t:SetScript("OnDisable", function(self) self:Refresh() end)
@@ -384,7 +554,54 @@ function W.Toggle(parent, onChange)
 end
 
 -- Slider ------------------------------------------------------------------------------------------------
+-- The options window's minimal slider: OptionsSliderTemplate without its labels and frame, redrawn with the
+-- Minimal_SliderBar atlases (as Questie's options do on this client).
+local function nativeSlider(parent, minV, maxV, step, onChange)
+  if not hasAtlas("Minimal_SliderBar_Button") then return nil end
+  local s = tryCreate("Slider", parent, "OptionsSliderTemplate")
+  if not s then return nil end
+  s._native = true
+  s:SetOrientation("HORIZONTAL")
+  s:SetMinMaxValues(minV, maxV)
+  s:SetValueStep(step or 1)
+  s:SetObeyStepOnDrag(true)
+  s:SetHeight(16)
+  for _, key in ipairs({ "Text", "Low", "High", "NineSlice" }) do
+    if s[key] then s[key]:Hide() end
+  end
+  if s.SetBackdrop then pcall(s.SetBackdrop, s, nil) end
+  local thumb = s:GetThumbTexture()
+  if thumb then
+    thumb:SetAtlas("Minimal_SliderBar_Button", true)
+    thumb:SetSize(16, 16)
+  end
+  local left = s:CreateTexture(nil, "BACKGROUND")
+  left:SetAtlas("Minimal_SliderBar_Left", true)
+  left:SetPoint("LEFT", 0, 0)
+  local right = s:CreateTexture(nil, "BACKGROUND")
+  right:SetAtlas("Minimal_SliderBar_Right", true)
+  right:SetPoint("RIGHT", 0, 0)
+  local middle = s:CreateTexture(nil, "BACKGROUND")
+  middle:SetAtlas("_Minimal_SliderBar_Middle", false)
+  middle:SetPoint("LEFT", left, "RIGHT", 0, 0)
+  middle:SetPoint("RIGHT", right, "LEFT", 0, 0)
+  middle:SetHeight(left:GetHeight())
+  s:SetScript("OnValueChanged", function(self, value, userInput)
+    if userInput ~= false and not self.silent and onChange then onChange(value, self) end
+  end)
+  function s:SetValueSilent(v)
+    self.silent = true
+    self:SetValue(v)
+    self.silent = false
+  end
+  return s
+end
+
 function W.Slider(parent, minV, maxV, step, onChange)
+  if native() then
+    local ns_ = nativeSlider(parent, minV, maxV, step, onChange)
+    if ns_ then return ns_ end
+  end
   local s = CreateFrame("Slider", nil, parent)
   s:SetOrientation("HORIZONTAL")
   s:SetHeight(16)
@@ -433,21 +650,34 @@ end
 -- opts: mono, onCommit(text), onChange(text)
 function W.EditBox(parent, opts)
   opts = opts or {}
-  local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
-  e:SetAutoFocus(false)
-  e:SetTextInsets(8, 8, 0, 0)
-  e._role = opts.mono and "number" or "body"
-  function e:Refresh()
-    local border = self.invalid and "danger" or (self:HasFocus() and "accent" or "borderStrong")
-    W.Backdrop(self, "surface3", border)
+  local e = native() and tryCreate("EditBox", parent, "InputBoxTemplate")
+  if e then
+    -- Blizzard's input box draws its own frame; invalid input shows as red text.
+    e._native = true
+    e:SetAutoFocus(false)
+    e:SetHeight(22)
+    function e:Refresh() end
+    function e:SetInvalid(on)
+      self.invalid = on and true or false
+      if self.invalid then self:SetTextColor(Theme:C("danger")) else self:SetTextColor(1, 1, 1) end
+    end
+  else
+    e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+    e:SetAutoFocus(false)
+    e:SetTextInsets(8, 8, 0, 0)
+    e._role = opts.mono and "number" or "body"
+    function e:Refresh()
+      local border = self.invalid and "danger" or (self:HasFocus() and "accent" or "borderStrong")
+      W.Backdrop(self, "surface3", border)
+    end
+    function e:SetInvalid(on) self.invalid = on and true or false self:Refresh() end
+    Theme:Style(e, function(o)
+      o:SetHeight(Theme:M("row"))
+      W.ApplyFont(o, o._role)
+      o:SetTextColor(Theme:C("text"))
+      o:Refresh()
+    end)
   end
-  function e:SetInvalid(on) self.invalid = on and true or false self:Refresh() end
-  Theme:Style(e, function(o)
-    o:SetHeight(Theme:M("row"))
-    W.ApplyFont(o, o._role)
-    o:SetTextColor(Theme:C("text"))
-    o:Refresh()
-  end)
   e:SetScript("OnEditFocusGained", function(self) self.before = self:GetText() self:Refresh() end)
   e:SetScript("OnEditFocusLost", function(self)
     self:Refresh()
@@ -650,8 +880,38 @@ function W.OpenMenu(owner, items, current, onPick)
 end
 
 -- getItems() -> items; onSelect(value)
+-- The options window's dropdown (WowStyle1DropdownTemplate, the modern menu with radio entries).
+local function nativeDropdown(parent, getItems, onSelect)
+  local d = tryCreate("DropdownButton", parent, "WowStyle1DropdownTemplate")
+  if not d or not d.SetupMenu then return nil end
+  d._native = true
+  d:SetupMenu(function(_, root)
+    for _, item in ipairs(getItems()) do
+      local value = item.value
+      root:CreateRadio(item.text or tostring(value),
+        function() return d.value == value end,
+        function()
+          d.value = value
+          if onSelect then onSelect(value) end
+        end, value)
+    end
+  end)
+  -- Showing a stored value regenerates the menu so the button shows the matching entry's text.
+  function d:SetValue(value)
+    self.value = value
+    if self.GenerateMenu then self:GenerateMenu() end
+  end
+  function d:SetLabel() end
+  function d:Refresh() end
+  return d
+end
+
 function W.Dropdown(parent, getItems, onSelect)
-  local d = W.Button(parent, "", "default")
+  if native() then
+    local nd = nativeDropdown(parent, getItems, onSelect)
+    if nd then return nd end
+  end
+  local d = W.Button(parent, "", "default", nil, true)
   d.label:ClearAllPoints()
   d.label:SetPoint("LEFT", 8, 0)
   d.label:SetPoint("RIGHT", -22, 0)
@@ -721,4 +981,91 @@ function W.SectionLabel(parent, text)
   local fs = W.Text(parent, "small", "textMuted")
   fs:SetText(text and text:upper() or "")
   return fs
+end
+
+-- Section header: a title with a line running to the right, like the options window's sections.
+-- Blizzard controls: GameFontNormalMed1 (gold) and the Options_HorizontalDivider atlas; else Keystone's.
+function W.Section(parent, text)
+  local h = CreateFrame("Frame", nil, parent)
+  h:SetHeight(26)
+  local title, line
+  if native() then
+    title = h:CreateFontString(nil, "OVERLAY")
+    if not pcall(title.SetFontObject, title, "GameFontNormalMed1") then title:SetFontObject("GameFontNormal") end
+    line = h:CreateTexture(nil, "ARTWORK")
+    if hasAtlas("Options_HorizontalDivider") then
+      line:SetAtlas("Options_HorizontalDivider", true)
+    else
+      line:SetColorTexture(0.6, 0.5, 0.3, 0.6)
+      line:SetHeight(1)
+    end
+  else
+    title = W.Text(h, "title", "title")
+    line = W.Fill(h, "borderSubtle", "ARTWORK")
+    line:SetHeight(1)
+  end
+  title:SetPoint("LEFT", 0, 0)
+  line:SetPoint("LEFT", title, "RIGHT", 10, 0)
+  line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
+  h.title, h.line = title, line
+  function h:SetText(t) self.title:SetText(t or "") end
+  h:SetText(text)
+  return h
+end
+
+-- Category list (the options window's left column): items = { {value, text} }, onSelect(value).
+-- The selected entry is marked with the options list's own art when the client has it.
+function W.NavList(parent, items, onSelect, width)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetWidth(width or 160)
+  f.buttons = {}
+  local blizz = native()
+  local activeAtlas = blizz and hasAtlas("Options_List_Active") and "Options_List_Active"
+  local hoverAtlas = blizz and hasAtlas("Options_List_Hover") and "Options_List_Hover"
+  local y = 0
+  for _, item in ipairs(items) do
+    local b = CreateFrame("Button", nil, f)
+    b:SetHeight(24)
+    b:SetPoint("TOPLEFT", 0, -y)
+    b:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 26
+    b.value = item.value
+    local sel = b:CreateTexture(nil, "BACKGROUND")
+    sel:SetAllPoints()
+    if activeAtlas then sel:SetAtlas(activeAtlas) else W.SetFill(sel, "accentMuted") end
+    sel:Hide()
+    local hover = b:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    if hoverAtlas then hover:SetAtlas(hoverAtlas) else hover:SetColorTexture(1, 1, 1, 0.06) end
+    local text
+    if blizz then
+      text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    else
+      text = W.Text(b, "body", "text2")
+    end
+    text:SetPoint("LEFT", 10, 0)
+    text:SetPoint("RIGHT", -6, 0)
+    text:SetJustifyH("LEFT")
+    text:SetText(item.text)
+    b.sel, b.text = sel, text
+    b:SetScript("OnClick", function()
+      f:SetSelected(item.value)
+      if onSelect then onSelect(item.value) end
+    end)
+    f.buttons[#f.buttons + 1] = b
+  end
+  f:SetHeight(y)
+  function f:SetSelected(value)
+    self.value = value
+    for _, b in ipairs(self.buttons) do
+      local on = b.value == value
+      b.sel:SetShown(on)
+      if blizz then
+        if on then b.text:SetFontObject("GameFontHighlight") else b.text:SetFontObject("GameFontNormal") end
+      else
+        W.SetTextColor(b.text, on and "text" or "text2")
+      end
+    end
+  end
+  return f
 end

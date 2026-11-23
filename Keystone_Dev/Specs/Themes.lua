@@ -151,3 +151,45 @@ KeystoneSpec("Themes: Professions falls back to the art this client has", functi
     T.eq(ns.Theme:Tone(), "dark")
   end)
 end)
+
+KeystoneSpec("Themes: Blizzard window frame by theme or by choice", function(T, ns)
+  local Th = ns.Theme
+  local function has() return true end
+  local function hasNot() return false end
+  withUI(ns, { theme = "Quest Log" }, function()
+    T.eq(Th:WindowLayout("panel", has), "ButtonFrameTemplateNoPortrait", "theme default")
+    T.eq(Th:WindowLayout("toast", has), nil, "only panels")
+    T.eq(Th:WindowLayout("panel", hasNot), nil, "client without the layout: theme's own frame")
+  end)
+  withUI(ns, { theme = "Quest Log", window = "plain" }, function()
+    T.eq(Th:WindowLayout("panel", has), nil)
+  end)
+  withUI(ns, { theme = "Modern Dark" }, function()
+    T.eq(Th:WindowLayout("panel", has), nil, "Modern Dark keeps its own frame")
+  end)
+  withUI(ns, { theme = "Modern Dark", window = "blizzard" }, function()
+    T.eq(Th:WindowLayout("panel", has), "ButtonFrameTemplateNoPortrait", "any theme can wear it")
+  end)
+  local g = Th.WINDOWS.ButtonFrameTemplateNoPortrait
+  T.eq({ g.l, g.t, g.r, g.b }, { 6, 21, 2, 3 }, "geometry of the layout (as OpenMap measured it on this client)")
+  T.eq(ns.Share.Sanitize({ appearance = { ui = { window = "fancy" } } }).appearance.ui.window, nil)
+end)
+
+KeystoneSpec("Themes: Blizzard controls by theme or choice, fixed for the session", function(T, ns)
+  local Th = ns.Theme
+  withUI(ns, { theme = "Blizzard" }, function() T.eq(Th:ControlsWanted(), "blizzard") end)
+  withUI(ns, { theme = "Professions" }, function() T.eq(Th:ControlsWanted(), "blizzard", "inherited through Quest Log") end)
+  withUI(ns, { theme = "Parchment" }, function() T.eq(Th:ControlsWanted(), "keystone", "Blizzard's controls are drawn for dark windows") end)
+  withUI(ns, { theme = "Modern Dark" }, function() T.eq(Th:ControlsWanted(), "keystone") end)
+  withUI(ns, { theme = "Modern Dark", controls = "blizzard" }, function() T.eq(Th:ControlsWanted(), "blizzard") end)
+  withUI(ns, { theme = "Blizzard", controls = "keystone" }, function() T.eq(Th:ControlsWanted(), "keystone") end)
+  local saved = Th.controlsLatched
+  Th.controlsLatched = nil
+  withUI(ns, { theme = "Blizzard" }, function()
+    T.eq(Th:Controls(), "blizzard")
+    Th:UI().controls = "keystone"
+    T.eq(Th:Controls(), "blizzard", "unchanged until /reload")
+  end)
+  Th.controlsLatched = saved
+  T.eq(ns.Share.Sanitize({ appearance = { ui = { controls = "fancy" } } }).appearance.ui.controls, nil)
+end)

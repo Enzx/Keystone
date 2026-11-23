@@ -144,9 +144,10 @@ function OptionsGen:Page(parent, pluginId)
   local function build(options)
     for _, opt in ipairs(options or {}) do
       if opt.type == "group" or opt.type == "header" then
-        local lbl = W.SectionLabel(page, opt.label or "")
+        local lbl = W.Section(page, opt.label or "")
         lbl:SetPoint("TOPLEFT", 0, -(y + 6))
-        y = y + 24
+        lbl:SetPoint("RIGHT", page, "RIGHT", -8, 0)
+        y = y + 34
         if opt.type == "group" then build(opt.children) end
       elseif opt.key or opt.type == "execute" then
         opt.key = opt.key or ("_exec" .. #page.rows)

@@ -352,6 +352,8 @@ Share.SCHEMA = {
     -- LibSharedMedia names; a name that isn't installed here falls back to the theme's choice.
     panelBackground = name64, panelBorder = name64, statusbar = name64, font = name64,
     panelArt = V.art(),
+    window = V.enum({ "blizzard", "plain" }),
+    controls = V.enum({ "blizzard", "keystone" }),
   }),
   layout = layout,
   layoutPresets = V.map(V.str(32), V.record({ layout = layout, saved = V.num(0, 2 ^ 40) }), 50),

@@ -32,11 +32,24 @@ function Manager:Create()
   self.frame = f
   local body = f.body
 
-  self.tabs = W.Segmented(body, {
+  local tabItems = {
     { value = "plugins", text = "Plugins" }, { value = "thirdparty", text = "Third-party" },
     { value = "appearance", text = "Appearance" }, { value = "diagnostics", text = "Diagnostics" },
-  }, function(v) Manager:ShowTab(v) end)
-  self.tabs:SetPoint("TOPLEFT")
+  }
+  if W.IsNative() then
+    -- The options window's layout: categories in a column on the left.
+    self.tabs = W.NavList(body, tabItems, function(v) Manager:ShowTab(v) end, 150)
+    self.tabs:SetPoint("TOPLEFT", 0, -4)
+    self.navWidth = 150
+    local rule = body:CreateTexture(nil, "ARTWORK")
+    rule:SetColorTexture(1, 1, 1, 0.08)
+    rule:SetWidth(1)
+    rule:SetPoint("TOPLEFT", body, "TOPLEFT", self.navWidth + 8, 0)
+    rule:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", self.navWidth + 8, 0)
+  else
+    self.tabs = W.Segmented(body, tabItems, function(v) Manager:ShowTab(v) end)
+    self.tabs:SetPoint("TOPLEFT")
+  end
 
   self.summary = W.Text(body, "small", "textMuted")
   self.summary:SetPoint("TOPRIGHT", 0, -6)
@@ -59,14 +72,16 @@ end
 function Manager:LayoutBody()
   local body = self.frame.body
   self.content:ClearAllPoints()
-  local top = Theme:M("row") + 10
+  -- With the category column, content starts right of it and only the summary line sits above.
+  local left = self.navWidth and (self.navWidth + 18) or 0
+  local top = self.navWidth and 22 or (Theme:M("row") + 10)
   if self.banner:IsShown() then
     self.banner:ClearAllPoints()
-    self.banner:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
+    self.banner:SetPoint("TOPLEFT", body, "TOPLEFT", left, -top)
     self.banner:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, -top)
     top = top + self.banner:GetHeight() + 8
   end
-  self.content:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
+  self.content:SetPoint("TOPLEFT", body, "TOPLEFT", left, -top)
   self.content:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
 end
 
@@ -303,8 +318,7 @@ function Manager:RefreshPlugins(page)
       r.toggle:Show()
       local userOn = Storage.profile.plugins[n.id] ~= false
       r.toggle:SetChecked(userOn)
-      r.toggle:SetScript("OnClick", function(t)
-        t:SetChecked(not t:GetChecked())
+      r.toggle:SetOnChange(function(_, t)
         Manager:TogglePlugin(n, t:GetChecked())
       end)
       r:SetSelected(Manager.selected == n.id)
@@ -505,8 +519,7 @@ function Manager:RefreshDetail(page)
       r.label:SetText("Apply Keystone theme to " .. (def.target or "this addon")
         .. (userOwned > 0 and ("  (" .. userOwned .. " setting" .. (userOwned == 1 and "" or "s") .. " you changed are left alone)") or ""))
       r.toggle:SetChecked(Storage.profile.skins[n.id] ~= false)
-      r.toggle:SetScript("OnClick", function(t)
-        t:SetChecked(not t:GetChecked())
+      r.toggle:SetOnChange(function(_, t)
         if t:GetChecked() then Storage.profile.skins[n.id] = nil else Storage.profile.skins[n.id] = false end
         L():DisableNode(n.id, "skin toggled")
         L():Rebuild()
@@ -528,8 +541,7 @@ function Manager:RefreshDetail(page)
         r.label:SetText(f.label or key)
         local ok, value = pcall(f.get)
         r.toggle:SetChecked(ok and value)
-        r.toggle:SetScript("OnClick", function(t)
-          t:SetChecked(not t:GetChecked())
+        r.toggle:SetOnChange(function(_, t)
           if not L():SetFeature(n.id, key, t:GetChecked()) then
             t:SetChecked(not t:GetChecked())
             Feedback:Error(t)
@@ -621,8 +633,7 @@ function Manager:RefreshThirdParty(page)
     r.ver:SetText(a.version and ("v" .. a.version) or "")
     r.toggle:Show()
     r.toggle:SetChecked(desired)
-    r.toggle:SetScript("OnClick", function(t)
-      t:SetChecked(not t:GetChecked())
+    r.toggle:SetOnChange(function(_, t)
       L():SetThirdParty(a.name, t:GetChecked())
     end)
     r:SetSelected(false)
@@ -657,7 +668,16 @@ function Manager:CreateAppearancePage()
     return r
   end
   local ui = function() return Theme:UI() end
+  -- Section headers, like the options window's.
+  local function section(text)
+    local h = W.Section(host, text)
+    h:SetPoint("TOPLEFT", 0, -(y + (y > 0 and 6 or 0)))
+    h:SetPoint("RIGHT", host, "RIGHT", -12, 0)
+    y = y + (y > 0 and 6 or 0) + 32
+    return h
+  end
 
+  section("Theme")
   local themeRow = row("Theme", function(r)
     return W.Dropdown(r, function()
       local items = {}
@@ -667,6 +687,31 @@ function Manager:CreateAppearancePage()
   end)
   themeRow.control:SetWidth(200)
 
+  local controlsRow = row("Controls", function(parent)
+    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard" }, { value = "keystone", text = "Keystone" } },
+      function(v)
+        Theme:UI().controls = v ~= "theme" and v or nil
+        if Theme:ControlsWanted() ~= Theme:Controls() then
+          Feedback:Toast({ text = "Controls change after a reload", sub = "Checkboxes, dropdowns and sliders are built once per session",
+            kind = "info", action = { label = "Reload", fn = function() ReloadUI() end } })
+        end
+      end)
+  end)
+
+  local windowRow = row("Window frame", function(parent)
+    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard window" }, { value = "plain", text = "Plain" } },
+      function(v) Theme:SetUI("window", v ~= "theme" and v or nil) end)
+  end)
+  W.Tip(windowRow.control, "Window frame", "Blizzard window: the game's own frame with title bar and close button, as the options and profession windows have. Plain: the theme's own border.")
+
+  local artRow = row("Panel art", function(parent)
+    return W.Button(parent, "Choose...", "default", function() ns.ArtBrowser:Show() end)
+  end)
+  local artName = W.Text(artRow, "body", "text2")
+  artName:SetPoint("LEFT", artRow.control, "RIGHT", 10, 0)
+
+
+  section("Textures and fonts")
   -- Texture and font overrides: "" = the theme's own choice.
   local mediaRows = {}
   for _, def in ipairs({
@@ -686,12 +731,7 @@ function Manager:CreateAppearancePage()
     mediaRows[def.key] = r
   end
 
-  local artRow = row("Panel art", function(parent)
-    return W.Button(parent, "Choose...", "default", function() ns.ArtBrowser:Show() end)
-  end)
-  local artName = W.Text(artRow, "body", "text2")
-  artName:SetPoint("LEFT", artRow.control, "RIGHT", 10, 0)
-
+  section("Color and size")
   local accentRow = row("Accent", function(r)
     return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
       function(v) Theme:SetUI("accentMode", v) end)
@@ -708,13 +748,6 @@ function Manager:CreateAppearancePage()
     return W.Segmented(r, { { value = "comfortable", text = "Comfortable" }, { value = "compact", text = "Compact" } },
       function(v) Theme:SetUI("density", v) end)
   end)
-  local intensityRow = row("Feedback", function(r)
-    return W.Segmented(r, { { value = "off", text = "Off" }, { value = "subtle", text = "Subtle" }, { value = "normal", text = "Normal" }, { value = "expressive", text = "Expressive" } },
-      function(v)
-        Theme:SetUI("intensity", v)
-        Feedback:Toast({ text = "Feedback intensity: " .. v, kind = "info", priority = "low" })
-      end)
-  end)
   local alphaRow = row("Panel opacity", function(r)
     local s = W.Slider(r, 0.6, 1, 0.01, function(v) Theme:SetUI("alpha", v) end)
     s:SetWidth(200)
@@ -724,6 +757,14 @@ function Manager:CreateAppearancePage()
     local s = W.Slider(r, 0.8, 1.4, 0.05, function(v) Theme:SetUI("fontScale", v) end)
     s:SetWidth(200)
     return s
+  end)
+  section("Feedback and accessibility")
+  local intensityRow = row("Feedback", function(r)
+    return W.Segmented(r, { { value = "off", text = "Off" }, { value = "subtle", text = "Subtle" }, { value = "normal", text = "Normal" }, { value = "expressive", text = "Expressive" } },
+      function(v)
+        Theme:SetUI("intensity", v)
+        Feedback:Toast({ text = "Feedback intensity: " .. v, kind = "info", priority = "low" })
+      end)
   end)
   local toggles = {}
   for _, def in ipairs({
@@ -736,6 +777,7 @@ function Manager:CreateAppearancePage()
     end)
   end
 
+  section("Profile and layout")
   local profileRow = row("Profile", function(r)
     return W.Dropdown(r, function()
       local items = {}
@@ -807,6 +849,8 @@ function Manager:CreateAppearancePage()
     scroll:SetContentHeight(contentHeight)
     themeRow.control:SetValue(Theme:Name())
     for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
+    windowRow.control:SetSelected(ui().window or "theme")
+    controlsRow.control:SetSelected(ui().controls or "theme")
     local art = ui().panelArt
     if art == false then artName:SetText("none")
     elseif type(art) == "table" then artName:SetText(ns.ArtBrowser.LabelFor(art) .. (ns.Media:ArtAvailable(art) and "" or "  (not on this client: theme default used)"))
