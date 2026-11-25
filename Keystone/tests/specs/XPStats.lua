@@ -69,3 +69,34 @@ KeystoneSpec("XP stats: a level-up seen before UnitLevel catches up counts once"
   T.eq(S.Gain(caught, { xp = 100, max = 1100, level = 11 }), 20, "after that, plain gains")
   T.eq(S.Gain(caught, { xp = 50, max = 1200, level = 12 }), 1070, "the next level-up counts in full")
 end)
+
+KeystoneSpec("XP stats: a level-up counted early is drawn at the new level", function(T, ns)
+  local S = ns.XPStats
+  local old = { xp = 900, max = 1000, level = 10 }
+  local early = { xp = 50, max = 1000, level = 10 }
+  S.Gain(old, early)
+  T.eq(S.ShownLevel(old), 10)
+  T.eq(S.ShownLevel(early), 11, "XP fell at the same level: the bar levels up now, no glide back")
+  local caught = { xp = 50, max = 1100, level = 11 }
+  S.Gain(early, caught)
+  T.eq(S.ShownLevel(caught), 11, "the reading with the new level changes nothing")
+end)
+
+KeystoneSpec("XP stats: where the gain badge sits along the bar", function(T, ns)
+  local S = ns.XPStats
+  -- A 400 wide bar, a 60 wide badge.
+  T.eq(S.BadgeX("fill", 0.5, 400, 60), 170, "centred on the fill's edge")
+  T.eq(S.BadgeX("fill", 0.02, 400, 60), 0, "near the start: flush with it, not past it")
+  T.eq(S.BadgeX("fill", 0.99, 400, 60), 340, "near the end: flush with it")
+  T.eq(S.BadgeX("fill", 1.4, 400, 60), 340, "a fill past the end counts as the end")
+  T.eq(S.BadgeX("start", 0.5, 400, 60), 0)
+  T.eq(S.BadgeX("middle", 0.9, 400, 60), 170)
+  T.eq(S.BadgeX("end", 0.1, 400, 60), 340)
+  T.eq(S.BadgeX("start", 0, 40, 60), 0, "a bar narrower than the badge: from its start")
+  T.eq(S.BadgeX("end", 0, 40, 60, 1000, 1024), -36, "and kept on the screen at its right edge")
+  T.eq(S.BadgeX("start", 0, 40, 60, -10, 1024), 10, "and at its left edge")
+  T.eq(S.BadgeX("fill", 0.5, 400, 60, 300, 1024), 170, "a bar well inside the screen isn't moved")
+  T.eq(S.BadgeBelow(500, 32), false, "room above: above the bar")
+  T.eq(S.BadgeBelow(10, 32), true, "a bar at the top of the screen: below it")
+  T.eq(S.BadgeBelow(nil, 32), false, "unknown room: the usual place")
+end)

@@ -1,0 +1,8 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<!-- The base of an aura icon handed to the game's aura containers (Auras.lua): the centre debuff and your buffs
+	     on a raid cell. The container supplies the button itself; Auras.lua adds the icon, edge, cooldown and stack
+	     count when the container makes one. -->
+	<Button name="KeystoneRaidAuraTemplate" virtual="true">
+		<Size x="32" y="32"/>
+	</Button>
+</Ui>

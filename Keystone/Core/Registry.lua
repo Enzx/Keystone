@@ -98,6 +98,13 @@ function Registry:Has(cap)
   return self:GetImpl(cap) ~= nil
 end
 
+-- Whether the current provider of cap has method: the proxy answers every name, so this is how a consumer
+-- asks about a method the contract does not require.
+function Registry:HasMethod(cap, method)
+  local impl = self:GetImpl(cap)
+  return impl ~= nil and type(impl[method]) == "function"
+end
+
 -- Proxy for ctx:Use(cap). Caches bound methods; cache is dropped when providers change.
 -- Calls on a missing provider are no-ops (onMissing is told once per method).
 function Registry:Proxy(cap, onMissing)

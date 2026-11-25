@@ -57,7 +57,7 @@ function P:FillPreview(b)
   b.tag:SetText("")
   self:SetHealthText(b, math.floor(share * 4200), 4200)
   b.pp:SetText(Model.ValueText(self:Opt(b.def, "powerText"), 1650, 3000))
-  b.ppct:SetText(Model.ValueText("percent", 1650, 3000))
+  b.ppct:SetText(Model.ValueText(self:ColumnText(b) or "percent", 1650, 3000))
   self:UpdateClassIcon(b)
   if b.role then self:SetRoleIcon(b, "HEALER") end
   if b.level then

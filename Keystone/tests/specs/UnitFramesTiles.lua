@@ -193,6 +193,8 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
     { key = "look", type = "select", own = true, tab = { look = "gallery" } },
     { key = "portrait", type = "select", own = true, tab = { look = 1 }, frames = { "big" } },
     { key = "trail", type = "toggle", restyle = true },
+    { key = "rangeFade", type = "toggle", refresh = "range" },
+    { key = "castPos", type = "select", own = true, refresh = "frames", tab = { cast = 1 }, frames = { "cast" } },
     { key = "quiet", type = "toggle", own = true, restyle = false, tab = { text = 1 } },
     { type = "group", label = "Party", children = {
       { key = "partySpacing", type = "range", tab = { layout = 2 }, frames = { "party" } },
@@ -200,12 +202,23 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
     } },
     { key = "combatIcon", type = "toggle", own = true, tab = { icons = 1 }, frames = { "player" } },
     { key = "comboPoints", type = "toggle", own = true, tab = { icons = 2 }, frames = { "combo" } },
-    -- Style.lua's copies carry their base's fields: hidden, so never counted twice.
-    { key = "player.portrait", type = "select", hidden = true, own = true, tab = { look = 1 } },
+    -- Shown only in the frame settings panel: hidden from the page, still a frame's own setting.
+    { key = "auraHead", type = "header", label = "Buffs", hidden = true, tab = { auras = 1 }, frames = { "big" } },
+    { key = "auraBuffs", type = "select", hidden = true, own = true, restyle = false, refresh = "frames",
+      tab = { auras = 2 }, frames = { "big" } },
+    -- Style.lua's copies carry their base's fields, so they are marked and never counted twice.
+    { key = "player.portrait", type = "select", hidden = true, copy = true, own = true, tab = { look = 1 } },
   }
   local facts = M.OptionFacts({ options, M.SIZE_OPTS })
-  T.eq(table.concat(facts.own, " "), "look portrait quiet sideColumn combatIcon comboPoints", "declaration order, hidden left out")
+  T.eq(table.concat(facts.own, " "), "look portrait castPos quiet sideColumn combatIcon comboPoints auraBuffs",
+    "declaration order, copies left out, panel-only options in")
+  T.eq(facts.restyle.auraBuffs, nil, "an aura row isn't the look")
   T.eq(facts.restyle.trail, true, "marked restyle")
+  T.eq(facts.refresh.rangeFade, "range", "what else a change refreshes")
+  T.eq(facts.restyle.rangeFade, nil)
+  T.eq(facts.refresh.castPos, "frames", "an own option can refresh more than its look")
+  T.eq(facts.restyle.castPos, true)
+  T.eq(facts.refresh.trail, nil)
   T.eq(facts.restyle.portrait, true, "an own option restyles without saying")
   T.eq(facts.restyle.quiet, nil, "restyle = false opts out")
   T.eq(facts.restyle.partySpacing, nil)
@@ -219,9 +232,10 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
     return table.concat(out, " ")
   end
   T.eq(tabs("player"), "look:portrait layout:sideColumn size:width,hpH,ppH,nameSize,valueSize,iconSize,castH "
-    .. "icons:combatIcon cast:castH text:quiet", "the gallery is no row; the cast bar's height on two tabs")
+    .. "icons:combatIcon cast:castPos,castH auras:auraHead,auraBuffs text:quiet",
+    "the gallery is no row; the cast bar's height on two tabs; a header is a row of the tab")
   T.eq(tabs("target"), "look:portrait layout:sideColumn size:width,hpH,ppH,nameSize,valueSize,iconSize,castH "
-    .. "icons:comboPoints cast:castH text:quiet", "a flag of the frame (combo)")
+    .. "icons:comboPoints cast:castPos,castH auras:auraHead,auraBuffs text:quiet", "a flag of the frame (combo)")
   T.eq(tabs("party"), "layout:sideColumn,partySpacing size:width,hpH,ppH,nameSize,valueSize,iconSize text:quiet",
     "by place, not declaration order; empty tabs left out; no cast bar tab")
   T.eq(tabs("pet"), "size:width,hpH,ppH,nameSize,valueSize,iconSize text:quiet", "small frames")
@@ -236,6 +250,7 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
     { key = "c", own = true, tab = { icons = 1 }, frames = { "nobody" } },
     { key = "d", tab = { look = 1 } },
     { key = "e", tab = { nope = 1 } },
+    { key = "f", refresh = "everything" },
   }
   local problems = table.concat(M.OptionProblems({ broken }, frames), "; ")
   T.ok(problems:find("a: own, in 0 tabs", 1, true), "an own key in no tab")
@@ -243,4 +258,5 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
   T.ok(problems:find("c: own, but no frame lists it", 1, true), "an own key no frame shows")
   T.ok(problems:find("share look#1", 1, true), "two keys at one place")
   T.ok(problems:find("e: no tab nope", 1, true), "an unknown tab")
+  T.ok(problems:find("f: no refresh everything", 1, true), "a refresh nothing does")
 end)

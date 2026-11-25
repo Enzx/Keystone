@@ -165,6 +165,10 @@ end
 function Layout:FlushLocked()
   self.toldLocked = nil
   for id, p in pairs(self.panels) do
+    -- Embedded or released while locked: the last of those wins (Embed and Release place the panel themselves).
+    local host = p.pendingHost
+    p.pendingHost = nil
+    if host then self:Embed(id, host) elseif host == false then self:Release(id) end
     -- Hidden while locked (plugin disabled, frame turned off): the frame stayed up until now.
     if p.hidden then p.frame:Hide() end
     if p.pendingReset then Storage.profile.layout[id] = nil end
@@ -243,16 +247,25 @@ end
 --       secure, visibility, fade = { idleAlpha, delay }, strata, build(frame, ctx), onResize(frame, w, h),
 --       size() -> w, h (the owner decides the size, e.g. from its settings; nil: the saved or default size),
 --       onSized(w, h) (the mover's grip was let go: the owner turns the new size into its settings),
---       onMoverClick() (left-click on the panel in mover mode: the owner opens its settings there)
+--       onMoverClick() (left-click on the panel in mover mode: the owner opens its settings there),
+--       looks, quick, advanced, applyLook(frame, look, advanced) (the element's looks and style popover,
+--       UI/Elements.lua; without onMoverClick, a click in the mover opens the host's style popover)
+local STYLE_FIELDS = { "looks", "quick", "advanced", "applyLook" }
+
 function Layout:CreatePanel(ctx, id, spec)
   local p = self.panels[id]
   if p then
     p.ctx = ctx
     p.hidden = false
+    -- The style fields come with every enable (their functions close over this enable's state).
+    if spec then
+      for _, k in ipairs(STYLE_FIELDS) do p.spec[k] = spec[k] end
+    end
     -- In combat a secure panel is shown by the evaluation after combat (PLAYER_REGEN_ENABLED).
     if not p.secure or not InCombatLockdown() then p.frame:Show() end
     self:ApplyPosition(p)
     self:Evaluate(p)
+    if ns.Elements then ns.Elements:Apply(id) end
     return p.frame
   end
   spec = spec or {}
@@ -281,6 +294,8 @@ function Layout:CreatePanel(ctx, id, spec)
   self:CreateMover(p)
   if spec.build then ns.Guard:Try(ctx, "build", spec.build, f, ctx) end
   self:ApplyPosition(p)
+  -- The element's look, once it is built (UI/Elements.lua).
+  if ns.Elements then ns.Elements:Apply(id) end
   -- Panels docked to this one that were created first fell back to the screen: anchor them now.
   for otherId, o in pairs(self.panels) do
     local pos = Storage.profile.layout[otherId]
@@ -399,9 +414,17 @@ end
 -- A panel can be shown inside a slot of another panel (the XP bar on the status bar). While embedded it
 -- fills the slot, follows the host's visibility and fade, draws no frame of its own and has no mover; its
 -- saved position is kept for when it is released.
+-- A secure panel can't be re-parented in combat: the change waits for combat to end (pendingHost: the host to
+-- embed in, or false to release; FlushLocked carries it out) and Embed still answers true, as it will happen.
 function Layout:Embed(id, host)
   local p = self.panels[id]
   if not p or not host then return false end
+  if p.secure and InCombatLockdown() then
+    p.pendingHost = host
+    self:DeferLocked(p)
+    return true
+  end
+  p.pendingHost = nil
   p.host = host
   local f = p.frame
   f:SetParent(host)
@@ -417,7 +440,19 @@ end
 
 function Layout:Release(id)
   local p = self.panels[id]
-  if not p or not p.host then return end
+  if not p then return end
+  if p.secure and InCombatLockdown() then
+    -- Embedded now: released after combat. Only waiting to be embedded: that wait is called off.
+    if p.host then
+      p.pendingHost = false
+      self:DeferLocked(p)
+    else
+      p.pendingHost = nil
+    end
+    return
+  end
+  p.pendingHost = nil
+  if not p.host then return end
   p.host = nil
   local f = p.frame
   f:SetParent(UIParent)
@@ -676,25 +711,43 @@ function Layout:CreateMover(p)
   end)
   m:SetScript("OnClick", function(_, button)
     if button == "LeftButton" then
-      -- A click (not the end of a drag) opens the owner's settings for this panel, when it has any.
-      if p.spec.onMoverClick and GetTime() - (Layout.dragEnd or 0) > 0.2 then
+      -- A click (not the end of a drag) opens the owner's settings for this panel, or the host's style popover
+      -- when the panel declares looks or quick options.
+      if GetTime() - (Layout.dragEnd or 0) <= 0.2 then return end
+      if p.spec.onMoverClick then
         ns.Guard:Try(p.ctx, "onMoverClick", p.spec.onMoverClick)
+      elseif ns.Elements.HasStyle(p.spec) and ns.StylePopover then
+        ns.StylePopover:Open(p.id)
       end
       return
     end
     Layout:ResetPosition(p.id) -- right click: reset this panel
     Layout:UpdateMoverLabel(p)
   end)
-  W.Tip(m, p.spec.title or p.id, (p.spec.onMoverClick and "Click for its settings. " or "")
-    .. "Drag to move; drop next to another panel's edge to dock it there. Arrow keys nudge 1 px (Shift: 10). Shift+drop: no snapping or docking. Right-click resets.")
+  -- Read when the tip shows: the style fields can arrive after the mover is made (a panel enabled again).
+  m:HookScript("OnEnter", function()
+    local click = (p.spec.onMoverClick and "Click for its settings. ")
+      or (ns.Elements.HasStyle(p.spec) and "Click for its look and settings. ") or ""
+    GameTooltip:SetOwner(m, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(p.spec.title or p.id, 1, 1, 1)
+    GameTooltip:AddLine(click .. "Drag to move; drop next to another panel's edge to dock it there. Arrow keys nudge 1 px (Shift: 10). Shift+drop: no snapping or docking. Right-click resets.", 0.64, 0.66, 0.71, true)
+    GameTooltip:Show()
+  end)
+  m:HookScript("OnLeave", function() GameTooltip:Hide() end)
   if p.spec.resizable then
     local grip = CreateFrame("Button", nil, m)
     grip:SetSize(12, 12)
     grip:SetPoint("BOTTOMRIGHT", -1, 1)
     local gt = W.Fill(grip, "accent", "OVERLAY")
     gt:SetAllPoints()
-    grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
+    -- Layout.sizing: the panel whose grip is held, so leaving mover mode can let go of it (SetMoverMode).
+    grip:SetScript("OnMouseDown", function()
+      Layout.sizing = p
+      f:StartSizing("BOTTOMRIGHT")
+    end)
     grip:SetScript("OnMouseUp", function()
+      if Layout.sizing ~= p then return end -- let go already (mover mode ended mid-resize)
+      Layout.sizing = nil
       f:StopMovingOrSizing()
       Layout.dragEnd = GetTime()
       if p.spec.onSized then ns.Guard:Try(p.ctx, "onSized", p.spec.onSized, f:GetWidth(), f:GetHeight()) end
@@ -711,6 +764,7 @@ function Layout:CreateMover(p)
         Layout:SavePosition(p)
       end
     end)
+    m.grip = grip
   end
   p.mover = m
 end
@@ -808,7 +862,9 @@ function Layout:InitMover()
   keys:SetScript("OnKeyDown", function(self, key)
     local handled = false
     if key == "ESCAPE" then
-      Layout:SetMoverMode(false, true)
+      -- The style popover closes first; the next Escape cancels the mover.
+      local pop = ns.StylePopover
+      if pop and pop:IsShown() then pop:Close() else Layout:SetMoverMode(false, true) end
       handled = true
     else
       local d = IsShiftKeyDown() and 10 or 1
@@ -853,6 +909,10 @@ function Layout:SetMoverMode(on, cancel)
     -- would. Hiding the mover doesn't end the drag, so the frame would keep following the cursor.
     local dragged = self.dragging
     if dragged then dragged.mover:GetScript("OnDragStop")(dragged.mover) end
+    -- The same for a resize by the grip: keep the size it has now, as letting go of the grip would.
+    local sized = self.sizing
+    if sized and sized.mover.grip then sized.mover.grip:GetScript("OnMouseUp")(sized.mover.grip) end
+    self.sizing = nil
     self.moving = false
     for _, p in pairs(self.panels) do p.mover:Hide() end
     self.grid:Hide()
@@ -872,6 +932,9 @@ function Layout:SetMoverMode(on, cancel)
         end } or nil })
     end
   end
+  -- Bus messages about the settings UI, for plugins (ctx:Listen):
+  --   KS_MOVER_MODE(on)          mover mode turned on (true) or off (false), sent here
+  --   KS_SETTINGS_WINDOW(shown)  the Keystone window (/ks) opened (true) or closed (false), sent by UI/Manager.lua
   Bus:Send("KS_MOVER_MODE", on)
 end
 

@@ -17,6 +17,7 @@ local LIMITS = Share.LIMITS
 -- Parts the user can pick; each maps to profile keys.
 Share.PARTS = {
   { id = "appearance", label = "Appearance", keys = { "ui" } },
+  { id = "elements", label = "Element styles", keys = { "elements" } },
   { id = "layout", label = "Panel positions", keys = { "layout" } },
   { id = "presets", label = "Layout presets", keys = { "layoutPresets" } },
   { id = "settings", label = "Plugin settings", keys = { "settings" } },
@@ -358,6 +359,12 @@ Share.SCHEMA = {
     -- Collapsed or opened sections of each plugin's settings page: plugin id -> section label -> true/false.
     sections = V.map(id64, V.map(name64, V.bool(), 100), 200),
   }),
+  -- Element styles (UI/Elements.lua): panel id -> look key and the element's own media. A look the element doesn't
+  -- offer, or media that isn't installed here, is drawn as the theme's.
+  elements = V.map(id64, V.record({
+    look = V.str(32, KEY),
+    advanced = V.record({ statusbar = name64, font = name64, background = name64, border = name64 }),
+  }), 500),
   layout = layout,
   layoutPresets = V.map(V.str(32), V.record({ layout = layout, saved = V.num(0, 2 ^ 40) }), 50),
   settings = V.map(id64, V.map(key64, V.scalar(LIMITS.str), 500), 200),
@@ -541,6 +548,7 @@ end
 function Share:Refresh(keys, before)
   if keys.ui then ns.Theme:Changed() end
   if keys.layout then ns.Layout:ApplyAll() end
+  if keys.elements then ns.Elements:ApplyAll() end
   if keys.settings then ns.Settings:NotifyAll(before.settings or {}) end
   if keys.skins then
     for id in pairs(ns.Registry.adapters) do

@@ -79,15 +79,28 @@ function Manager:CreatePluginsPage()
   page.dTitle:SetPoint("TOPLEFT", 0, -2)
   page.dState = W.Text(d, "small", "text2")
   page.dState:SetPoint("TOPLEFT", page.dTitle, "BOTTOMLEFT", 0, -4)
+  -- What the player must act on (blocked, failed, a conflict, the fix): always in view, under the state.
+  page.dProblem = W.Text(d, "small", "danger")
+  page.dProblem:SetPoint("TOPLEFT", page.dState, "BOTTOMLEFT", 0, -8)
+  page.dProblem:SetPoint("RIGHT", d, "RIGHT", -10, 0)
+  page.dProblem:SetJustifyH("LEFT")
+  page.dProblem:SetWordWrap(true)
+  -- The resolver's explanation (capabilities provided and required, which one is selected) is for developers:
+  -- on a plugin it sits in a collapsed Details section below the settings; a capability shows its description here.
   page.dExplain = W.Text(d, "number", "text2")
-  page.dExplain:SetPoint("TOPLEFT", page.dState, "BOTTOMLEFT", 0, -10)
   page.dExplain:SetPoint("RIGHT", d, "RIGHT", -10, 0)
   page.dExplain:SetJustifyH("LEFT")
   page.dExplain:SetJustifyV("TOP")
   page.dExplain:SetWordWrap(true)
   W.SetRole(page.dExplain, "small")
+  page.details = W.Expander(d, "Details", function(open)
+    if page.detailsId then ns.OptionsGen:RememberDetails(page.detailsId, open) end
+    Manager:RefreshDetail(page)
+  end)
+  page.details:SetPoint("RIGHT", d, "RIGHT", -12, 0)
   page.actions = {}
-  for i = 1, 3 do
+  -- Enable or disable, Retry or "Use for", and Reset all settings.
+  for i = 1, 4 do
     local b = W.Button(d, "", i == 1 and "primary" or "default")
     page.actions[i] = b
   end
@@ -231,23 +244,45 @@ function Manager:RefreshDetail(page)
   page.optionsHolder:Hide()
   page.optionsPage = nil
   page.sectionLabel:Hide()
+  page.dProblem:Hide()
+  page.details:Hide()
+  page.detailsId = nil
   local sel = self.selected
-  if not sel then page.dTitle:SetText("") page.dState:SetText("") page.dExplain:SetText("") return end
+  if not sel then
+    page.dTitle:SetText("") page.dState:SetText("") page.dExplain:SetText("")
+    page.dExplain:Hide()
+    return
+  end
 
-  local y -- running offset below the explain text
-  local function placeActions(list)
+  local function placeActions(list, anchor)
     local x = 0
     for i, a in ipairs(list) do
       local b = page.actions[i]
       b.kind = a.kind or (i == 1 and "primary" or "default")
       b:SetLabel(a.label)
       b:SetScript("OnClick", a.fn)
+      b:SetEnabled(a.enabled ~= false)
       b:ClearAllPoints()
-      b:SetPoint("TOPLEFT", page.dExplain, "BOTTOMLEFT", x, -12)
+      b:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", x, -12)
       b:Refresh()
       b:Show()
       x = x + b:GetWidth() + 6
     end
+  end
+  -- The Details section of a plugin or adapter: closed, only its header; open, the resolver's explanation.
+  local function placeDetails(id, anchor, offset)
+    page.detailsId = id
+    local open = ns.OptionsGen:DetailsOpen(id)
+    page.details:ClearAllPoints()
+    page.details:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(offset or 16))
+    page.details:SetPoint("RIGHT", d, "RIGHT", -12, 0)
+    page.details:SetExpanded(open)
+    page.details:Show()
+    page.dExplain:ClearAllPoints()
+    page.dExplain:SetPoint("TOPLEFT", page.details, "BOTTOMLEFT", 0, -6)
+    page.dExplain:SetPoint("RIGHT", d, "RIGHT", -10, 0)
+    page.dExplain:SetShown(open)
+    return open and (page.details:GetHeight() + 6 + page.dExplain:GetStringHeight()) or page.details:GetHeight()
   end
   local extraIndex = 0
   local function extraRow(anchor, offset)
@@ -255,7 +290,6 @@ function Manager:RefreshDetail(page)
     local r = page.extraRows[extraIndex]
     if not r then
       r = CreateFrame("Frame", nil, d)
-      r:SetHeight(Theme:M("row") + 4)
       r.label = W.Text(r, "body", "text")
       r.label:SetPoint("LEFT", 0, 0)
       r.label:SetJustifyH("LEFT")
@@ -267,6 +301,8 @@ function Manager:RefreshDetail(page)
       r.button:SetPoint("RIGHT", -10, 0)
       page.extraRows[extraIndex] = r
     end
+    -- Sized on every use, so a density change since the row was made reaches it.
+    r:SetHeight(Theme:M("row") + 4)
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -(offset or 4))
     r:SetPoint("RIGHT", d, "RIGHT")
@@ -286,6 +322,10 @@ function Manager:RefreshDetail(page)
     page.dTitle:SetText(cap)
     page.dState:SetText((contract.exclusive and "Exclusive capability: one provider runs" or "Shared capability: all providers run"))
     page.dExplain:SetText(contract.description or "")
+    page.dExplain:ClearAllPoints()
+    page.dExplain:SetPoint("TOPLEFT", page.dState, "BOTTOMLEFT", 0, -10)
+    page.dExplain:SetPoint("RIGHT", d, "RIGHT", -10, 0)
+    page.dExplain:Show()
     page.sectionLabel:SetText("PROVIDERS")
     page.sectionLabel:ClearAllPoints()
     page.sectionLabel:SetPoint("TOPLEFT", page.dExplain, "BOTTOMLEFT", 0, -16)
@@ -321,7 +361,7 @@ function Manager:RefreshDetail(page)
       end
     end
     if pin then
-      placeActions({ { label = "Clear pin", kind = "ghost", fn = function() L():Pin(cap, nil) end } })
+      placeActions({ { label = "Clear pin", kind = "ghost", fn = function() L():Pin(cap, nil) end } }, page.dExplain)
     end
     page.detail:SetContentHeight(400)
     return
@@ -334,6 +374,15 @@ function Manager:RefreshDetail(page)
   page.dState:SetText((W.STATE_LABELS[state] or state) .. "  ·  " .. n.id .. "  ·  v" .. tostring(n.version))
   W.SetTextColor(page.dState, W.STATE_TOKENS[state] or "text2")
   page.dExplain:SetText(table.concat(L():Explain(n.id), "\n"))
+  local problem = Manager.DetailProblem(state, reason, fix)
+  local top = page.dState
+  if problem then
+    page.dProblem:SetText(problem)
+    W.SetTextColor(page.dProblem, W.STATE_TOKENS[state] == "danger" and "danger" or "warning")
+    page.dProblem:Show()
+    top = page.dProblem
+  end
+  local plugin = n.kind ~= "adapter" and Registry.plugins[n.id] or nil
 
   local acts = {}
   local userOn = Storage.profile.plugins[n.id] ~= false
@@ -354,8 +403,13 @@ function Manager:RefreshDetail(page)
       end
     end
   end
-  placeActions(acts)
+  if plugin and plugin.options then
+    acts[#acts + 1] = { label = "Reset all settings", kind = "default",
+      enabled = #ns.Settings:StoredList(n.id) > 0, fn = function() Manager:ConfirmResetAll(n, page) end }
+  end
+  placeActions(acts, top)
   lastAnchor = page.actions[1]
+  local problemH = problem and (page.dProblem:GetStringHeight() + 8) or 0
 
   if n.kind == "adapter" then
     local def = Registry.adapters[n.id]
@@ -398,11 +452,11 @@ function Manager:RefreshDetail(page)
         lastAnchor = r
       end
     end
-    page.detail:SetContentHeight(200 + extraIndex * 30)
+    local detailsH = placeDetails(n.id, lastAnchor)
+    page.detail:SetContentHeight(200 + problemH + extraIndex * 30 + detailsH)
     return
   end
 
-  local plugin = Registry.plugins[n.id]
   if plugin and plugin.options then
     page.sectionLabel:SetText("SETTINGS")
     page.sectionLabel:ClearAllPoints()
@@ -412,12 +466,14 @@ function Manager:RefreshDetail(page)
     page.optionsHolder:SetPoint("TOPLEFT", page.sectionLabel, "BOTTOMLEFT", 0, -10)
     page.optionsHolder:SetPoint("RIGHT", d, "RIGHT", -12, 0)
     local opts = ns.OptionsGen:Page(page.optionsHolder, n.id)
+    -- Details goes under the settings and moves with the holder as the options page grows or shrinks.
+    local detailsH = placeDetails(n.id, page.optionsHolder)
     -- The options page changes height by itself (a section opening or closing, notes wrapping at a new width,
     -- a dependent option's reason): the holder and the scroll area follow it while it is the one shown.
     page.optionsPage = opts
     page.fitOptions = function()
       page.optionsHolder:SetHeight(opts:GetHeight())
-      page.detail:SetContentHeight(220 + page.dExplain:GetStringHeight() + opts:GetHeight())
+      page.detail:SetContentHeight(180 + problemH + opts:GetHeight() + detailsH)
     end
     if not opts.managerFollows then
       opts.managerFollows = true
@@ -432,9 +488,35 @@ function Manager:RefreshDetail(page)
       local r = extraRow(lastAnchor, 16)
       r.label:SetText("Settings appear once the plugin has loaded.")
       W.SetTextColor(r.label, "textMuted")
+      lastAnchor = r
     end
-    page.detail:SetContentHeight(260)
+    local detailsH = placeDetails(n.id, lastAnchor)
+    page.detail:SetContentHeight(200 + problemH + detailsH)
   end
+end
+
+-- Reset all settings of one plugin, after the player confirms. Clears what Settings:StoredList finds (this
+-- profile's values and this character's own; values kept for all profiles stay), each through Settings:Set as
+-- a single reset does, so the plugin hears every change. The cleared values live on in the toast's Undo.
+function Manager:ConfirmResetAll(n, page)
+  local name = n.title or n.id
+  self:Confirm(("Reset all settings of %s?\n\nIts settings on profile %s and this character's own go back to their defaults. Settings marked ALL PROFILES are kept. This can't be undone except with Undo on the notice that follows."):format(name, Storage.profileName),
+    "Reset", function()
+      -- Hidden while the keys are cleared one by one: the options page refreshes itself per change only while it
+      -- is visible, so it is refreshed once, below, instead of once per key.
+      page.optionsHolder:Hide()
+      local cleared = ns.Settings:ResetAll(n.id)
+      Manager:Refresh()
+      Feedback:Toast({
+        text = "Settings of " .. name .. " reset",
+        sub = #cleared .. " setting" .. (#cleared == 1 and "" or "s") .. " back to default",
+        kind = "info",
+        action = { label = "Undo", fn = function()
+          ns.Settings:Restore(n.id, cleared)
+          Manager:Refresh()
+        end },
+      })
+    end)
 end
 
 -- Third-party page ------------------------------------------------------------------------------------------

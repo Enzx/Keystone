@@ -4,8 +4,9 @@
 --
 -- "All frames" changes the setting every frame follows (sizes: every frame of the same kind); "This frame" makes
 -- the frame's own choice (the party's for party members). Tabs: Look (with a gallery: hover previews a look on
--- the frames, click picks it), Layout, Size, Icons, Cast bar, Text. Every change can be undone here; "Reset this
--- frame" drops the frame's own choices.
+-- the frames, click picks it), Colors, Layout, Size, Icons, Cast bar, Auras (player, target and focus: buffs and
+-- debuffs under headers of their own, the rarer settings under a collapsed Advanced), Text. Every change can be
+-- undone here; "Reset this frame" drops the frame's own choices.
 local _, U = ...
 local Model, P = U.Model, U.Plugin
 local K = LibStub("Keystone-1.0")
@@ -16,6 +17,8 @@ local ID = "unit.frames"
 local SCOPE_TITLE = { player = "Player", target = "Target", focus = "Focus", targettarget = "Target of target",
   focustarget = "Focus target", pet = "Pet", party = "Party" }
 local KIND_WORDS = { big = "player, target and focus", party = "party", small = "small (targets of targets, pets)" }
+-- The kind in the panel's title under "All frames": whose sizes it changes.
+local KIND_TITLE = { big = "player, target, focus", party = "party", small = "small frame" }
 
 local function defOf(scope) return Model.BY_ID[scope] or Model.PARTY_BY_ID.party1 end
 
@@ -25,8 +28,7 @@ function P:SettingsTabs(scope)
   return Model.FrameTabs({ self.options, Model.SIZE_OPTS }, defOf(scope), scope)
 end
 
-local OWN = {}
-for _, k in ipairs(P.OWN_KEYS) do OWN[k] = true end
+local OWN = U.Shared.OWN -- the own keys as a set (Style.lua)
 
 -- The setting a row changes: for all frames, or the frame's own (the party's sizes are its kind's).
 function P:ScopedKey(scope, mode, key)
@@ -92,7 +94,8 @@ function P:FrameSettingsPanel()
   fs.resetBtn = W.Button(body, "Reset this frame", "default", function()
     local n = P:ResetOwn(fs.scope)
     ctx:Feedback("toast", { text = (SCOPE_TITLE[fs.scope] or fs.scope) .. ": back to all frames",
-      sub = n > 0 and (n .. " own settings removed") or "it had none", kind = "info", priority = "low" })
+      sub = n > 0 and ("%d own setting%s removed"):format(n, n == 1 and "" or "s") or "it had no own settings",
+      kind = "info", priority = "low" })
     P:ShowFrameSettings()
   end)
   fs.resetBtn:SetPoint("LEFT", fs.undoBtn, "RIGHT", 6, 0)
@@ -177,7 +180,11 @@ function P:ShowFrameSettings()
   local W = ctx:UI()
   local scope = fs.scope
   local def = defOf(scope)
-  if fs.frame.title then fs.frame.title:SetText((SCOPE_TITLE[scope] or scope) .. " settings") end
+  -- The title says what the switch edits: this frame's own settings, or every frame's (and the kind's sizes).
+  if fs.frame.title then
+    if fs.mode == "own" then fs.frame.title:SetText(SCOPE_TITLE[scope] or scope)
+    else fs.frame.title:SetText(("All frames (%s sizes)"):format(KIND_TITLE[Model.KindOf(def)])) end
+  end
   -- The scope buttons: the party's own are "Party".
   local ownText = scope == "party" and "Party" or "This frame"
   for _, b in ipairs(fs.scopeSeg.buttons) do
@@ -242,7 +249,8 @@ function P:RefreshFrameSettings()
   if fs.mode == "all" then
     note = ("Changes every frame; sizes change every %s frame."):format(KIND_WORDS[Model.KindOf(def)])
   else
-    note = scope == "party" and "Changes the party frames (their pets and targets too)." or "Changes only this frame."
+    note = scope == "party" and "Changes the party's own settings (its members, pets and targets)."
+      or "Changes this frame's own settings only."
   end
   if own > 0 then note = note .. ("  It has %d own setting%s."):format(own, own == 1 and "" or "s") end
   fs.note:SetText(note)

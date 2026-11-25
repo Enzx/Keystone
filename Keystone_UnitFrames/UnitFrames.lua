@@ -47,8 +47,18 @@ function P:ApplyFrames()
       if b then
         b.enabled = on and true or false
         if on then
-          if not b.preview then RegisterUnitWatch(b) end
+          -- Turned on while the mover is open: the sample values, as the mover's start gives the frames already on.
+          if not b.preview then
+            if self.moverOn then
+              UnregisterUnitWatch(b)
+              b.preview = true
+              b:Show()
+            else
+              RegisterUnitWatch(b)
+            end
+          end
           self:ApplyLook(b)
+          if b.preview then self:FillPreview(b) end
         else
           -- No preview left behind: the mover's end skips frames that are off, so it would keep the unit watch off.
           UnregisterUnitWatch(b)
@@ -78,21 +88,25 @@ function P:ApplyFrames()
       end
     end
     if def.big then
+      -- The rows hang on the frame's button; the aura panel is there only for rows placed in a panel of their own.
       local aid = Model.AuraPanelId(def.id)
-      local aurasWanted = self:AurasOn(def.id)
-      if aurasWanted then
+      local panelWanted = self:AuraPanelWanted(def)
+      if panelWanted then
         self.made[aid] = true
         ctx:Panel(aid, {
           title = def.title .. " auras", chrome = false, secure = true, resizable = true,
-          minSize = { 40, 14 }, maxSize = { 600, 200 }, default = Model.AuraDefault(def.id),
+          minSize = { 14, 14 }, maxSize = { 800, 480 }, default = Model.AuraDefault(def.id),
           visibility = rules, fade = fade,
-          build = function(f) if not P.auras[def.id] then P:BuildAuras(def, f) end end,
+          -- As big as its rows; the corner dragged in the mover changes the icons per row and the rows.
+          size = function() return P:AuraPanelSize(def) end,
+          onSized = function(w, h) P:AuraPanelSized(def, w, h) end,
           onResize = function() ctx:Secure(function() P:ConfigureAuras(P.auras[def.id]) end) end,
-          onMoverClick = function() P:OpenFrameSettings(def.id) end,
+          onMoverClick = function() P:OpenFrameSettings(def.id, "auras") end,
         })
       end
-      if self.made[aid] then
-        ctx:SetPanelHidden(aid, not aurasWanted)
+      if self.made[aid] then ctx:SetPanelHidden(aid, not panelWanted) end
+      if b and self:AurasOn(def.id) then self:BuildAuras(def, b) end
+      if self.auras[def.id] then
         self:ConfigureAuras(self.auras[def.id])
         self:AuraUnit(def.id)
       end
@@ -111,7 +125,7 @@ function P:ApplyVisibility()
     if self.made[Model.PanelId(def.id)] and ctx:Get(SHOW_KEY[def.id]) then
       ctx:SetPanelVisibility(Model.PanelId(def.id), rules, fade)
     end
-    if self.made[Model.AuraPanelId(def.id)] and self:AurasOn(def.id) then
+    if self.made[Model.AuraPanelId(def.id)] and def.big and self:AuraPanelWanted(def) then
       ctx:SetPanelVisibility(Model.AuraPanelId(def.id), rules, fade)
     end
   end
@@ -247,21 +261,32 @@ function P:RegisterEvents(ctx)
   for _, ev in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
     ctx:RegisterEvent(ev, function() P:UpdateAll() end)
   end
+  -- The test party is for setting up the layout: it ends when the player is done, that is when neither the
+  -- settings window nor the mover is open any more (Model.TestPartyKept).
   ctx:Listen("KS_MOVER_MODE", function(_, on)
+    if P.partyTest and not Model.TestPartyKept(P.settingsShown, on) then P.partyTest = false end
     ctx:Secure(function()
       P.moverOn = on and true or false
       P:Preview(on)
-      P:AuraPreview(on)
+      P:AuraPreview()
       P:SyncPartyPreview()
     end)
   end)
+  ctx:Listen("KS_SETTINGS_WINDOW", function(_, shown)
+    P.settingsShown = shown and true or false
+    if P.partyTest and not Model.TestPartyKept(P.settingsShown, ctx:InMoverMode()) then
+      P.partyTest = false
+      ctx:Secure(function() P:SyncPartyPreview() end)
+    end
+  end)
 
-  -- Target of target and focus target get no events of their own: polled while shown.
+  -- Target of target, focus target and the party's targets get no events of their own: polled while shown.
   ctx:Ticker(0.2, function()
-    P:UpdateUnit("targettarget", true)
-    P:UpdateUnit("focustarget", true)
+    for _, def in ipairs(Model.FRAMES) do
+      if def.polled then P:PollFrame(P.buttons[def.id]) end
+    end
     for _, b in ipairs(P.partyMinis or {}) do
-      if b.def.polled then P:UpdateFrame(b, true) end
+      if b.def.polled then P:PollFrame(b) end
     end
     P:AuraSight("target")
     P:AuraSight("focus")
@@ -273,8 +298,8 @@ end
 
 -- Lifecycle -------------------------------------------------------------------------------------------------------
 function P:OnEnable(ctx)
-  self:MigrateSettings(ctx)
   self.ctx = ctx
+  self:ClearCaches() -- settings may have changed while the plugin was off, unannounced
   self.buttons = self.buttons or {}
   self.casts = self.casts or {}
   self.made = self.made or {}
@@ -284,6 +309,8 @@ function P:OnEnable(ctx)
   self:RegisterEvents(ctx)
   if self.fs then self:ListenFrameSettings() end
   ctx:Themed(nil, function()
+    -- Theme colors are the defaults of some settings (the cast bar colors) and the base of some color rules.
+    P:ClearCaches()
     for _, b in pairs(P.buttons) do P:ApplyLook(b) end
     for _, cb in pairs(P.casts) do P:LayoutCast(cb) end
     for _, a in pairs(P.auras) do P:RestyleAuras(a) end
@@ -320,46 +347,49 @@ function P:OnDisable(ctx)
   ctx:Secure(off)
 end
 
--- Settings whose change re-applies the look to every frame: the options marked restyle (and the own ones) and
--- every size.
-local LOOK_KEYS = Model.OptionFacts({ P.options, Model.SIZE_OPTS }).restyle
+-- What a setting's change refreshes, from the option declarations (Options.lua): restyle, the keys whose change
+-- re-applies the look (the options marked restyle, the own ones, every size); refresh, what else a key refreshes.
+local FACTS = Model.OptionFacts({ P.options, Model.SIZE_OPTS })
+local LOOK_KEYS, REFRESH = FACTS.restyle, FACTS.refresh
 
-function P:OnSettingChanged(ctx, key)
-  key = P.BaseKey(key) -- "player.look", "all-big.width": as the setting they stand for
-  if key == "castPos" then
-    ctx:Secure(function() P:ApplyFrames() end)
-  end
-  if LOOK_KEYS[key] then
-    for _, b in pairs(self.buttons) do
+-- Re-applies the look to the frames a change concerns (Model.Concerns: scope and kind nil for every frame).
+function P:Restyle(scope, kind)
+  for _, b in pairs(self.buttons) do
+    if Model.Concerns(b.def, scope, kind) then
       self:ApplyLook(b)
       if b.preview then self:FillPreview(b) end
     end
-    for id, cb in pairs(self.casts) do
+  end
+  for id, cb in pairs(self.casts) do
+    if Model.Concerns(cb.def, scope, kind) then
       if cb.attached then self:PlaceCast(id) else self:LayoutCast(cb) end
     end
-    self:RefitAll()
-    -- The aura icons' edge follows the look (restyled now, or once auras aren't secret).
-    if key == "look" then
-      ctx:Secure(function()
-        for _, a in pairs(P.auras) do P:ConfigureAuras(a) end
-        for _, a in pairs(P.partyAuras) do P:ConfigurePartyDebuffs(a) end
-      end)
-    end
-  elseif key == "visibility" or key == "idleAlpha" then
+  end
+  self:RefitAll()
+end
+
+function P:OnSettingChanged(ctx, key)
+  self:ClearCaches()
+  -- "player.look", "all-big.width": the setting they stand for, and the frames they reach.
+  local base, scope, kind = Model.KeyScope(key)
+  local refresh = REFRESH[base]
+  if refresh == "frames" then
+    ctx:Secure(function() P:ApplyFrames() P:UpdateAll() end)
+  end
+  if LOOK_KEYS[base] then self:Restyle(scope, kind) end
+  if refresh == "auras" then
+    -- Size, filters and style of the aura rows; the icons' edge follows the look (restyled now, or once auras
+    -- aren't secret).
+    ctx:Secure(function()
+      for _, a in pairs(P.auras) do P:ReconfigureAuras(a) end
+      for _, a in pairs(P.partyAuras) do P:ConfigurePartyDebuffs(a) P:PartyAuraUnit(a) end
+    end)
+  elseif refresh == "visibility" then
     self:ApplyVisibility()
-  elseif key == "rangeFade" or key == "rangeAlpha" then
+  elseif refresh == "range" then
     for _, b in pairs(self.buttons) do
       if b.preview then self:FillPreview(b) else self:UpdateRange(b) end
     end
-  elseif key == "hideBlizzard" or key:find("^cast") or (key:find("^show") and key ~= "showTooltip")
-      or key == "auraFilter" or key == "auraPlayer" or key == "auraTarget" or key == "auraFocus" or key == "auraParty"
-      or key:find("^party") then
-    ctx:Secure(function() P:ApplyFrames() P:UpdateAll() end)
-  elseif key:find("^aura") then
-    ctx:Secure(function()
-      for _, a in pairs(P.auras) do P:ConfigureAuras(a) end
-      for _, a in pairs(P.partyAuras) do P:ConfigurePartyDebuffs(a) P:PartyAuraUnit(a) end
-    end)
   end
 end
 
@@ -377,6 +407,9 @@ function P:RefitAll()
     end
     for _, def in ipairs(Model.FRAMES) do
       if def.cast then P:PlaceCast(def.id) end
+      -- A row in its own panel: the panel is as big as its rows.
+      local aid = Model.AuraPanelId(def.id)
+      if def.big and P.made[aid] and P:AuraPanelWanted(def) then ctx:RefitPanel(aid) end
     end
   end)
 end
@@ -384,5 +417,5 @@ end
 -- Keystone's mover, from the settings page's button.
 function P:OpenMover()
   self.ctx:OpenMover()
-  self.ctx:Feedback("toast", { text = "Click a frame for its settings", sub = "Sizes, layout, icons and cast bar", kind = "info", priority = "low" })
+  self.ctx:Feedback("toast", { text = "Click a frame for its settings", sub = "Sizes, layout, icons, cast bar and auras", kind = "info", priority = "low" })
 end

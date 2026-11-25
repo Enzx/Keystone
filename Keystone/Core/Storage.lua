@@ -1,10 +1,8 @@
--- Keystone: SavedVariables (KeystoneDB): profiles, per-character data, per-plugin namespaces, migrations.
+-- Keystone: SavedVariables (KeystoneDB): profiles, per-character data, per-plugin namespaces.
 local _, ns = ...
 local Util = ns.Util
 local Storage = {}
 ns.Storage = Storage
-
-local DB_SCHEMA = 1
 
 Storage.PROFILE_DEFAULTS = {
   plugins = {},          -- id -> false when disabled by the user (nil = default on)
@@ -16,6 +14,7 @@ Storage.PROFILE_DEFAULTS = {
   settings = {},         -- plugin id -> option overrides (nil = inherited)
   layout = {},           -- panel id -> { point, rel, relPoint, x, y, w, h, scale }
   layoutPresets = {},    -- name -> { layout = <copy of layout>, saved = time() }
+  elements = {},         -- panel id -> { look = key, advanced = { statusbar, font, background, border } } (UI/Elements.lua)
   ui = {
     theme = "Modern Dark",
     accentMode = "theme",  -- theme | class | custom
@@ -42,65 +41,23 @@ function Storage.CharKey(name, surname, uniqueNames, realm)
   return name .. "-" .. ((realm and realm ~= "") and realm or "?")
 end
 
--- Keys written by Keystone 0.1.0 before CharKey existed: name-GetRealmName(), which is "name-" here.
-function Storage.LegacyCharKeys(name, realm)
-  local keys = { (name or "?") .. "-" .. (realm or "?") }
-  if realm ~= "" then keys[#keys + 1] = (name or "?") .. "-" end
-  return keys
-end
-
--- Moves a 0.1.0 record to the new key once (never over an existing record). Returns the key it moved from.
-function Storage.MigrateCharKey(chars, key, legacyKeys)
-  if chars[key] then return nil end
-  for _, old in ipairs(legacyKeys) do
-    if old ~= key and chars[old] then
-      chars[key], chars[old] = chars[old], nil
-      return old
-    end
-  end
-end
-
--- Renamed settings: moves: old key -> new key, or old key -> function(value, stored) returning { newKey = value }
--- for a setting that became others (stored(key) reads the store as it was before any move). An old key with a
--- value moves to its new keys, each only if it has no value yet; the old key is cleared in every case. Running it
--- again moves nothing. Pure, so the specs can cover it.
-function Storage.MoveKeys(store, moves)
-  local before = {}
-  for k, v in pairs(store) do before[k] = v end
-  local function stored(key) return before[key] end
-  for old, new in pairs(moves) do
-    local v = before[old]
-    if v ~= nil then
-      local to
-      if type(new) == "function" then to = new(v, stored) else to = { [new] = v } end
-      for key, value in pairs(to or {}) do
-        if store[key] == nil then store[key] = value end
-      end
-    end
-    store[old] = nil
-  end
-end
-
 local function currentCharKey()
   local name, surname = (UnitNameUnmodified or UnitName)("player")
   local unique = RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() or false
   local realm = GetNormalizedRealmName and GetNormalizedRealmName() or GetRealmName()
-  return Storage.CharKey(name, surname, unique, realm), Storage.LegacyCharKeys(UnitName("player"), GetRealmName())
+  return Storage.CharKey(name, surname, unique, realm)
 end
 
 function Storage:Init()
   if type(KeystoneDB) ~= "table" then KeystoneDB = {} end
   local db = KeystoneDB
-  db.schema = db.schema or DB_SCHEMA
   db.profiles = db.profiles or {}
   db.chars = db.chars or {}
   db.global = db.global or {}
   db.global.data = db.global.data or {}
   db.global.settings = db.global.settings or {}
   self.db = db
-  local legacy
-  self.charKey, legacy = currentCharKey()
-  self.migratedFrom = Storage.MigrateCharKey(db.chars, self.charKey, legacy)
+  self.charKey = currentCharKey()
   db.chars[self.charKey] = db.chars[self.charKey] or {}
   self.char = db.chars[self.charKey]
   self.char.profile = self.char.profile or "Default"
@@ -147,39 +104,12 @@ function Storage:DeleteProfile(name)
   return true
 end
 
--- Run migrations on a copy; commit only if all succeed. On failure keep defaults and a backup.
-function Storage:Migrate(t, schema, migrations)
-  schema = schema or 1
-  if next(t) == nil then t._schema = schema return true end
-  local cur = t._schema or 1
-  if cur >= schema then t._schema = cur return true end
-  local copy = Util.DeepCopy(t)
-  local ok, err = pcall(function()
-    for v = cur + 1, schema do
-      local m = migrations and migrations[v]
-      if m then m(copy) end
-      copy._schema = v
-    end
-  end)
-  if ok then
-    Util.Wipe(t)
-    for k, v in pairs(copy) do t[k] = v end
-    return true
-  end
-  local backup = Util.DeepCopy(t)
-  Util.Wipe(t)
-  t._backup = backup
-  t._schema = schema
-  return false, err
-end
-
--- Profile-scoped plugin data with defaults + migrations.
-function Storage:PluginData(id, defaults, schema, migrations)
+-- Profile-scoped plugin data with defaults filled in.
+function Storage:PluginData(id, defaults)
   local data = self.profile.data
   data[id] = data[id] or {}
-  local ok, err = self:Migrate(data[id], schema, migrations)
   Util.MergeDefaults(data[id], defaults)
-  return data[id], ok, err
+  return data[id]
 end
 
 function Storage:CharData(id, defaults)

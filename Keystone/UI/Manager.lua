@@ -7,6 +7,38 @@ ns.Manager = Manager
 local function L() return ns.Lifecycle end
 Manager.L = L
 
+-- The window's summary as short facts: how many plugins run, the profile, Keystone's version. Pure, for the specs.
+-- With the category column they stack at its foot, one per line; without it they share the tab row.
+function Manager.SummaryLines(counts, profileName, version)
+  return {
+    ("%d of %d running"):format(counts.active or 0, counts.total or 0),
+    "profile " .. tostring(profileName),
+    "v" .. tostring(version),
+  }
+end
+
+-- What the player must act on for a plugin or adapter in this state: its reason and the fix, or nil when
+-- nothing is wrong. The rest of the resolver's explanation is developer detail. Pure, for the specs.
+local PROBLEM_STATES = { blocked = true, failed = true, errored = true, suppressed = true }
+function Manager.DetailProblem(state, reason, fix)
+  local lines = {}
+  if PROBLEM_STATES[state] and reason and reason ~= "" then lines[#lines + 1] = reason end
+  if fix and fix ~= "" then lines[#lines + 1] = "Fix: " .. fix end
+  if #lines == 0 then return nil end
+  return table.concat(lines, "\n")
+end
+
+-- A yes/no question before something that can't be taken back: text names what is affected, accept runs on
+-- yes. One dialog for the window's confirmations; the action travels as the popup's data.
+function Manager:Confirm(text, acceptLabel, accept)
+  StaticPopupDialogs.KEYSTONE_CONFIRM = StaticPopupDialogs.KEYSTONE_CONFIRM or {
+    text = "%s", button2 = CANCEL, timeout = 0, whileDead = true, hideOnEscape = true, showAlert = true,
+    OnAccept = function(_, data) if data then data() end end,
+  }
+  StaticPopupDialogs.KEYSTONE_CONFIRM.button1 = acceptLabel or ACCEPT
+  StaticPopup_Show("KEYSTONE_CONFIRM", text, nil, accept)
+end
+
 -- Window ---------------------------------------------------------------------------------------------
 function Manager:Create()
   if self.frame then return self.frame end
@@ -68,7 +100,17 @@ function Manager:Create()
   end
 
   self.summary = W.Text(body, "small", "textMuted")
-  self.summary:SetPoint("TOPRIGHT", 0, -6)
+  if self.navWidth then
+    -- At the foot of the category column, one fact per line, so every page can start at the top of the body.
+    -- Inset like the category names; a long profile name wraps inside the column.
+    self.summary:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 10, 4)
+    self.summary:SetWidth(self.navWidth - 16)
+    self.summary:SetJustifyH("LEFT")
+    self.summary:SetWordWrap(true)
+  else
+    -- Without the column the facts share the tab row (right of the tabs), which costs no row of its own.
+    self.summary:SetPoint("TOPRIGHT", 0, -6)
+  end
 
   self:CreateBanner(body)
   self.content = CreateFrame("Frame", nil, body)
@@ -81,16 +123,26 @@ function Manager:Create()
   self:LayoutBody()
   Bus:Listen(nil, "KS_PLAN_CHANGED", function() Manager:QueueRefresh() end)
   Bus:Listen(nil, "KS_NODE_STATE", function() Manager:QueueRefresh() end)
-  f:SetScript("OnShow", function() Manager:Refresh() end)
+  -- Density and font scale change row heights and button widths: the shown page lays itself out again.
+  Bus:Listen(nil, "KS_THEME_CHANGED", function() Manager:QueueRefresh() end)
+  -- KS_SETTINGS_WINDOW(shown): the window opened (true) or closed (false), however that happened: /ks, the close
+  -- button, Escape (UISpecialFrames), the game hiding the UI. Plugins listen with ctx:Listen to tidy up what
+  -- they show only while the window is open (the unit frames' test party).
+  f:SetScript("OnShow", function()
+    Manager:Refresh()
+    Bus:Send("KS_SETTINGS_WINDOW", true)
+  end)
+  f:HookScript("OnHide", function() Bus:Send("KS_SETTINGS_WINDOW", false) end)
   return f
 end
 
 function Manager:LayoutBody()
   local body = self.frame.body
   self.content:ClearAllPoints()
-  -- With the category column, content starts right of it and only the summary line sits above.
+  -- With the category column, content starts right of it at the top of the body (the summary sits at the
+  -- column's foot); without it, below the tab row.
   local left = self.navWidth and (self.navWidth + 18) or 0
-  local top = self.navWidth and 22 or (Theme:M("row") + 10)
+  local top = self.navWidth and 0 or (Theme:M("row") + 10)
   if self.banner:IsShown() then
     self.banner:ClearAllPoints()
     self.banner:SetPoint("TOPLEFT", body, "TOPLEFT", left, -top)
@@ -124,8 +176,8 @@ end
 
 function Manager:Refresh()
   if not self.frame or not self.frame:IsShown() then return end
-  local c = L():Counts()
-  self.summary:SetText(("%d of %d running  ·  profile %s  ·  v%s"):format(c.active, c.total, Storage.profileName, ns.VERSION))
+  local lines = Manager.SummaryLines(L():Counts(), Storage.profileName, ns.VERSION)
+  self.summary:SetText(table.concat(lines, self.navWidth and "\n" or "  ·  "))
   self:RefreshBanner()
   self:LayoutBody()
   local page = self.pages[self.tab]

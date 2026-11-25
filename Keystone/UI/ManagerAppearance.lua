@@ -45,33 +45,51 @@ function Manager:CreateAppearancePage()
   local host = scroll.content
   local ui = function() return Theme:UI() end
 
-  -- A column of rows and section headers inside a frame, top to bottom.
+  -- A column of rows and section headers inside a frame, top to bottom. Items are placed by col.layout(), again
+  -- whenever the page refreshes: row heights follow the density, and a block's height may change (the gallery
+  -- when a theme is registered later). col.y is the column's height after the last layout.
   local function column(frame)
-    local col = { y = 0 }
+    local col = { y = 0, items = {} }
     function col.row(labelText, build)
       local r = CreateFrame("Frame", nil, frame)
-      r:SetPoint("TOPLEFT", 0, -col.y)
       r:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
-      r:SetHeight(Theme:M("row") + 6)
       local label = W.Text(r, "body", "text2")
       label:SetPoint("LEFT", 0, 0)
       label:SetText(labelText)
       r.control = build(r)
       r.control:SetPoint("LEFT", 180, 0)
-      col.y = col.y + Theme:M("row") + 12
+      col.items[#col.items + 1] = { frame = r, kind = "row" }
       return r
     end
     function col.section(text)
       local h = W.Section(frame, text)
-      local gap = col.y > 0 and 6 or 0
-      h:SetPoint("TOPLEFT", 0, -(col.y + gap))
       h:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
-      col.y = col.y + gap + 32
+      col.items[#col.items + 1] = { frame = h, kind = "section" }
       return h
     end
+    -- height: a number, or a function returning it.
     function col.block(f, height)
-      f:SetPoint("TOPLEFT", 0, -col.y)
-      col.y = col.y + height
+      col.items[#col.items + 1] = { frame = f, kind = "block", height = height }
+    end
+    function col.layout()
+      local y, rowH = 0, Theme:M("row")
+      for _, it in ipairs(col.items) do
+        local f = it.frame
+        if it.kind == "row" then
+          f:SetPoint("TOPLEFT", 0, -y)
+          f:SetHeight(rowH + 6)
+          y = y + rowH + 12
+        elseif it.kind == "section" then
+          local gap = y > 0 and 6 or 0
+          f:SetPoint("TOPLEFT", 0, -(y + gap))
+          y = y + gap + 32
+        else
+          f:SetPoint("TOPLEFT", 0, -y)
+          y = y + (type(it.height) == "function" and it.height() or it.height)
+        end
+      end
+      col.y = y
+      return y
     end
     return col
   end
@@ -80,7 +98,7 @@ function Manager:CreateAppearancePage()
   -- Theme: the gallery, then accent and size.
   main.section("Theme")
   local gallery = self:ThemeGallery(host)
-  main.block(gallery, gallery:GetHeight() + 14)
+  main.block(gallery, function() return gallery:GetHeight() + 14 end)
 
   local accentRow = main.row("Accent", function(r)
     return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
@@ -139,6 +157,26 @@ function Manager:CreateAppearancePage()
   newBox:SetWidth(140)
   newBox:SetPoint("LEFT", profileRow.control, "RIGHT", 10, 0)
   W.Tip(newBox, "New profile", "Type a name and press Enter to copy the current profile.")
+  -- Profiles that can go: not the one in use, not Default (Storage:DeleteProfile refuses both). Picking one asks
+  -- first; the dropdown shows no choice again afterwards.
+  local deleteRow = main.row("Delete profile", function(r)
+    local d
+    d = W.Dropdown(r, function()
+      local items = {}
+      for _, name in ipairs(Storage:ListProfiles()) do
+        if name ~= Storage.profileName and name ~= "Default" then items[#items + 1] = { value = name, text = name } end
+      end
+      if #items == 0 then items[1] = { value = nil, text = "(no other profiles)" } end
+      return items
+    end, function(v)
+      -- Cleared on the next frame: Blizzard's dropdown is still answering the pick in this one.
+      C_Timer.After(0, function() d:SetValue(nil) end)
+      if v then Manager:ConfirmDeleteProfile(v) end
+    end)
+    return d
+  end)
+  deleteRow.control:SetWidth(160)
+  W.Tip(deleteRow.control, "Delete profile", "Removes a profile other than the one in use. Characters on it go back to Default.")
 
   local presetRow = main.row("Layout preset", function(r)
     return W.Dropdown(r, function()
@@ -197,10 +235,9 @@ function Manager:CreateAppearancePage()
   end)
   expander:SetPoint("RIGHT", host, "RIGHT", -12, 0)
   main.block(expander, 34)
-  local baseHeight = main.y
 
+  -- Placed below the main column by page.Refresh, once the column has been laid out.
   local adv = CreateFrame("Frame", nil, host)
-  adv:SetPoint("TOPLEFT", 0, -baseHeight)
   adv:SetPoint("RIGHT", host, "RIGHT")
   local a = column(adv)
 
@@ -273,10 +310,26 @@ function Manager:CreateAppearancePage()
     end } })
   end)
   a.block(resetAdvanced, 34)
-  adv:SetHeight(a.y)
-  local advHeight = a.y
+  -- Every element's look and Advanced choices (made in the mover's style popover) back to Match theme: asks first,
+  -- then offers Undo. Muted while no element has a style of its own.
+  local resetElements = W.Button(adv, "Reset all element styles", "ghost", function() Manager:ConfirmResetElements() end)
+  W.Tip(resetElements, "Reset all element styles", "Every element's look and Advanced choices go back to Match theme. Their settings stay.")
+  a.block(resetElements, 34)
+
+  -- A slider the player is dragging keeps its thumb: the refresh a theme change brings would set it back to the
+  -- value applied a frame ago.
+  local function showValue(slider, v)
+    if slider.IsDraggingThumb and slider:IsDraggingThumb() then return end
+    slider:SetValueSilent(v)
+  end
 
   function page.Refresh()
+    -- The gallery first: a theme registered since the last refresh adds a card and changes its height.
+    gallery:Refresh()
+    local baseHeight = main.layout()
+    adv:SetPoint("TOPLEFT", 0, -baseHeight)
+    local advHeight = a.layout()
+    adv:SetHeight(advHeight)
     local open = Storage.db.global.appearanceAdvanced == true
     expander:SetExpanded(open)
     adv:SetShown(open)
@@ -284,14 +337,14 @@ function Manager:CreateAppearancePage()
     expander:SetHint(changed > 0 and (changed .. " changed") or "")
     scroll:SetContentHeight(baseHeight + (open and advHeight or 0) + 10)
 
-    gallery:Refresh()
     accentRow.control:SetSelected(ui().accentMode)
     swatch:Refresh()
     densityRow.control:SetSelected(ui().density)
-    scaleRow.control:SetValueSilent(ui().fontScale or 1)
+    showValue(scaleRow.control, ui().fontScale or 1)
     intensityRow.control:SetSelected(ui().intensity)
     for key, r in pairs(toggles) do r.control:SetChecked(ui()[key]) end
     profileRow.control:SetValue(Storage.profileName)
+    deleteRow.control:SetValue(nil)
     local current = presetRow.control.value
     presetRow.control:SetValue(current and Storage.profile.layoutPresets[current] and current or nil)
 
@@ -304,11 +357,47 @@ function Manager:CreateAppearancePage()
       local themeArt = Theme:PanelArt()
       artName:SetText("theme default" .. (themeArt and (": " .. ns.ArtBrowser.LabelFor(themeArt)) or " (none)"))
     end
-    alphaRow.control:SetValueSilent(ui().alpha or ADVANCED_DEFAULT_ALPHA)
+    showValue(alphaRow.control, ui().alpha or ADVANCED_DEFAULT_ALPHA)
     for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
     textStyleRow.control:SetValue(ui().textStyle or "")
+    resetElements:SetEnabled(next(Storage.profile.elements) ~= nil)
   end
   return page
+end
+
+-- Every element back to Match theme (UI/Elements.lua), after the player confirms; Undo puts the styles back.
+function Manager:ConfirmResetElements()
+  local n = Util.Count(Storage.profile.elements)
+  if n == 0 then return end
+  self:Confirm(("Reset the style of %d element%s?\n\nTheir looks and Advanced choices go back to Match theme. Their settings stay.")
+    :format(n, n == 1 and "" or "s"),
+    RESET, function()
+      if InCombatLockdown() then return end
+      local saved = ns.Elements:ResetAll()
+      Feedback:Toast({ text = "Element styles reset to the theme", kind = "success", action = { label = "Undo", fn = function()
+        if InCombatLockdown() then return end
+        ns.Elements:RestoreAll(saved)
+        local appearance = Manager.pages and Manager.pages.appearance
+        if appearance and appearance.Refresh then appearance.Refresh() end
+      end } })
+      local appearance = Manager.pages and Manager.pages.appearance
+      if appearance and appearance.Refresh then appearance.Refresh() end
+    end)
+end
+
+-- Deletes a profile other than the one in use, after the player confirms (Storage:DeleteProfile moves the
+-- characters on it to Default).
+function Manager:ConfirmDeleteProfile(name)
+  self:Confirm(("Delete profile %s?\n\nCharacters using it go back to Default. This can't be undone."):format(name),
+    DELETE, function()
+      if Storage:DeleteProfile(name) then
+        Feedback:Toast({ text = "Deleted profile " .. name, kind = "info" })
+      else
+        Feedback:Toast({ text = "Profile not deleted", sub = "The profile in use and Default can't be deleted", kind = "warning" })
+      end
+      local appearance = Manager.pages and Manager.pages.appearance
+      if appearance and appearance.Refresh then appearance.Refresh() end
+    end)
 end
 
 function Manager:SwitchProfile(name, copy)

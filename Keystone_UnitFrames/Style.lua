@@ -35,11 +35,13 @@ end
 -- A size for a kind when "All frames" hasn't changed it: the kind's default.
 local function sizeOption(key, so, inherit, label)
   return { key = key, type = "range", label = so.label, min = so.min, max = so.max, step = so.step, hint = so.hint,
-    hidden = true, inherit = inherit, inheritLabel = label }
+    hidden = true, copy = true, inherit = inherit, inheritLabel = label }
 end
 
+-- The same keys as a set (the frame settings panel uses it too).
 local OWN = {}
 for _, k in ipairs(P.OWN_KEYS) do OWN[k] = true end
+U.Shared.OWN = OWN
 
 -- A frame's copy depends on the same frame's settings. A requires on an own setting points at the frame's copy of
 -- it, which takes the value for all frames while unset, so the answer is right under "All frames" and "This frame"
@@ -74,7 +76,8 @@ for _, scope in ipairs(Model.SCOPES) do
     if base then
       local o = {}
       for k, v in pairs(base) do o[k] = v end
-      o.key, o.default, o.theme, o.hidden = Model.OwnKey(scope, key), nil, nil, true
+      -- copy: not an option of its own to the per-frame facts (Model.OptionFacts, Model.FrameTabs).
+      o.key, o.default, o.theme, o.hidden, o.copy = Model.OwnKey(scope, key), nil, nil, true, true
       o.inherit = function() return allFrames(key) end
       o.inheritLabel = "same as all frames"
       if base.requires ~= nil then o.requires = scopedRequires(base.requires, scope) end
@@ -96,8 +99,13 @@ for _, scope in ipairs(Model.SCOPES) do
 end
 for _, o in ipairs(generated) do P.options[#P.options + 1] = o end
 
+-- Resolved values, per frame and setting: P:Opt is asked on every update, and resolving builds the keys it reads.
+-- Emptied whenever a setting changes or the theme does (P:ClearCaches); NONE stands for a setting that is nil.
+local resolved = {}
+local NONE = {}
+
 -- A frame's setting: its own choice, its kind's size, or the setting for all frames (Model.Resolve). While a look
--- is previewed in the frame settings panel, that look.
+-- is previewed in the frame settings panel, that look (asked before the cache, so the cache never holds it).
 function P:Opt(def, key)
   def = def.def or def
   local pv = key == "look" and self.lookPreview
@@ -106,7 +114,28 @@ function P:Opt(def, key)
     local scope = Model.ScopeOf(def)
     if pv.scope == scope or (not pv.scope and raw(Model.OwnKey(scope, "look")) == nil) then return pv.look end
   end
-  return Model.Resolve(def, key, raw, allFrames)
+  -- Only while the plugin is on: changes made while it is off are not announced to it.
+  if not (self.ctx and self.ctx.active) then return Model.Resolve(def, key, raw, allFrames) end
+  local values = resolved[def]
+  if not values then
+    values = {}
+    resolved[def] = values
+  end
+  local v = values[key]
+  if v == nil then
+    v = Model.Resolve(def, key, raw, allFrames)
+    values[key] = v == nil and NONE or v
+    return v
+  end
+  if v == NONE then return nil end
+  return v
+end
+
+-- Forgets what was worked out from the settings: resolved values here, the color rules and curves (Colors.lua).
+-- Called on every setting change, a theme change and enable.
+function P:ClearCaches()
+  resolved = {}
+  self:ClearColorCaches()
 end
 
 -- The frame's text style for Theme:SetFont: its own (or the unit frames' setting), nil for Keystone's.
@@ -147,5 +176,5 @@ end
 
 -- The setting key behind a frame's own or kind setting ("player.look" -> "look"; "all-big.width" -> "width").
 function P.BaseKey(key)
-  return key:match("^[%w%-]+%.(.+)$") or key
+  return (Model.KeyScope(key))
 end

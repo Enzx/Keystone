@@ -4,7 +4,7 @@ local _, U = ...
 local Model, P = U.Model, U.Plugin
 local K = LibStub("Keystone-1.0")
 
-local isSecret = issecretvalue or function() return false end
+local isSecret = U.Shared.isSecret
 local readable = U.Shared.readable
 local truthy = U.Shared.truthy
 local hexRGB = U.Shared.hexRGB
@@ -125,6 +125,23 @@ Model.LOOK.bronze.drawCast = function(self, cb, h, showIcon, inset)
   if showIcon then placeBox(cb.iconBox, cb.icon, inset, 1) end
 end
 
+-- The running cast bar, as its OnUpdate: the fill from the cast's start and end (cb.castFrom, cb.castTo, in seconds),
+-- and the time left, formatted only when the text would change (Model.CastTimeKey), not on every frame.
+local function castStep(cb)
+  local now = GetTime()
+  local from, to = cb.castFrom, cb.castTo
+  local t = math.min(1, math.max(0, (now - from) / (to - from)))
+  cb.bar:SetValue(cb.castChannel and (1 - t) or t)
+  local key = Model.CastTimeKey(to - now)
+  if key ~= cb.castTimeKey then
+    cb.castTimeKey = key
+    cb.time:SetText(Model.CastTime(to - now))
+  end
+end
+
+-- Hidden times: the bar runs on the game's own duration object (pcall: the client may lack it or refuse).
+local function runOnDuration(bar, durationFn, unit) bar:SetTimerDuration(durationFn(unit)) end
+
 local function castOn(self, id)
   return CAST_KEY[id] and self.ctx:Get(CAST_KEY[id]) and self.ctx:Get(SHOW_KEY[id])
 end
@@ -202,20 +219,15 @@ function P:CastCheck(cb, keep, guid)
   end
 
   if readable(startMS, endMS) and startMS and endMS and endMS > startMS then
-    local start, finish = startMS / 1000, endMS / 1000
+    cb.castFrom, cb.castTo, cb.castChannel, cb.castTimeKey = startMS / 1000, endMS / 1000, channel, nil
     cb.bar:SetMinMaxValues(0, 1)
-    cb:SetScript("OnUpdate", function()
-      local now = GetTime()
-      local t = math.min(1, math.max(0, (now - start) / (finish - start)))
-      cb.bar:SetValue(channel and (1 - t) or t)
-      cb.time:SetText(Model.CastTime(finish - now))
-    end)
+    cb:SetScript("OnUpdate", castStep)
   else
     -- Hidden times: the bar runs on the game's own duration object.
     cb:SetScript("OnUpdate", nil)
     cb.time:SetText("")
     local durationFn = channel and UnitChannelDuration or UnitCastingDuration
-    local ok = durationFn and cb.bar.SetTimerDuration and pcall(function() cb.bar:SetTimerDuration(durationFn(unit)) end)
+    local ok = durationFn and cb.bar.SetTimerDuration and pcall(runOnDuration, cb.bar, durationFn, unit)
     if not ok then cb.bar:SetValue(0.5) end
   end
   cb:Show()
@@ -402,7 +414,7 @@ function P:CastTiles(cb, h, showIcon)
     cb.track = cb.holder:CreateTexture(nil, "BACKGROUND", nil, -2)
     cb.track:SetAllPoints(cb.holder)
   end
-  cb.track:SetColorTexture(0.08, 0.08, 0.09, 0.9)
+  cb.track:SetColorTexture(unpack(Model.TRACKS.tiles)) -- the Tiles look's track, as behind its bars
   cb.track:Show()
   local inset = 0
   if cb.attached ~= "name" then
@@ -426,14 +438,19 @@ function P:CastTiles(cb, h, showIcon)
 end
 Model.LOOK.tiles.drawCast = function(self, cb, h, showIcon) self:CastTiles(cb, h, showIcon) end
 
--- While a cast covers the name tile, the name (and a level on it, and the tapped tag) step aside.
+-- While a cast covers the name tile, the name (and a level on it, and the tapped tag) step aside. Uncovered, the
+-- name and the tag take the tapped state again (a tapped mob's name stays dimmed).
 function P:CoverName(cb)
   local b = cb and self.buttons[cb.def.id]
   if not b then return end
   local covered = cb.attached == "name" and cb:IsShown()
   local a = covered and 0 or 1
-  b.name:SetAlpha(a)
-  b.tag:SetAlpha(a)
+  if covered or b.preview then
+    b.name:SetAlpha(a)
+    b.tag:SetAlpha(a)
+  else
+    self:TappedAlpha(b)
+  end
   if b.level and self:TilesLevel(b.def) == "name" then b.level:SetAlpha(a) end
 end
 

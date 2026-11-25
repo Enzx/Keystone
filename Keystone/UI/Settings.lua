@@ -174,6 +174,46 @@ function Settings:NotifyAll(before)
   end
 end
 
+-- "Reset all settings" on a plugin's page clears these scopes: the profile's values and this character's own.
+-- Values kept for all profiles (scope global) are shared with every other profile and character, so a reset made
+-- on one profile leaves them; each still has its own Reset on the page.
+Settings.RESET_SCOPES = { profile = true, character = true }
+
+-- Every option with a stored value in the given scopes, as { key, value, scope } sorted by key. Pure: options is
+-- the plugin's declaration (groups and hidden options included), stores maps a scope to its key -> value table,
+-- scopes a scope to true. Stored keys no option declares (a newer version's) are left out, as Set can't clear them.
+function Settings.ResetList(options, stores, scopes)
+  local out = {}
+  walk(options, function(opt)
+    local scope = opt.scope or "profile"
+    local store = scopes[scope] and stores[scope]
+    if store and store[opt.key] ~= nil then out[#out + 1] = { key = opt.key, value = store[opt.key], scope = scope } end
+  end)
+  table.sort(out, function(a, b) return tostring(a.key) < tostring(b.key) end)
+  return out
+end
+
+-- What "Reset all settings" would clear for a plugin now.
+function Settings:StoredList(pluginId)
+  local options = self:Options(pluginId)
+  if not options then return {} end
+  local stores = {}
+  for scope in pairs(self.RESET_SCOPES) do stores[scope] = Storage:SettingsStore(pluginId, scope) end
+  return Settings.ResetList(options, stores, self.RESET_SCOPES)
+end
+
+-- Clears them one by one through Set, as a single reset does: the plugin's OnSettingChanged and
+-- KS_SETTING_CHANGED for each. Returns what was cleared, for Restore (Undo).
+function Settings:ResetAll(pluginId)
+  local cleared = self:StoredList(pluginId)
+  for _, e in ipairs(cleared) do self:Set(pluginId, e.key, nil) end
+  return cleared
+end
+
+function Settings:Restore(pluginId, cleared)
+  for _, e in ipairs(cleared or {}) do self:Set(pluginId, e.key, e.value) end
+end
+
 -- Called when a plugin loads: stored values that fail its option checks are reset to inherited.
 -- Unknown keys are kept (they may belong to a newer version of the plugin) and are never read.
 function Settings:SanitizeStored(pluginId)

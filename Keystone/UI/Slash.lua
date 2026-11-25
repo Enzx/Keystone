@@ -21,7 +21,8 @@ local HELP = {
   "/ks theme <name> | accent <theme|class|RRGGBB> | density <comfortable|compact> | feedback <off|subtle|normal|expressive>",
   "/ks move - mover mode  ·  /ks reset <panel-id> - reset a panel position",
   "/ks layout [save|load|delete <name>] - layout presets (no argument lists them)",
-  "/ks export [all|appearance|layout|presets|settings|plugins|addons ...] - copyable string  ·  /ks import - paste one",
+  "/ks export [all|appearance|elements|layout|presets|settings|plugins|addons ...] - copyable string  ·  /ks import - paste one",
+  "/ks welcome - the first-run style prompt again",
   "/ks diag - diagnostics tab  ·  /ks report - copyable report  ·  /ks telemetry clear",
   "/ks selftest - run tests (loads Keystone_Dev)  ·  /ks profile-cpu on|off",
   "/ks safe on|off - safe mode on next login (only essential plugins)",
@@ -168,7 +169,7 @@ handlers.export = function(...)
     elseif ns.Share.PART_BY_ID[w] then
       selected[w], any = true, true
     else
-      out("unknown part '" .. w .. "'. Parts: all, appearance, layout, presets, settings, plugins, addons")
+      out("unknown part '" .. w .. "'. Parts: all, appearance, elements, layout, presets, settings, plugins, addons")
       return
     end
   end
@@ -179,6 +180,8 @@ handlers.export = function(...)
 end
 
 handlers.import = function() ns.Manager:ShowShare("import") end
+
+handlers.welcome = function() ns.Welcome:Open() end
 
 handlers.art = function(sub)
   if sub == "none" then ns.ArtBrowser:Pick(false)

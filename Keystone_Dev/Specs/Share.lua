@@ -9,6 +9,7 @@ local function sample()
     settings = { ["chat.timestamps"] = { format = "%H:%M", brackets = true } },
     plugins = { ["xp.bar"] = false }, pins = { ["chat.frame"] = "adapter.prat" }, skins = {}, adapterFeatures = {},
     thirdParty = { ["Prat-3.0"] = true },
+    elements = { ["xp.bar"] = { look = "bronze", advanced = { font = "Friz Quadrata TT" } } },
   }
 end
 
@@ -158,7 +159,8 @@ KeystoneSpec("Share: full round trip through every part", function(T, ns)
   local src = sample()
   local res = assert(S.Read(assert(S.Encode(S.Collect(src, all(ns), {})))))
   T.eq(#res.warnings, 0, "a real profile exports without warnings")
-  local dst = { ui = {}, layout = {}, layoutPresets = {}, settings = {}, plugins = {}, pins = {}, skins = {}, adapterFeatures = {}, thirdParty = {} }
+  local dst = { ui = {}, layout = {}, layoutPresets = {}, settings = {}, plugins = {}, pins = {}, skins = {}, adapterFeatures = {}, thirdParty = {},
+    elements = {} }
   S.Apply(dst, res.parts, all(ns), {})
   T.eq(dst, src)
   T.eq(#S.Diff(dst, res.parts, all(ns), {}), 0, "nothing left to change")

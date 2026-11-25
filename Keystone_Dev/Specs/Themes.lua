@@ -254,6 +254,18 @@ KeystoneSpec("Themes: border art falls back to 1 px on frames smaller than its c
   T.ok(fit(tooltip, 0, 0) == tooltip, "not laid out yet: decided on the next size change")
 end)
 
+KeystoneSpec("Themes: nine-slice frames only where their corners fit", function(T, ns)
+  local fits, WIN = ns.Theme.LayoutFits, ns.Theme.WINDOWS
+  T.ok(not fits(WIN.Dialog, 720, 36), "the mover's hint bar is too short for the dialog border")
+  T.ok(not fits(WIN.Dialog, 200, 56), "a two-row menu too")
+  T.ok(fits(WIN.Dialog, 200, 80), "a three-row menu holds it")
+  T.ok(fits(WIN.TooltipDefaultLayout, 300, 40), "the tooltip border has small corners")
+  T.ok(not fits(WIN.ButtonFrameTemplateNoPortrait, 300, 100), "the window's corners are large")
+  T.ok(fits(WIN.ButtonFrameTemplateNoPortrait, 860, 560))
+  T.ok(fits(WIN.Dialog, 0, 0), "not sized yet: decided when it is")
+  T.ok(not fits(nil, 500, 500), "no layout")
+end)
+
 KeystoneSpec("Themes: bars wear Blizzard's bar art on the classic themes", function(T, ns)
   ensureMedia(ns)
   for _, name in ipairs({ "Blizzard", "Blizzard Dark", "Tooltip", "Quest Log", "Professions", "Parchment" }) do

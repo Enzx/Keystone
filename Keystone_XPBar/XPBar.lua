@@ -5,7 +5,9 @@
 -- for it, the resting "Zzz" and a breathing golden glow, an info line (its own panel, docked above the bar),
 -- session statistics on an active clock (XP/h, time and kills to level), click actions, and hiding
 -- Blizzard's own XP bar. Keystone's own: gain badges, count-up, level-up toast, visibility rules, idle fade,
--- and the Blizzard bar look on classic themes.
+-- and the element looks (ARCHITECTURE §9.1): Match theme (the theme's frame and bar, the Blizzard bar art on
+-- Blizzard themes), Blizzard (the game's bar art on every theme), Bronze (WoW: Forever's action-bar style) and
+-- Minimal (a thin line, no frame), picked in the mover's style popover with the bar's quick options.
 local _, X = ...
 local Stats = X.Stats
 local K = LibStub("Keystone-1.0")
@@ -57,19 +59,25 @@ P.options = {
   { key = "restedAlpha", type = "range", label = "Rested opacity", min = 0.1, max = 1, step = 0.05, default = 0.3,
     requires = "showRested" },
   { key = "showSegments", type = "toggle", label = "Segments", default = true, hint = "20 parts, like the default bar" },
-  { key = "shadedFill", type = "toggle", label = "Shaded fill", default = true },
+  { key = "lineThickness", type = "range", label = "Line thickness", min = 1, max = 8, step = 1, default = 3,
+    hint = "the bar's height as a line", disabled = function() return P.look ~= "minimal", "pick the Minimal look first" end },
+  { key = "shadedFill", type = "toggle", label = "Shaded fill", default = true, hint = "a shadow along the bottom of the fill",
+    disabled = function() return P.blizzardLook, "Blizzard's bar art has its own shading" end },
   { key = "animate", type = "toggle", label = "Animate changes", default = true, hint = "glide and flash on gains" },
 
   K.Options.Header("Content"),
   { key = "text", type = "select", label = "Side text", default = "cur",
     values = { { value = "cur", text = "Current / max" }, { value = "pct", text = "Percent" },
-               { value = "left", text = "Remaining" }, { value = "none", text = "Hidden" } } },
-  { key = "showLevel", type = "toggle", label = "Show level", default = true },
-  { key = "showPercent", type = "toggle", label = "Percent on the bar", default = false },
+               { value = "left", text = "Remaining" }, { value = "none", text = "Off" } },
+    hint = "the figures to the right of the bar" },
+  { key = "showLevel", type = "toggle", label = "Level", default = true, hint = "\"Lv 23\" to the left of the bar" },
+  { key = "showPercent", type = "toggle", label = "Percent on the bar", default = false,
+    hint = "in the middle of the fill; gives way to the bar text" },
   { key = "showQuestXP", type = "toggle", label = "Quest XP", default = true, hint = "completed quests in your log" },
   { key = "showRested", type = "toggle", label = "Rested XP", default = true },
   { key = "barText", type = "select", label = "Bar text", default = "hover",
-    values = { { value = "hover", text = "On mouseover" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } } },
+    values = { { value = "hover", text = "On mouseover" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } },
+    hint = "a line of the readings below, written over the bar" },
   { type = "group", label = "Bar text shows", children = K.Options.ItemToggles(ITEMS, "bar", barOn,
     { requires = { key = "barText", isNot = "never", reason = "Bar text is set to Never" } }) },
 
@@ -78,7 +86,7 @@ P.options = {
   { key = "restGlow", type = "toggle", label = "Golden glow while resting", default = true },
 
   K.Options.Header("Info line"),
-  { key = "infoEnabled", type = "toggle", label = "Show info line", default = true, hint = "left-click the bar to toggle" },
+  { key = "infoEnabled", type = "toggle", label = "Info line", default = true, hint = "left-click the bar to toggle" },
   K.Options.FontSize({ key = "infoFontSize", min = 9, requires = "infoEnabled" }),
   { type = "group", label = "Info line shows", children = K.Options.ItemToggles(ITEMS, "info", infoOn, { requires = "infoEnabled" }) },
 
@@ -91,7 +99,12 @@ P.options = {
     func = function(ctx) P:ResetSession(ctx) end, hint = "or ctrl-click the bar" },
 
   K.Options.Header("Feedback"),
-  { key = "deltas", type = "toggle", label = "XP gain badges", default = true, hint = "bursts within 0.5 s merge" },
+  { key = "deltas", type = "toggle", label = "XP gain badges", default = true,
+    hint = "\"+1,240 XP\" over the bar for each gain; quick gains add up in one" },
+  { key = "deltaAt", type = "select", label = "Badge place", default = "fill",
+    values = { { value = "fill", text = "At the fill's edge" }, { value = "start", text = "Start of the bar" },
+               { value = "middle", text = "Middle of the bar" }, { value = "end", text = "End of the bar" } },
+    hint = "where along the bar the badge appears", requires = "deltas" },
   { key = "levelToast", type = "toggle", label = "Level-up toast", default = true },
 
   K.Options.Header("Visibility"),
@@ -102,11 +115,6 @@ P.options = {
   K.Options.IdleOpacity({ disabled = embeddedAlone }),
   K.Options.ResetPosition("xp.bar", "xp.info", { disabled = embeddedAlone }),
 }
-
--- Settings renamed for the design language: old key -> new key (moved once, on enable).
-local RENAMED = { textSize = "fontSize", infoSize = "infoFontSize" }
-
-function P:MigrateSettings(ctx) ctx:MoveStored(RENAMED) end
 
 -- Helpers -------------------------------------------------------------------------------------------------------
 local fmt, duration = F.Number, F.Duration
@@ -427,8 +435,55 @@ function P:BuildInfo(f, ctx)
 end
 
 -- Look ---------------------------------------------------------------------------------------------------------
+-- The element looks the host's style popover offers (Match theme is the host's own first card). Blizzard needs the
+-- game's bar art; without it on the client the bar is drawn in Match theme.
+local LOOKS = {
+  { key = "blizzard", label = "Blizzard", hint = "the game's own XP bar art, on every theme",
+    available = function()
+      local art = P.ctx and P.ctx:UI().BAR_ART
+      return art ~= nil and hasAtlas(art.frame) and hasAtlas(art.background)
+    end },
+  { key = "bronze", label = "Bronze", hint = "WoW: Forever's action-bar style: bronze edge, dark track" },
+  { key = "minimal", label = "Minimal", hint = "a thin line, no frame" },
+}
+-- The bar's few real options, shown in the popover; the info line's own.
+local QUICK = { "fontSize", "showLevel", "text", "barText", "showSegments", "lineThickness", "infoEnabled" }
+local INFO_QUICK = { "infoEnabled", "infoFontSize" }
+for _, item in ipairs(ITEMS) do INFO_QUICK[#INFO_QUICK + 1] = "info" .. item.id end
+
+-- A font for a text role: the element's own (Advanced; not for numbers, as the Appearance font isn't), else the
+-- theme's. Returns path and flags.
+local function fontFor(Theme, role, chosen)
+  local path, _, flags = Theme:Font(role)
+  local own = role ~= "number" and chosen and K:FontPath(chosen)
+  return own or path, flags
+end
+
+-- Called by the host with the look in use (nil: Match theme) and the element's Advanced choices.
+function P:SetElementLook(look, advanced)
+  self.look, self.advanced = look, advanced or {}
+  self:ApplyLook(self.ctx)
+end
+
+function P:SetInfoLook(advanced)
+  self.infoAdvanced = advanced or {}
+  self:ApplyInfoFont()
+end
+
+function P:ApplyInfoFont()
+  if not self.infoText then return end
+  local Theme = self.ctx:Theme()
+  local path, flags = fontFor(Theme, "body", (self.infoAdvanced or {}).font)
+  Theme:SetFont(self.infoText, path, self.ctx:Get("infoFontSize"), flags)
+end
+
 function P:ApplyLook(ctx)
   if not self.bar then return end
+  local adv = self.advanced or {}
+  -- The bar's look; the panel draws no frame of its own under a look that brings one (or none), unless the
+  -- element has its own background or border.
+  self.bar:SetLook(self.look, adv.statusbar)
+  ctx:UI().SetShell(self.frame, { frameless = self.look ~= nil, background = adv.background, border = adv.border })
   local blizzard = self.bar.BlizzardLook and self.bar:BlizzardLook()
   self.blizzardLook = blizzard
   self.bar:SetColor(K.HexToRGB(ctx:Get("color")))
@@ -460,13 +515,10 @@ function P:ApplyLook(ctx)
   local Theme = ctx:Theme()
   local size = ctx:Get("fontSize")
   for _, t in ipairs({ { self.level, "body", 0 }, { self.num, "number", 0 }, { self.barText, "small", -1 }, { self.percent, "overlay", 0 } }) do
-    local path, _, flags = Theme:Font(t[2])
+    local path, flags = fontFor(Theme, t[2], adv.font)
     Theme:SetFont(t[1], path, math.max(8, size + t[3]), flags)
   end
-  if self.infoText then
-    local path, _, flags = Theme:Font("body")
-    Theme:SetFont(self.infoText, path, ctx:Get("infoFontSize"), flags)
-  end
+  self:ApplyInfoFont()
   self:Layout()
   self:Draw(self.display or self:Target())
   self:UpdateResting()
@@ -488,17 +540,28 @@ function P:Layout()
   -- Room for "123,456 / 234,567" at the chosen font size.
   local sideWidth = math.max(136, math.floor(self.ctx:Get("fontSize") * 11 + 0.5))
   if showText then self.bar:SetPoint("RIGHT", f, "RIGHT", -sideWidth, 0) else self.bar:SetPoint("RIGHT", f, "RIGHT", -8, 0) end
-  -- Embedded in the status bar the slot is short: the bar takes most of it.
-  self.bar:SetHeight(math.max(4, f:GetHeight() - (self.embedded and 6 or 14)))
+  -- The bar's height: Minimal is a line of its own thickness; Bronze takes most of the panel (its edge and bevel
+  -- sit inside); the others leave room around it. Embedded in the status bar the slot is short: the bar takes most
+  -- of it.
+  local h = f:GetHeight()
+  if self.look == "minimal" then
+    self.bar:SetHeight(math.max(1, math.min(self.ctx:Get("lineThickness"), h)))
+  elseif self.look == "bronze" then
+    self.bar:SetHeight(math.max(10, h - (self.embedded and 2 or 6)))
+  else
+    self.bar:SetHeight(math.max(4, h - (self.embedded and 6 or 14)))
+  end
 end
 
 -- Fills and the glide ----------------------------------------------------------------------------------------
--- Target as fractions of the level: end of XP, of quest XP and of rested XP.
+-- Target as fractions of the level: end of XP, of quest XP and of rested XP. Its level is the one the bar is
+-- drawn at (Stats.ShownLevel): a level-up counted early starts the level-up sequence at once.
 function P:Target()
   local r = self.reading or self:Reading()
   local quest = self.ctx:Get("showQuestXP") and (self.questXP or 0) or 0
   local rested = self.ctx:Get("showRested") and (GetXPExhaustion() or 0) or 0
-  return { xp = r.xp / r.max, quest = (r.xp + quest) / r.max, rested = (r.xp + quest + rested) / r.max, level = r.level }
+  return { xp = r.xp / r.max, quest = (r.xp + quest) / r.max, rested = (r.xp + quest + rested) / r.max,
+    level = Stats.ShownLevel(r) }
 end
 
 function P:Draw(d)
@@ -762,6 +825,29 @@ function P:Release(ctx)
   self:Refresh(ctx)
 end
 
+-- The gain badge ------------------------------------------------------------------------------------------------
+-- Where the badge goes on the fill area (Feedback.lua asks when it shows; gains within half a second share one):
+-- along the bar at the "Badge place", over the bar and on the screen (Stats.BadgeX), above the bar, or below
+-- it when there's no room above (a status bar along the top edge). The fill's edge is the target's, not the
+-- glide's, so the badge marks where the gain took the bar. Sizes arrive in the badge's units; the bar's and the
+-- screen's are turned into them.
+local BADGE_GAP, BADGE_RISE = 4, 10
+
+function P:PlaceBadge(width, height, scale)
+  local area = self.bar and self.bar.bar
+  if not area then return nil end
+  local left, top, w = area:GetLeft(), area:GetTop(), area:GetWidth()
+  if not (left and top and w and w > 0 and scale and scale > 0) then return nil end
+  local k, ui = area:GetEffectiveScale() / scale, UIParent:GetEffectiveScale() / scale
+  local x = Stats.BadgeX(self.ctx:Get("deltaAt"), self:Target().xp, w * k, width, left * k, UIParent:GetWidth() * ui)
+  if Stats.BadgeBelow(UIParent:GetHeight() * ui - top * k, height + BADGE_GAP + BADGE_RISE) then
+    return "TOPLEFT", "BOTTOMLEFT", x, -BADGE_GAP, true
+  end
+  return "BOTTOMLEFT", "TOPLEFT", x, BADGE_GAP, false
+end
+
+local function placeBadge(width, height, scale) return P:PlaceBadge(width, height, scale) end
+
 -- Updates -------------------------------------------------------------------------------------------------------
 function P:Update(ctx)
   if not self.bar then return end
@@ -777,7 +863,7 @@ function P:Update(ctx)
   if gain > 0 and self.session then self:OnGain(ctx, gain, before.max, restedBefore) end
   if before and gain ~= 0 then
     if ctx:Get("deltas") then
-      ctx:Feedback("changed", { key = "xp", delta = gain, target = self.num:IsShown() and self.num or self.bar, suffix = " XP" })
+      ctx:Feedback("changed", { key = "xp", delta = gain, target = self.bar.bar, place = placeBadge, suffix = " XP" })
     end
     ctx:WakePanel("xp.bar")
   end
@@ -800,7 +886,6 @@ end
 
 -- Lifecycle -------------------------------------------------------------------------------------------------------
 function P:OnEnable(ctx)
-  self:MigrateSettings(ctx)
   self.ctx = ctx
   -- Fresh on every enable: teardown emptied the hook lists, so each frame's hooks are added again.
   self.silenced = setmetatable({}, { __mode = "k" })
@@ -811,21 +896,26 @@ function P:OnEnable(ctx)
   self.moving = false
   self:StartSession(ctx, false)
 
+  -- The host draws the look on enable, on every change and theme change (applyLook), and its style popover
+  -- (click the bar in /ks move) offers the looks and quick options.
   ctx:Panel("xp.bar", {
     title = "XP Bar", chrome = "bare", resizable = true, minSize = { 160, 16 }, maxSize = { 2400, 48 },
     default = { point = "BOTTOM", x = 0, y = 4, w = 560, h = 26 },
     visibility = ctx:Get("visibility"), fade = { idleAlpha = ctx:Get("idleAlpha"), delay = 4 },
     build = function(f) P:Build(f, ctx) end,
     onResize = function() P:Layout() P:Refresh(ctx) end,
+    looks = LOOKS, quick = QUICK, advanced = { "statusbar", "font", "background", "border" },
+    applyLook = function(_, look, advanced) P:SetElementLook(look, advanced) end,
   })
   -- The info line is its own panel: docked above the bar by default, movable in the mover.
   ctx:Panel("xp.info", {
     title = "XP Info", chrome = false,
     default = INFO_ABOVE,
     build = function(f) P:BuildInfo(f, ctx) end,
+    quick = INFO_QUICK, advanced = { "font" },
+    applyLook = function(_, _, advanced) P:SetInfoLook(advanced) end,
   })
   self:Layout()
-  ctx:Themed(nil, function() P:ApplyLook(ctx) end)
   -- Embed/Release/Visible/Placed: hosts like the status bar; Snapshot: the readings (XP/h, time to level).
   ctx:Provide("xp.display", {
     Wake = function() ctx:WakePanel("xp.bar") end,
@@ -888,7 +978,7 @@ function P:OnDisable(ctx)
 end
 
 local LOOK_KEYS = { fontSize = true, color = true, questColor = true, questAlpha = true, restedColor = true, restedAlpha = true,
-  showSegments = true, shadedFill = true, infoFontSize = true }
+  showSegments = true, shadedFill = true, infoFontSize = true, lineThickness = true }
 
 function P:OnSettingChanged(ctx, key)
   if LOOK_KEYS[key] then

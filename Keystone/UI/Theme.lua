@@ -398,11 +398,24 @@ end
 -- Nine-slice layouts Keystone draws with, and where content goes inside each (insets as the addons on this
 -- client use them: OpenMap for the window, Chattynator for Dialog, Mappy for the tooltip border).
 -- titleBar: the layout has its own title bar (title centered in it, Blizzard close button).
+-- corner: how far a corner piece reaches (the edge size the backdrop version of the same art uses: 32 for the
+-- dialog border, 16 for the tooltip border; the metal window's corners are larger still).
 Theme.WINDOWS = {
-  ButtonFrameTemplateNoPortrait = { l = 6, t = 21, r = 2, b = 3, closeX = 1, closeY = 0, titleBar = true },
-  Dialog = { l = 11, t = 11, r = 11, b = 11 },
-  TooltipDefaultLayout = { l = 4, t = 4, r = 4, b = 4 },
+  ButtonFrameTemplateNoPortrait = { l = 6, t = 21, r = 2, b = 3, closeX = 1, closeY = 0, titleBar = true, corner = 64 },
+  Dialog = { l = 11, t = 11, r = 11, b = 11, corner = 32 },
+  TooltipDefaultLayout = { l = 4, t = 4, r = 4, b = 4, corner = 16 },
 }
+
+-- Whether a nine-slice layout fits a frame of this size: two corners and a sliver of edge each way. Smaller
+-- frames (the mover's hint bar, a one-row menu) would have their corners overlap; they take the plain frame
+-- style instead, as W.FitStyle does for backdrop art. A size not known yet (0) counts as fitting until the
+-- frame is sized. Pure, for the specs.
+function Theme.LayoutFits(geom, w, h)
+  if not geom then return false end
+  if not w or not h or w <= 0 or h <= 0 then return true end
+  local need = 2 * (geom.corner or 0) + 2
+  return w >= need and h >= need
+end
 
 
 -- Layout name for a panel kind, or nil. ui.window: nil = the theme's choice, "blizzard", "plain".

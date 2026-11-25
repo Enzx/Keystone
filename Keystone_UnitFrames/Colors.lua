@@ -5,13 +5,8 @@ local Model, P = U.Model, U.Plugin
 local K = LibStub("Keystone-1.0")
 local F = K.Format
 
-local isSecret = issecretvalue or function() return false end
-local function readable(...)
-  for i = 1, select("#", ...) do
-    if isSecret((select(i, ...))) then return false end
-  end
-  return true
-end
+-- The host's tests for hidden values (K.IsSecret, K.Readable), for every file of the plugin (U.Shared).
+local isSecret, readable = K.IsSecret, K.Readable
 -- A flag the game may hide: hidden counts as false (callers that care use the secret path themselves).
 local function truthy(v)
   if isSecret(v) then return false end
@@ -78,6 +73,7 @@ local function powerPoints(def, r, g, b)
 end
 
 -- Color curves for hidden values: the bar's and the trail's (darker), one pair per rule. false: the game has none.
+-- Emptied on every setting change (P:ClearColorCaches), so only the rules in use since then are kept.
 local curves = {}
 local function curvesFor(points)
   local key = Model.PointsKey(points)
@@ -104,9 +100,31 @@ local function curvesFor(points)
   return c
 end
 
--- A color from a percent function given a curve (UnitHealthPercent, UnitPowerPercent); nil when it fails.
-local function curveColor(fn, curve)
-  local ok, c = pcall(fn, curve)
+-- A frame's color rule (Model.ColorPoints), kept on the frame in field while its base color stays the same: worked
+-- out again for another base (another unit, power type or reaction) or after a setting change. pointsFn:
+-- healthPoints or powerPoints. Returns the rule: { points (nil: a plain color), curves (ruleCurves) }.
+local generation = 0
+local function frameRule(b, field, pointsFn, r, g, bl)
+  local rule = b[field]
+  if rule and rule.gen == generation and rule.r == r and rule.g == g and rule.b == bl then return rule end
+  rule = rule or {}
+  rule.gen, rule.r, rule.g, rule.b = generation, r, g, bl
+  rule.points = pointsFn(b.def, r, g, bl)
+  rule.curves = nil
+  b[field] = rule
+  return rule
+end
+
+-- The rule's pair of curves (curvesFor), looked up once per rule. false: none.
+local function ruleCurves(rule)
+  if rule.curves == nil then rule.curves = rule.points and curvesFor(rule.points) or false end
+  return rule.curves
+end
+
+-- A color from a percent function given its arguments, the curve last (UnitHealthPercent, UnitPowerPercent); nil
+-- when it fails.
+local function curveColor(fn, ...)
+  local ok, c = pcall(fn, ...)
   if ok and type(c) == "table" and c.GetRGB then return c end
 end
 
@@ -138,56 +156,70 @@ local function setBar(bar, value, maxV)
 end
 
 -- Health or power text in a preset. Readable numbers use the shared formats; hidden ones go to the font
--- string as they are, or as the game's own percent (pctFn), or a dash when the preset needs arithmetic.
--- The parsed custom template, kept until the setting changes.
-local template = { text = nil, parts = nil }
+-- string as they are, or as the game's own percent (pctFn(unit, ptype)), or a dash when the preset needs
+-- arithmetic. The hidden paths run in a pcall (the game may refuse a value); they are file-level functions taking
+-- what they use, so an update makes no new function.
+-- The parsed custom templates, by their text; emptied on every setting change (P:ClearColorCaches).
+local templates = {}
 local function templateParts(text)
-  if text ~= template.text then
-    template.text = text
-    template.parts = Model.ParseTemplate(text) or Model.ParseTemplate(Model.TEMPLATE_DEFAULT)
-    template.fmt, template.args = Model.TemplateFormat(template.parts)
+  local t = templates[text or ""]
+  if not t then
+    t = { parts = Model.ParseTemplate(text) or Model.ParseTemplate(Model.TEMPLATE_DEFAULT) }
+    t.fmt, t.args = Model.TemplateFormat(t.parts)
+    templates[text or ""] = t
   end
-  return template
+  return t
 end
 
-local function setTemplateText(fs, cur, maxV, pctFn, text)
+local function same(v) return v end
+local templateValues = {} -- reused: the values of one SetFormattedText at a time
+
+local function hiddenTemplateText(fs, t, cur, maxV, pctFn, unit, ptype)
+  local abbr = AbbreviateNumbers or same
+  for i, kind in ipairs(t.args) do
+    if kind == "cur" then templateValues[i] = abbr(cur)
+    elseif kind == "max" then templateValues[i] = abbr(maxV)
+    else templateValues[i] = pctFn(unit, ptype) end
+  end
+  fs:SetFormattedText(t.fmt, unpack(templateValues, 1, #t.args))
+end
+
+local function setTemplateText(fs, cur, maxV, pctFn, text, unit, ptype)
   local t = templateParts(text)
   if readable(cur, maxV) then
     fs:SetText(Model.TemplateText(t.parts, cur, maxV))
     return
   end
-  local ok = pcall(function()
-    local abbr = AbbreviateNumbers or function(v) return v end
-    local values = {}
-    for i, kind in ipairs(t.args) do
-      if kind == "cur" then values[i] = abbr(cur)
-      elseif kind == "max" then values[i] = abbr(maxV)
-      else values[i] = pctFn() end
-    end
-    fs:SetFormattedText(t.fmt, unpack(values, 1, #t.args))
-  end)
-  if not ok then fs:SetText(F.MISSING) end
+  if not pcall(hiddenTemplateText, fs, t, cur, maxV, pctFn, unit, ptype) then fs:SetText(F.MISSING) end
 end
 
-local function setValueText(fs, preset, cur, maxV, pctFn, text)
-  if preset == "custom" then return setTemplateText(fs, cur, maxV, pctFn, text) end
+local function hiddenValueText(fs, preset, cur, maxV, pctFn, unit, ptype)
+  local abbr = AbbreviateNumbers or same
+  local path = Model.HiddenPath(preset)
+  if path == "raw" then
+    if preset == "both" then fs:SetFormattedText("%s / %s", abbr(cur), abbr(maxV))
+    elseif preset == "max" then fs:SetText(abbr(maxV))
+    else fs:SetText(abbr(cur)) end
+  elseif path == "missing" and ptype == nil and UnitHealthMissing and C_StringUtil and C_StringUtil.TruncateWhenZero
+    and C_StringUtil.WrapString then
+    -- Missing health while the numbers are hidden: the game's own missing amount, empty while full, a minus
+    -- before it. Health only (no power type was passed): the game has no such number for power.
+    fs:SetText(C_StringUtil.WrapString(C_StringUtil.TruncateWhenZero(UnitHealthMissing(unit)), F.MINUS))
+  elseif path == "percent" then
+    local pct = pctFn(unit, ptype)
+    if preset == "curpct" then fs:SetFormattedText("%s  %.0f%%", abbr(cur), pct) else fs:SetFormattedText("%.0f%%", pct) end
+  else
+    fs:SetText("")
+  end
+end
+
+local function setValueText(fs, preset, cur, maxV, pctFn, text, unit, ptype)
+  if preset == "custom" then return setTemplateText(fs, cur, maxV, pctFn, text, unit, ptype) end
   if readable(cur, maxV) then
     fs:SetText(Model.ValueText(preset, cur, maxV))
     return
   end
-  local path = Model.HiddenPath(preset)
-  local ok = pcall(function()
-    local abbr = AbbreviateNumbers or function(v) return v end
-    if path == "raw" then
-      if preset == "both" then fs:SetFormattedText("%s / %s", abbr(cur), abbr(maxV)) else fs:SetText(abbr(cur)) end
-    elseif path == "percent" then
-      local pct = pctFn()
-      if preset == "curpct" then fs:SetFormattedText("%s  %.0f%%", abbr(cur), pct) else fs:SetFormattedText("%.0f%%", pct) end
-    else
-      fs:SetText("")
-    end
-  end)
-  if not ok then fs:SetText(F.MISSING) end
+  if not pcall(hiddenValueText, fs, preset, cur, maxV, pctFn, unit, ptype) then fs:SetText(F.MISSING) end
 end
 
 local function scaleTo100() return CurveConstants and CurveConstants.ScaleTo100 end
@@ -209,13 +241,14 @@ end
 function P:PaintPower(b, unit, ptype, cur, maxV)
   local r, g, bl = self:PowerBase(b.def, unit)
   if not r then r, g, bl = powerColor(unit) end
-  local points = powerPoints(b.def, r, g, bl)
+  local rule = frameRule(b, "powerRule", powerPoints, r, g, bl)
+  local points = rule.points
   if points then
     if readable(cur) and readable(maxV) then
       if maxV and maxV > 0 then r, g, bl = Model.EvalPoints(points, cur / maxV) end
     else
-      local cv = curvesFor(points)
-      local c = cv and curveColor(function(curve) return UnitPowerPercent(unit, ptype, false, curve) end, cv[1])
+      local cv = ruleCurves(rule)
+      local c = cv and curveColor(UnitPowerPercent, unit, ptype, false, cv[1])
       if c then
         b.power:SetStatusBarColor(c:GetRGB())
         return
@@ -223,6 +256,16 @@ function P:PaintPower(b, unit, ptype, cur, maxV)
     end
   end
   b.power:SetStatusBarColor(r, g, bl)
+end
+
+-- A hidden tapped flag picks between the tapped color and the bar's (color, dark: from a curve; else r, g, bl).
+local function paintTapped(b, tapped, color, dark, r, g, bl)
+  local d = TRAIL_DARK
+  local tr, tg, tb = unpack(b.hTappedRGB)
+  local c = C_CurveUtil.EvaluateColorFromBoolean(tapped, CreateColor(tr, tg, tb), color or CreateColor(r, g, bl))
+  b.health:SetStatusBarColor(c:GetRGB())
+  local t = C_CurveUtil.EvaluateColorFromBoolean(tapped, CreateColor(tr * d, tg * d, tb * d), dark or CreateColor(r * d, g * d, bl * d))
+  b.trail:SetStatusBarColor(t:GetRGB())
 end
 
 -- Paints the health bar and its trail: the base color, or the frame's color rule (health left, low health) at
@@ -241,25 +284,16 @@ function P:PaintHealth(b, cur, maxV)
     if readable(cur) and readable(maxV) then
       if maxV and maxV > 0 then r, g, bl = Model.EvalPoints(points, cur / maxV) end
     else
-      local cv = curvesFor(points)
+      local cv = ruleCurves(b.hRule)
       if cv then
-        local function pct(curve) return UnitHealthPercent(unit, false, curve) end
-        color, dark = curveColor(pct, cv[1]), curveColor(pct, cv[2])
+        color, dark = curveColor(UnitHealthPercent, unit, false, cv[1]), curveColor(UnitHealthPercent, unit, false, cv[2])
         if not (color and dark) then color, dark = nil, nil end
       end
     end
   end
+  -- The flag itself may be hidden: only its type is asked, never the value.
   local tapped = b.hTapped
-  if tapped ~= nil then
-    local tr, tg, tb = unpack(b.hTappedRGB)
-    local ok = pcall(function()
-      local c = C_CurveUtil.EvaluateColorFromBoolean(tapped, CreateColor(tr, tg, tb), color or CreateColor(r, g, bl))
-      b.health:SetStatusBarColor(c:GetRGB())
-      local t = C_CurveUtil.EvaluateColorFromBoolean(tapped, CreateColor(tr * d, tg * d, tb * d), dark or CreateColor(r * d, g * d, bl * d))
-      b.trail:SetStatusBarColor(t:GetRGB())
-    end)
-    if ok then return end
-  end
+  if type(tapped) ~= "nil" and pcall(paintTapped, b, tapped, color, dark, r, g, bl) then return end
   if color then
     b.health:SetStatusBarColor(color:GetRGB())
     b.trail:SetStatusBarColor(dark:GetRGB())
@@ -288,8 +322,17 @@ function P:SetName(b, name, surname)
   b.name:SetText(Model.NameText(format, name, surname))
 end
 
+-- After a setting or theme change: the frames' color rules are worked out again, and the curves and templates of
+-- rules no longer in use go (P:ClearCaches).
+function P:ClearColorCaches()
+  generation = generation + 1
+  curves = {}
+  templates = {}
+end
+
 U.Shared.isSecret = isSecret
 U.Shared.readable = readable
+U.Shared.frameRule = frameRule
 U.Shared.truthy = truthy
 U.Shared.GRAY = GRAY
 U.Shared.hexRGB = hexRGB

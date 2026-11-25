@@ -7,6 +7,7 @@
 local _, U = ...
 local Model, P = U.Model, U.Plugin
 local K = LibStub("Keystone-1.0")
+local CLASS_ICONS = U.Shared.CLASS_ICONS -- the round class icons (Frames.lua)
 
 local TILE_EDGE = "Interface\\Tooltips\\UI-Tooltip-Border"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -83,6 +84,7 @@ function P:TilesGeometry(b)
   return Model.TilesGeometry(self:Sizes(def), {
     small = kind == "small", portrait = p.portrait and b.portrait ~= nil,
     slots = self:SideSlots(b), side = self:Side(def), column = percent == "column",
+    columnWide = self:Opt(def, "columnText") ~= "percent",
   }), percent
 end
 
@@ -170,7 +172,7 @@ function P:LayoutTiles(b, p)
       b.cls:SetTexture(CLASS_SQUARES)
       b.clsSquare = true
     else
-      b.cls:SetTexture("Interface\\TargetingFrame\\UI-Classes-Circles")
+      b.cls:SetTexture(CLASS_ICONS)
       b.clsSquare = false
     end
     -- The other texture lays classes out differently: re-apply the class shown now.

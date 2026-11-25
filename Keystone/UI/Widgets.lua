@@ -103,8 +103,22 @@ function W.FitStyle(style, w, h)
   return fitted
 end
 
+-- The frame style a backdrop wears: its kind's, with a panel's own background and border (W.SetShell) in place of
+-- the player's Appearance choices.
+local shellUI = setmetatable({}, { __mode = "k" })
+local function frameStyle(o)
+  local shell = o._ksShell
+  if not (shell and (shell.background or shell.border)) then return Theme:FrameStyle(o._kind) end
+  local ui = shellUI[o] or {}
+  shellUI[o] = ui
+  local base = Theme:UI()
+  ui.panelBackground = shell.background or base.panelBackground
+  ui.panelBorder = shell.border or base.panelBorder
+  return Theme:FrameStyle(o._kind, nil, ui)
+end
+
 local function applyBackdrop(o)
-  o._ksStyle = W.FitStyle(Theme:FrameStyle(o._kind), o:GetWidth(), o:GetHeight())
+  o._ksStyle = W.FitStyle(frameStyle(o), o:GetWidth(), o:GetHeight())
   o:SetBackdrop(backdropFor(o, o._ksStyle))
   backdropColors(o)
 end
@@ -117,7 +131,7 @@ function W.Backdrop(f, bg, border, bgAlpha, kind)
     Theme:Style(f, applyBackdrop)
     f:HookScript("OnSizeChanged", function(self)
       local style = self._ksStyle
-      local fitted = W.FitStyle(Theme:FrameStyle(self._kind), self:GetWidth(), self:GetHeight())
+      local fitted = W.FitStyle(frameStyle(self), self:GetWidth(), self:GetHeight())
       if style and fitted.pixel ~= style.pixel then applyBackdrop(self) end
     end)
   else
@@ -179,6 +193,22 @@ function W.SetEmbedded(f, on)
   if f.art then Theme:Restyle(f.art) end
 end
 
+-- A panel's own shell (an element's look and its Advanced choices, UI/Elements.lua): shell = { frameless = true }
+-- draws no frame (the element brings its own look); background and border (LibSharedMedia names) replace the
+-- theme's and the player's Appearance choices for this panel, and show a frame even where it would be frameless.
+-- nil gives the panel back to the theme.
+function W.SetShell(f, shell)
+  if shell and not (shell.frameless or shell.background or shell.border) then shell = nil end
+  local old = f._ksShell
+  if old == nil and shell == nil then return end
+  if old and shell and old.frameless == shell.frameless and old.background == shell.background
+    and old.border == shell.border then return end
+  f._ksShell = shell and { frameless = shell.frameless and true or nil, background = shell.background, border = shell.border } or nil
+  Theme:Restyle(f)
+  if f.shadow then Theme:Restyle(f.shadow) end
+  if f.art then Theme:Restyle(f.art) end
+end
+
 -- Panel -------------------------------------------------------------------------------------------
 -- opts: name, title, width, height, strata, closable, movable, onMoved(frame), onClose, kind ("panel" | "toast"),
 --       bare (a frameless holder for an element with its own art, like the XP bar: no frame on textured themes)
@@ -211,12 +241,19 @@ function W.Panel(parent, opts)
   -- frame at all (dialog or tooltip art can't fit them, and the element brings its own); flat themes
   -- keep their 1 px frame.
   -- Embedded panels (W.SetEmbedded) sit inside another panel, which draws the frame.
+  -- A shell with its own background or border (W.SetShell) always shows them; a frameless shell draws nothing.
   local function frameless()
-    return f._ksEmbedded or (opts.bare and not Theme:FrameStyle(kind).pixel)
+    if f._ksEmbedded then return true end
+    local shell = f._ksShell
+    if shell and (shell.background or shell.border) then return false end
+    if shell and shell.frameless then return true end
+    return opts.bare and not Theme:FrameStyle(kind).pixel
   end
+  -- A frame too small for the layout's corners (Theme.LayoutFits) wears the theme's plain frame style instead.
   local function window()
     if f._nineBroken or opts.bare or f._ksEmbedded then return nil end
     local layout, geom = Theme:PanelLayout(kind, titled)
+    if geom and not Theme.LayoutFits(geom, f:GetWidth(), f:GetHeight()) then return nil end
     return geom, layout
   end
   -- Content insets: left, top (below any title bar for windows), right, bottom.
@@ -409,6 +446,15 @@ function W.Panel(parent, opts)
     b:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -edge, edge)
   end)
 
+  -- A size change across the size the layout needs (a menu given more rows, a panel sized after it was made)
+  -- switches between the layout and the plain frame: every part that asks window() is styled again.
+  f:HookScript("OnSizeChanged", function()
+    if (window() ~= nil) == (f._ksWindow ~= nil) then return end
+    local parts = { f, shadow, art, body }
+    if f.head then parts[#parts + 1] = f.head end
+    for _, part in ipairs(parts) do Theme:Restyle(part) end
+  end)
+
   function f:SetTitle(text) if self.title then self.title:SetText(text) end end
   return f
 end
@@ -436,6 +482,8 @@ local function nativeButton(parent, text, kind, onClick)
   b._native, b.kind, b.minWidth = true, kind or "default", 0
   b:SetHeight(22)
   function b:Refresh() end
+  -- The template's font is the game's own, which Keystone's font scale doesn't change: nothing to measure again.
+  function b:Remeasure() end
   function b:SetLabel(t)
     self:SetText(t or "")
     self.label = self:GetFontString()
@@ -507,9 +555,19 @@ function W.Button(parent, text, kind, onClick, keystoneOnly)
     end
   end
 
+  -- The width follows the label (SetLabel, and again on every restyle, since a new font or font scale changes
+  -- the label's width) unless the caller set one after the label (close button, a dropdown): that one is kept.
+  local rawSetHeight, rawSetSize, rawSetWidth = b.SetHeight, b.SetSize, b.SetWidth
+  function b:Remeasure()
+    if self.fixedWidth then return end
+    -- In a theme change the label's own restyle may not have run yet: measure it in the new font.
+    W.ApplyFont(self.label, self.label._role)
+    rawSetWidth(self, math_max(self.minWidth, self.label:GetStringWidth() + 20))
+  end
   function b:SetLabel(t)
     self.label:SetText(t or "")
-    self:SetWidth(math_max(self.minWidth, self.label:GetStringWidth() + 20))
+    self.fixedWidth = nil
+    self:Remeasure()
   end
 
   function b:SetSelected(on)
@@ -556,11 +614,12 @@ function W.Button(parent, text, kind, onClick, keystoneOnly)
   end)
   -- The height follows the theme's row metric unless the caller sets one (close button, small Reset, segment
   -- tabs): that height is kept through restyles.
-  local rawSetHeight, rawSetSize = b.SetHeight, b.SetSize
   function b:SetHeight(h) self.fixedHeight = h rawSetHeight(self, h) end
-  function b:SetSize(w, h) self.fixedHeight = h rawSetSize(self, w, h) end
+  function b:SetWidth(w) self.fixedWidth = w rawSetWidth(self, w) end
+  function b:SetSize(w, h) self.fixedWidth, self.fixedHeight = w, h rawSetSize(self, w, h) end
   Theme:Style(b, function(o)
     rawSetHeight(o, o.fixedHeight or Theme:M("row"))
+    o:Remeasure()
     o:Refresh()
   end)
   b:SetLabel(text)
@@ -849,6 +908,8 @@ function W.Segmented(parent, items, onSelect)
     o:SetHeight(h)
     local px = 2
     for _, b in ipairs(o.buttons) do
+      -- The buttons' own restyle may run after this one: their widths for the new font first.
+      b:Remeasure()
       b:SetHeight(h - 4)
       b:ClearAllPoints()
       b:SetPoint("LEFT", o, "LEFT", px, 0)
@@ -1008,6 +1069,8 @@ function W.Dropdown(parent, getItems, onSelect)
   arrow:SetDesaturated(true)
   Theme:Style(arrow, function(o) o:SetVertexColor(Theme:C("text2")) end)
   function d:SetLabel(t) self.label:SetText(t or "") end
+  -- A dropdown's width is its caller's, not its label's.
+  function d:Remeasure() end
   function d:SetValue(value)
     self.value = value
     for _, item in ipairs(getItems()) do
@@ -1040,6 +1103,26 @@ W.BAR_ART = {
 local BAR_ART_HEIGHT, BAR_END_INSET, BAR_RAIL = 17, 3, 0.2
 local DIVIDER_W, DIVIDER_H = 3, 10
 
+-- Looks (holder:SetLook): nil follows the theme (its "bar" frame style, or the Blizzard art when the theme asks for
+-- it); "blizzard" is the game's bar art whatever the theme (the theme's frame when the client lacks it); "bronze" is
+-- WoW: Forever's action-bar style drawn from color textures (edge rings from the outside in: a black line, two
+-- pixels of bronze, a one pixel bevel, light top and left, dark bottom and right, then the dark track; the fill sits
+-- inside, segment lines in bronze); "minimal" is the fill on a faint track, with no frame.
+W.BAR_LOOKS = { blizzard = true, bronze = true, minimal = true }
+W.BRONZE = {
+  outer = { 0, 0, 0 }, edge = { 0.66, 0.49, 0.28 }, light = { 0.93, 0.78, 0.5 }, dark = { 0.24, 0.16, 0.08 },
+  track = { 0.06, 0.05, 0.04, 0.95 }, pad = 4,
+}
+local BRONZE_RINGS = { { "outer", 0 }, { "edge", 1 }, { "light", 3 }, { "dark", 3, 1 }, { "track", 4 } }
+
+-- The mode a bar draws in for a look on this client: "blizzard", "bronze", "minimal" or "theme". Pure but for the
+-- client checks passed in: themeBlizzard (the theme's bars wear the art), hasArt (the client has it).
+function W.BarMode(look, themeBlizzard, hasArt)
+  if look == "bronze" or look == "minimal" then return look end
+  if (look == "blizzard" or (look == nil and themeBlizzard)) and hasArt then return "blizzard" end
+  return "theme"
+end
+
 function W.StatusBar(parent)
   local holder = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   W.Backdrop(holder, "surface0", "borderSubtle", nil, "bar")
@@ -1051,20 +1134,24 @@ function W.StatusBar(parent)
   bar:SetValue(0)
   local artBg = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
   artBg:SetAllPoints()
+  -- Bronze rings and the minimal look's track, made the first time a look needs them.
+  local rings, faint
   -- The frame art goes over the fill: on a child frame above the bar.
   local over = CreateFrame("Frame", nil, holder)
   over:SetAllPoints()
   local artFrame = over:CreateTexture(nil, "OVERLAY")
   artFrame:SetAllPoints()
   -- Segment dividers (holder:SetSegments): Blizzard's divider art in the Blizzard look; elsewhere an
-  -- "engraving" (dark line, light edge), subtle on the empty track and visible on colored fills.
+  -- "engraving" (dark line, light edge), subtle on the empty track and visible on colored fills; bronze in Bronze.
   holder.segments = 0
+  holder.mode = "theme"
   local artDividers, lines = {}, {}
   local function layoutDividers()
     local w, h = holder:GetWidth(), holder:GetHeight()
     if not w or w <= 0 or not h or h <= 0 then return end
     local n = holder.segments or 0
-    local blizzard = holder.blizzardOn and hasAtlas(W.BAR_ART.divider)
+    local blizzard = holder.mode == "blizzard" and hasAtlas(W.BAR_ART.divider)
+    local bronze = holder.mode == "bronze"
     local scale = h / BAR_ART_HEIGHT
     for i = 1, math.max(n - 1, #artDividers, #lines) do
       local on = i < n
@@ -1083,11 +1170,17 @@ function W.StatusBar(parent)
       local l = lines[i]
       if not blizzard and on and not l then
         l = { dark = over:CreateTexture(nil, "OVERLAY"), light = over:CreateTexture(nil, "OVERLAY") }
-        l.dark:SetColorTexture(0, 0, 0, 0.55)
-        l.light:SetColorTexture(1, 1, 1, 0.12)
         lines[i] = l
       end
       if l then
+        if bronze then
+          local B = W.BRONZE
+          l.dark:SetColorTexture(B.dark[1], B.dark[2], B.dark[3], 1)
+          l.light:SetColorTexture(B.edge[1], B.edge[2], B.edge[3], 0.9)
+        else
+          l.dark:SetColorTexture(0, 0, 0, 0.55)
+          l.light:SetColorTexture(1, 1, 1, 0.12)
+        end
         local x = bar:GetWidth() * i / math.max(n, 1)
         for k, tex in pairs({ l.dark, l.light }) do
           tex:SetShown(not blizzard and on)
@@ -1101,7 +1194,7 @@ function W.StatusBar(parent)
   end
   -- Places the fill for the bar's current size (Blizzard look: inside the track, between the rails).
   local function layoutArt()
-    if holder.blizzardOn then
+    if holder.mode == "blizzard" then
       local w, h = holder:GetWidth(), holder:GetHeight()
       if w and w > 0 and h and h > 0 then
         local rail = math.floor(h * BAR_RAIL + 0.5)
@@ -1141,42 +1234,95 @@ function W.StatusBar(parent)
   anchorToFill()
   holder.bar, holder.spark = bar, spark
 
-  -- True when bars wear Blizzard's art now (theme asks for it and the client has it).
-  function holder:BlizzardLook()
-    return Theme:FrameStyle("bar").look == "blizzard" and hasAtlas(W.BAR_ART.frame) and hasAtlas(W.BAR_ART.background)
+  -- The look in effect on this client (W.BarMode).
+  function holder:LookMode()
+    return W.BarMode(self.look, Theme:FrameStyle("bar").look == "blizzard",
+      hasAtlas(W.BAR_ART.frame) and hasAtlas(W.BAR_ART.background))
+  end
+  -- True when the bar wears Blizzard's art now (its look or the theme asks for it, and the client has it).
+  function holder:BlizzardLook() return self:LookMode() == "blizzard" end
+
+  -- The fill's texture: the bar's own choice (Advanced), else the solid fill in Blizzard's art, else the theme's.
+  local function fillTexture(o, mode)
+    local chosen = o.texture and Media:Fetch("statusbar", o.texture)
+    if chosen then return chosen end
+    if mode == "blizzard" then return WHITE end
+    return Theme:Texture("statusbar")
   end
 
-  -- Runs after the backdrop's own style (same object, registered later).
-  Theme:Style(holder, function(o)
-    local blizzard = o:BlizzardLook()
-    o.blizzardOn = blizzard
-    o._ksNoBackdrop = blizzard
+  local function placeRings()
+    if not rings then
+      rings = {}
+      for i = 1, #BRONZE_RINGS do rings[i] = holder:CreateTexture(nil, "BACKGROUND", nil, i - 8) end
+    end
+    local B = W.BRONZE
+    for i, ring in ipairs(BRONZE_RINGS) do
+      local t, inset, shift = rings[i], ring[2], ring[3] or 0
+      local c = B[ring[1]]
+      t:ClearAllPoints()
+      t:SetPoint("TOPLEFT", holder, "TOPLEFT", inset + shift, -(inset + shift))
+      t:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -inset, inset)
+      t:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
+    end
+  end
+
+  -- Runs after the backdrop's own style (same object, registered later), and again on SetLook.
+  local function restyle(o)
+    local mode = o:LookMode()
+    o.mode = mode
+    o.blizzardOn = mode == "blizzard"
+    o._ksNoBackdrop = mode ~= "theme"
     if o._ksStyle then backdropColors(o) end
-    artBg:SetShown(blizzard)
-    artFrame:SetShown(blizzard)
-    gloss:SetShown(not blizzard)
+    artBg:SetShown(mode == "blizzard")
+    artFrame:SetShown(mode == "blizzard")
+    if mode == "bronze" then placeRings() end
+    for _, t in ipairs(rings or {}) do t:SetShown(mode == "bronze") end
+    if mode == "minimal" and not faint then
+      faint = holder:CreateTexture(nil, "BACKGROUND", nil, -8)
+      faint:SetAllPoints()
+    end
+    if faint then
+      faint:SetShown(mode == "minimal")
+      faint:SetColorTexture(Theme:C("surface0", 0.5))
+    end
     bar:ClearAllPoints()
-    if blizzard then
+    if mode == "blizzard" then
       artBg:SetAtlas(W.BAR_ART.background)
       artFrame:SetAtlas(W.BAR_ART.frame)
       over:SetFrameLevel(bar:GetFrameLevel() + 2)
       bar:SetPoint("TOPLEFT", BAR_END_INSET, 0)
       bar:SetPoint("BOTTOMRIGHT", -BAR_END_INSET, 0)
-      bar:SetStatusBarTexture(WHITE)
-      layoutArt()
+    elseif mode == "bronze" then
+      local pad = W.BRONZE.pad
+      over:SetFrameLevel(bar:GetFrameLevel() + 2)
+      bar:SetPoint("TOPLEFT", pad, -pad)
+      bar:SetPoint("BOTTOMRIGHT", -pad, pad)
+    elseif mode == "minimal" then
+      bar:SetAllPoints()
     else
       local i = Theme:FrameInset("bar") -- inside the bar frame's border (1 px for flat themes)
       bar:SetPoint("TOPLEFT", i, -i)
       bar:SetPoint("BOTTOMRIGHT", -i, i)
-      bar:SetStatusBarTexture(Theme:Texture("statusbar"))
-      layoutDividers()
     end
+    bar:SetStatusBarTexture(fillTexture(o, mode))
+    layoutArt()
     anchorToFill()
     local hasFill = bar:GetStatusBarTexture() ~= nil
-    gloss:SetShown(not blizzard and hasFill)
+    gloss:SetShown(hasFill and (mode == "theme" or mode == "bronze"))
     spark:SetShown(hasFill)
     if o.colorToken then bar:SetStatusBarColor(Theme:C(o.colorToken)) elseif o.color then bar:SetStatusBarColor(unpack(o.color)) end
-  end)
+  end
+  Theme:Style(holder, restyle)
+
+  -- look: nil (the theme's), "blizzard", "bronze" or "minimal"; texture: a status bar texture's LibSharedMedia name
+  -- for the fill (nil: the look's or the theme's).
+  function holder:SetLook(look, texture)
+    look = W.BAR_LOOKS[look] and look or nil
+    if texture == "" then texture = nil end
+    if self.look == look and self.texture == texture then return end
+    self.look, self.texture = look, texture
+    restyle(self)
+  end
   holder.colorToken = "accent"
   function holder:SetColorToken(token) self.colorToken, self.color = token, nil bar:SetStatusBarColor(Theme:C(token)) end
   function holder:SetColor(r, g, b) self.colorToken, self.color = nil, { r, g, b } bar:SetStatusBarColor(r, g, b) end

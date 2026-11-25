@@ -2,7 +2,9 @@
 -- the ideas of ForeverPlus's info bar: hearthstone, zone, coordinates, gold across characters, free bag
 -- slots, durability, ammunition, currencies, XP/h and time to level, latency, frame rate, volume and the
 -- clock, each with a tooltip and a click. Keystone's own: full width at the top or bottom edge, two groups
--- (left and right of "|" in the order), and the XP bar shown inside it when the XP Bar plugin is on.
+-- (left and right of "|" in the order), the XP bar shown inside it when the XP Bar plugin is on, and two element
+-- looks (ARCHITECTURE §9.1), picked in the mover's style popover: Match theme (the theme's background with an
+-- edge line, or a frame when floating) and Minimal (no background, no edge line).
 --
 -- Clicks that open the client's own windows (world map, stopwatch, calendar) or use the hearthstone go
 -- through secure buttons laid over the cells from outside the bar, out of combat only, so nothing of the
@@ -51,8 +53,14 @@ local function needsStatusColors(ctx)
   return ctx ~= nil and not ctx:Get("statusColors"), "turn on Status colors first"
 end
 
+-- The XP bar section has nothing to carry while the XP Bar plugin is off.
+local function noXPBar()
+  return not K:IsActive("xp.bar"), "turn on the XP Bar plugin first"
+end
+
 -- Between the groups at full width the XP bar takes the space left over, so its width setting has no say.
 local function fillsBetween(ctx)
+  if noXPBar() then return noXPBar() end
   return ctx ~= nil and ctx:Get("xpPlace") == "fill" and ctx:Get("fullWidth"),
     "used at the start or end, or when the bar isn't full width"
 end
@@ -69,12 +77,13 @@ P.options = {
   { key = "icons", type = "toggle", label = "Icons", default = true },
   { key = "labels", type = "toggle", label = "Labels", default = false, hint = "short names before the values" },
   { key = "statusColors", type = "toggle", label = "Status colors", default = true, hint = "green, yellow and red for latency, durability, ammo and the hearthstone" },
-  K.Options.BackgroundOpacity(),
+  K.Options.BackgroundOpacity({ disabled = function() return P.look == "minimal", "Minimal has no background" end }),
 
   K.Options.Header("Content"),
   { key = "order", type = "text", label = "Order", default = DEFAULT_ORDER, width = 460,
     validate = function(v) return Pack.ValidOrder(v, KNOWN) end,
-    hint = "items before | sit on the left, after it on the right" },
+    hint = "these names, commas between: " .. table.concat(KNOWN, ", ")
+      .. "; those before | sit on the left, after it on the right; names left out go at the end" },
   { type = "group", label = "Shows", children = K.Options.ItemToggles(ITEMS, "show_", itemOn) },
   { key = "clock", type = "select", label = "Clock", default = "local",
     values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } }, requires = "show_time" },
@@ -88,10 +97,11 @@ P.options = {
     requires = "show_ammo", disabled = needsStatusColors },
 
   K.Options.Header("XP bar"),
-  { key = "showXP", type = "toggle", label = "Show the XP bar here", default = true, hint = "when the XP Bar plugin is on" },
-  { key = "xpPlace", type = "select", label = "Place", default = "fill",
+  { key = "showXP", type = "toggle", label = "XP bar in the status bar", default = true,
+    hint = "the XP Bar plugin's bar, in a slot of this one", disabled = noXPBar },
+  { key = "xpPlace", type = "select", label = "XP bar place", default = "fill",
     values = { { value = "fill", text = "Between the groups" }, { value = "start", text = "At the start" }, { value = "end", text = "At the end" } },
-    requires = "showXP" },
+    requires = "showXP", disabled = noXPBar },
   { key = "xpWidth", type = "range", label = "Width", min = 120, max = 900, step = 10, default = 360,
     requires = "showXP", disabled = fillsBetween },
 
@@ -381,9 +391,10 @@ end
 GET.honor = currencyGet(CURRENCY.honor)
 GET.favor = currencyGet(CURRENCY.favor)
 
+-- Asked only while something provides xp.display: the proxy would log every call made without a provider.
 function P:XPSnapshot()
-  local xp = self.ctx:UseRaw("xp.display")
-  return xp and type(xp.Snapshot) == "function" and xp.Snapshot() or nil
+  local ctx = self.ctx
+  return ctx:Has("xp.display") and ctx:Use("xp.display"):Snapshot() or nil
 end
 
 function GET.xpRate(self)
@@ -661,14 +672,27 @@ function P:Click(cell, button)
 end
 
 -- Look --------------------------------------------------------------------------------------------------------
+-- The element looks the host's style popover offers after Match theme, and the bar's few real options there.
+local LOOKS = { { key = "minimal", label = "Minimal", hint = "the readings alone: no background, no edge line" } }
+local QUICK = { "fullWidth", "height", "fontSize", "icons", "labels", "bgAlpha", "showXP" }
+
+-- Called by the host with the look in use (nil: Match theme) and the element's Advanced choices.
+function P:SetElementLook(look, advanced)
+  self.look, self.advanced = look, advanced or {}
+  self:ApplyLook()
+end
+
 function P:ApplyLook()
   if not self.frame then return end
   local ctx = self.ctx
   local W = ctx:UI()
   W.SetFill(self.bg, "surface1", ctx:Get("bgAlpha"))
-  local path, _, flags = ctx:Theme():Font("body")
-  local size = ctx:Get("fontSize")
+  self.bg:SetShown(self.look ~= "minimal")
   local Theme = ctx:Theme()
+  local path, _, flags = Theme:Font("body")
+  local own = self.advanced and self.advanced.font and K:FontPath(self.advanced.font)
+  if own then path = own end
+  local size = ctx:Get("fontSize")
   for _, cell in pairs(self.cells) do
     Theme:SetFont(cell.text, path, size, flags)
     Theme:SetFont(cell.label, path, size, flags)
@@ -677,12 +701,14 @@ function P:ApplyLook()
   self:UpdateCells(true)
 end
 
--- Full width: one line on the inner edge; floating: a frame all round.
+-- Full width: one line on the inner edge; floating: a frame all round; Minimal: none.
 function P:ApplyEdges()
   local full = self.ctx:Get("fullWidth")
   local edge = self.ctx:Get("edge")
+  local minimal = self.look == "minimal"
   for side, t in pairs(self.edges) do
-    if full then t:SetShown(side == (edge == "TOP" and "BOTTOM" or "TOP")) else t:SetShown(true) end
+    if minimal then t:Hide()
+    elseif full then t:SetShown(side == (edge == "TOP" and "BOTTOM" or "TOP")) else t:SetShown(true) end
   end
 end
 
@@ -806,17 +832,17 @@ function P:Relayout()
 end
 
 -- The XP bar inside the status bar --------------------------------------------------------------------------
+-- The provider itself, not the proxy: SyncXP tells by identity when another one took over. Every method used here
+-- is in the xp.display contract, which ctx:Provide checks.
 function P:XPImpl()
   if not self.ctx:Get("showXP") then return nil end
-  local xp = self.ctx:UseRaw("xp.display")
-  if xp and type(xp.Embed) == "function" and type(xp.Release) == "function" then return xp end
-  return nil
+  return self.ctx:UseRaw("xp.display")
 end
 
 function P:SyncXP()
   if not self.frame then return end
   local xp = self:XPImpl()
-  local want = xp and (type(xp.Visible) ~= "function" or xp.Visible())
+  local want = xp and xp.Visible()
   if want and self.xpEmbedded ~= xp then
     if self.xpEmbedded then self.xpEmbedded.Release() end
     self.xpEmbedded = xp
@@ -928,7 +954,7 @@ function P:ApplySpan(ctx)
   ctx:SetPanelSpan("status.bar", ctx:Get("fullWidth") and ctx:Get("edge") or nil)
   self:ApplyEdges()
   self:Relayout()
-  if self.xpEmbedded and type(self.xpEmbedded.Placed) == "function" then self.xpEmbedded.Placed() end
+  if self.xpEmbedded then self.xpEmbedded.Placed() end
 end
 
 -- Lifecycle -------------------------------------------------------------------------------------------------------
@@ -946,8 +972,11 @@ function P:OnEnable(ctx)
     build = function(f) P:Build(f, ctx) end,
     onResize = function() P:Relayout() end,
     onSpanEdge = function(edge) ctx:Set("edge", edge) end,
+    -- The host draws the look on enable, on every change and theme change; its style popover (click the bar in
+    -- /ks move) offers the looks and quick options.
+    looks = LOOKS, quick = QUICK, advanced = { "font" },
+    applyLook = function(_, look, advanced) P:SetElementLook(look, advanced) end,
   })
-  ctx:Themed(nil, function() P:ApplyLook() end)
   self:ApplySpan(ctx)
   ctx:ApplyPanelVisibility("status.bar")
 
@@ -959,9 +988,10 @@ function P:OnEnable(ctx)
     P:SyncXP()
     P:PlaceSecure()
   end)
-  -- Coordinates change faster than the clock.
+  -- Coordinates change faster than the clock. Only while their cell can be seen: it is hidden when turned off,
+  -- empty or left out of a narrow row, and not visible while the bar is hidden (OnShow catches up).
   ctx:Ticker(0.25, function()
-    if ctx:Get("show_coords") and P.cells and P.cells.coords.on then
+    if P.cells and P.cells.coords:IsVisible() then
       local text = GET.coords()
       if text then
         P.cells.coords.text:SetText(text)

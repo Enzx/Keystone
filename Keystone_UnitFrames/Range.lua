@@ -32,15 +32,18 @@ local function spellInRange(name, unit)
   return nil
 end
 
-local function inRange(unit)
-  local c = { self = truthy(UnitIsUnit(unit, "player")) }
+-- c: the frame's own table for what the check saw (Model.InRange's), filled again on every poll.
+local function inRange(unit, c)
+  c.self = truthy(UnitIsUnit(unit, "player"))
+  c.group, c.range, c.count, c.near = false, nil, nil, nil
   if c.self then return true end
   c.group = truthy(UnitIsUnit(unit, "pet")) or truthy(UnitInParty(unit)) or truthy(UnitInRaid(unit))
   if c.group then
     c.range = UnitInRange(unit)
   else
     local names = rangeSpells(truthy(UnitCanAttack("player", unit)))
-    c.spells, c.count = {}, #names
+    c.spells = c.spells or {}
+    c.count = #names
     local any = false
     for i, name in ipairs(names) do
       local v = spellInRange(name, unit)
@@ -62,8 +65,18 @@ local function shown(v)
   return tostring(v)
 end
 
-function P:TraceRange(b, c, r, how)
-  if b.unit ~= "target" then return end
+local RANGE_TRACE_MAX = 40
+
+-- out: the out of range opacity; failed: why a hidden answer couldn't go to the alpha (nil when it went).
+function P:TraceRange(b, c, r, out, failed)
+  -- The text is built only while lines are still being recorded.
+  if b.unit ~= "target" or (self.rangeLines or 0) >= RANGE_TRACE_MAX then return end
+  local how
+  if isSecret(r) then
+    how = failed and ("alpha from hidden answer failed: " .. tostring(failed)) or "alpha from hidden answer"
+  else
+    how = "alpha " .. tostring(r and 1 or out)
+  end
   local parts = { "range target:" }
   if c then
     if c.group then parts[#parts + 1] = "group=" .. shown(c.range) end
@@ -78,7 +91,7 @@ function P:TraceRange(b, c, r, how)
   if line == self.lastRangeLine then return end
   self.lastRangeLine = line
   self.rangeLines = (self.rangeLines or 0) + 1
-  if self.rangeLines <= 40 then self.ctx:Log("INFO", line) end
+  self.ctx:Log("INFO", line)
 end
 
 function P:UpdateRange(b)
@@ -88,20 +101,20 @@ function P:UpdateRange(b)
     b:SetAlpha(1)
     return
   end
-  local r, c = inRange(b.unit)
+  b.rangeSeen = b.rangeSeen or {}
+  local r, c = inRange(b.unit, b.rangeSeen)
   local out = self.ctx:Get("rangeAlpha")
-  local how
+  local failed
   if isSecret(r) then
     local ok, err = pcall(b.SetAlphaFromBoolean, b, r, 1, out)
-    if ok then how = "alpha from hidden answer" else
+    if not ok then
       b:SetAlpha(1)
-      how = "alpha from hidden answer failed: " .. tostring(err)
+      failed = tostring(err)
     end
   else
     b:SetAlpha(r and 1 or out)
-    how = "alpha " .. tostring(r and 1 or out)
   end
-  self:TraceRange(b, c, r, how)
+  self:TraceRange(b, c, r, out, failed)
 end
 
 U.Shared.spellNames = spellNames

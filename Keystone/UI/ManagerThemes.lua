@@ -6,8 +6,9 @@ local Util, Theme, W, Feedback =
 
 -- Theme gallery cards ----------------------------------------------------------------------------------
 -- Each card draws its theme as it ships (frame, art, title font and colors, a button and a bar), at full
--- size and scaled down so border art keeps its proportions. Cards are built once: theme definitions don't
--- change at runtime; only the selection ring follows the current theme.
+-- size and scaled down so border art keeps its proportions. Each card is built once: a theme's definition
+-- doesn't change at runtime; only the selection ring follows the current theme. Themes registered later get
+-- their card when the gallery next refreshes.
 local CARD_W, CARD_H, CARD_GAP, CARD_COLS = 196, 132, 12, 3
 local PREVIEW_SCALE = 0.62
 
@@ -191,32 +192,53 @@ function Manager:ThemeCard(parent, name, onPick)
   return c
 end
 
+-- Switches the theme with an Undo toast (the gallery and the first-run prompt). Returns false when it is the one in use.
+function Manager:PickTheme(name)
+  local before = Theme:Name()
+  if name == before then return false end
+  Theme:SetUI("theme", name)
+  local sub
+  if Theme:ControlsWanted() ~= Theme:Controls() then
+    sub = "Its " .. (Theme:ControlsWanted() == "blizzard" and "Blizzard" or "Keystone") .. " controls appear after a reload"
+  end
+  Feedback:Toast({ text = "Theme: " .. name, sub = sub, kind = "success", action = { label = "Undo", fn = function()
+    Theme:SetUI("theme", before)
+    Manager:Refresh()
+  end } })
+  Manager:Refresh()
+  return true
+end
+
 function Manager:ThemeGallery(parent)
   local g = CreateFrame("Frame", nil, parent)
   g.cards = {}
-  local function pick(name)
-    local before = Theme:Name()
-    if name == before then return end
-    Theme:SetUI("theme", name)
-    local sub
-    if Theme:ControlsWanted() ~= Theme:Controls() then
-      sub = "Its " .. (Theme:ControlsWanted() == "blizzard" and "Blizzard" or "Keystone") .. " controls appear after a reload"
+  local function pick(name) Manager:PickTheme(name) end
+  -- One card per theme, made the first time the theme is in the list (a plugin may register one after the
+  -- gallery was built) and kept; the cards are placed in gallery order again whenever the list changed.
+  local byName, shown = {}, {}
+  local function sync()
+    local names = Theme:Gallery()
+    local same = #names == #shown
+    for i = 1, #names do if names[i] ~= shown[i] then same = false end end
+    if same then return end
+    for _, card in pairs(byName) do card:Hide() end
+    wipe(g.cards)
+    for i, name in ipairs(names) do
+      local card = byName[name] or Manager:ThemeCard(g, name, pick)
+      byName[name] = card
+      local col, row = (i - 1) % CARD_COLS, math.floor((i - 1) / CARD_COLS)
+      card:ClearAllPoints()
+      card:SetPoint("TOPLEFT", col * (CARD_W + CARD_GAP), -row * (CARD_H + CARD_GAP))
+      card:Show()
+      g.cards[#g.cards + 1] = card
     end
-    Feedback:Toast({ text = "Theme: " .. name, sub = sub, kind = "success", action = { label = "Undo", fn = function()
-      Theme:SetUI("theme", before)
-      Manager:Refresh()
-    end } })
-    Manager:Refresh()
+    shown = names
+    local rows = math.ceil(#g.cards / CARD_COLS)
+    g:SetSize(CARD_COLS * CARD_W + (CARD_COLS - 1) * CARD_GAP, rows * CARD_H + math.max(0, rows - 1) * CARD_GAP)
   end
-  for i, name in ipairs(Theme:Gallery()) do
-    local card = self:ThemeCard(g, name, pick)
-    local col, row = (i - 1) % CARD_COLS, math.floor((i - 1) / CARD_COLS)
-    card:SetPoint("TOPLEFT", col * (CARD_W + CARD_GAP), -row * (CARD_H + CARD_GAP))
-    g.cards[#g.cards + 1] = card
-  end
-  local rows = math.ceil(#g.cards / CARD_COLS)
-  g:SetSize(CARD_COLS * CARD_W + (CARD_COLS - 1) * CARD_GAP, rows * CARD_H + math.max(0, rows - 1) * CARD_GAP)
+  sync()
   function g:Refresh()
+    sync()
     local current = Theme:Name()
     for _, card in ipairs(self.cards) do card:SetSelected(card.themeName == current) end
   end

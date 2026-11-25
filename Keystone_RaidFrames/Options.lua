@@ -1,0 +1,188 @@
+-- Keystone raid frames: the plugin object, and the options with the role preset, their dependencies and what each
+-- one's change refreshes.
+local _, R = ...
+local Model = R.Model
+local K = LibStub("Keystone-1.0")
+local P = K:NewPlugin("raid.frames")
+P.title = "Raid Frames"
+R.Plugin = P
+R.Shared = {} -- helpers more than one of the plugin's files uses
+
+-- The role preset ----------------------------------------------------------------------------------------------
+-- "Set up for" changes defaults, not choices: the settings below inherit from it while the player hasn't set them,
+-- and once set they keep the player's value (the host stores only what differs from the inherited value; Reset
+-- hands a setting back to the preset). The exact sizes under Advanced inherit from Cell size the same way.
+-- P.ctx is set from OnInitialize on; before that (the page of a plugin never enabled) the plain default applies.
+local function fromRole(key)
+  return function()
+    local ctx = P.ctx
+    if not ctx then return nil end
+    return Model.RoleDefault(ctx:Get("setupFor"), key)
+  end
+end
+
+local function fromSize(field)
+  return function()
+    local ctx = P.ctx
+    if not ctx then return nil end
+    return Model.Size(ctx:Get("size"))[field]
+  end
+end
+
+local FROM_ROLE = "from Set up for"
+local FROM_SIZE = "from Cell size"
+
+-- The icons a cell can show, for the Indicators section: each a toggle (keys iconRole, iconLeader, iconMarker,
+-- iconReady) and its place on the cell, picked on the 3x3 grid (placeRole, placeLeader, placeMarker, placeReady).
+-- Icons at one place line up side by side (Model.PlaceIcons).
+local ICONS = {
+  { id = "Role", label = "Role", hint = "tank, healer or damage", place = "tl", placeLabel = "Role place" },
+  { id = "Leader", label = "Leader and assist", hint = "the crown of the raid leader and the assistants' mark",
+    place = "tl", placeLabel = "Leader and assist place" },
+  { id = "Marker", label = "Raid marker", hint = "skull, cross and the others", place = "tr",
+    placeLabel = "Raid marker place" },
+  { id = "Ready", label = "Ready check", hint = "a check mark, a cross or a question mark while a ready check runs",
+    place = "middle", placeLabel = "Ready check place", middle = true },
+}
+local function iconToggles()
+  local list = {}
+  for _, item in ipairs(ICONS) do
+    local toggle = K.Options.ItemToggles({ item }, "icon", function() return true end, { refresh = "places" })[1]
+    toggle.hint = item.hint
+    list[#list + 1] = toggle
+    list[#list + 1] = { key = "place" .. item.id, type = "select", widget = "spots", label = item.placeLabel,
+      default = item.place, values = item.middle and Model.SPOTS_MIDDLE or Model.SPOTS,
+      hint = item.middle and "on the cell; the middle is over the name" or "on the cell; icons at one place line up",
+      requires = "icon" .. item.id, refresh = "places" }
+  end
+  return list
+end
+
+-- Every panel the raid frames can have, for Reset position: the one for the raid, and one per group and the pets'.
+local PANEL_IDS = { Model.PANEL }
+for _, key in ipairs(Model.HeaderKeys(true)) do PANEL_IDS[#PANEL_IDS + 1] = Model.GroupPanel(key) end
+PANEL_IDS[#PANEL_IDS + 1] = { hint = "the raid's panel, or each group's" }
+
+-- Sections follow the design language: Look, Content, the raid frames' own (Layout, Highlights, Indicators),
+-- Visibility, Advanced. Look holds the six controls a new player needs first; Content what most players turn on
+-- or off.
+--
+-- refresh (read by P:OnSettingChanged, RaidFrames.lua; the host ignores it) says what a change redoes:
+--   "layout"      sizes, grouping, panels and places: the headers and the aura icons' places (out of combat), and
+--                 every cell
+--   "pets"        the pets' events, then as "layout"
+--   "places"      where the icons and the aura icons go on each cell (the aura icons out of combat), every cell
+--   "power"       the power bar's events, then every cell
+--   "visibility"  the panels' visibility rules and idle fade
+--   "blizzard"    hiding or giving back Blizzard's raid frames (out of combat)
+--   unset         every cell's look and contents (the aura icons' filters, the swipe), and the test raid
+P.options = {
+  K.Options.Header("Look"),
+  { key = "setupFor", type = "select", label = "Set up for", default = "damage", values = Model.ROLES,
+    hint = "picks the cell size, power bars, centre debuff and your buffs that suit the role; what you set yourself stays as you set it",
+    refresh = "layout" },
+  { key = "look", type = "select", label = "Look", default = "theme", values = Model.LOOKS,
+    hint = "Match theme: the theme's bars and edge; Blizzard: the game's bars; Bronze: a bronze edge; Minimal: no edge" },
+  { key = "size", type = "select", label = "Cell size", default = "small", values = Model.SIZES,
+    inherit = fromRole("size"), inheritLabel = FROM_ROLE,
+    hint = "the size in a raid of up to 10; bigger raids get smaller cells", refresh = "layout" },
+  { key = "healthColor", type = "select", label = "Health color", default = "class",
+    values = { { value = "class", text = "Class color" }, { value = "theme", text = "Theme color" }, { value = "custom", text = "Custom" } },
+    hint = "Custom: the color under Advanced" },
+  { key = "testSize", type = "select", label = "Test raid size", default = 10, values = Model.TEST_SIZES,
+    hint = "members in the test raid" },
+  { key = "test", type = "execute", label = "Test raid", buttonText = "Test raid",
+    hint = "a made-up raid until the settings window and the mover are both closed, or combat starts; press again to end it sooner",
+    func = function() P:ToggleTestRaid() end },
+
+  K.Options.Header("Content"),
+  { key = "heals", type = "toggle", label = "Incoming heals and shields", default = true,
+    hint = "heals being cast on a member after its health, yours brighter; shields as a pale segment" },
+  { key = "power", type = "select", label = "Power bar", default = "off", values = Model.POWER_MODES,
+    inherit = fromRole("power"), inheritLabel = FROM_ROLE,
+    hint = "a thin bar under the health; healers only: members whose role is healer", refresh = "power" },
+  { key = "healthText", type = "select", label = "Health text", default = "off", values = Model.HEALTH_TEXTS,
+    hint = "under the name; missing is empty while the member is at full health" },
+  { key = "centre", type = "select", label = "Centre debuff", default = "off", values = Model.CENTRE_MODES,
+    inherit = fromRole("centre"), inheritLabel = FROM_ROLE,
+    hint = "one debuff's icon in the middle of the cell, drawn by the game, in combat too" },
+  { key = "buffs", type = "toggle", label = "Your buffs", default = false,
+    inherit = fromRole("buffs"), inheritLabel = FROM_ROLE,
+    hint = "small icons of your buffs on the member; the game can't tell heals over time apart, so this shows every buff you cast, Fortitude too",
+    refresh = "places" },
+
+  K.Options.Header("Layout"),
+  { key = "groupBy", type = "select", label = "Grouped by", default = "group", values = Model.GROUP_BY,
+    hint = "role: tanks, then healers, then damage; role and class fill the groups five at a time", refresh = "layout" },
+  { key = "direction", type = "select", label = "Groups", default = "columns",
+    values = { { value = "columns", text = "Side by side" }, { value = "rows", text = "Stacked" } },
+    hint = "side by side: each group a column; stacked: each group a row", refresh = "layout" },
+  { key = "spacing", type = "range", label = "Spacing", min = 0, max = 10, step = 1, default = 2,
+    hint = "pixels between cells; groups get a little more", refresh = "layout" },
+  { key = "pets", type = "toggle", label = "Pets", default = false,
+    hint = "hunters' and warlocks' pets after the last group, up to " .. Model.PET_MAX, refresh = "pets" },
+  { key = "showInParty", type = "toggle", label = "Show in a party", default = false,
+    hint = "you and your party as group 1 when you're not in a raid", refresh = "layout" },
+  { key = "adapt", type = "toggle", label = "Smaller cells in big raids", default = true,
+    hint = "above 10 members cells get smaller, above 25 smaller again", refresh = "layout" },
+
+  K.Options.Header("Highlights"),
+  { key = "dispel", type = "select", label = "Debuff highlight", default = "mine",
+    values = { { value = "mine", text = "Ones you can remove" }, { value = "any", text = "Any magic, curse, disease or poison" },
+               { value = "off", text = "Off" } },
+    hint = "the cell's edge in the debuff's color: magic blue, curse purple, disease brown, poison green" },
+  { key = "hlAggro", type = "toggle", label = "Aggro", default = true, hint = "a red edge on members enemies are attacking" },
+  { key = "hlTarget", type = "toggle", label = "Your target", default = true, hint = "a light edge on the member you target" },
+  { key = "hlMouse", type = "toggle", label = "Light under the mouse", default = true,
+    hint = "the cell the mouse is on is lit from its top, fading out towards its bottom" },
+  { key = "hoverStrength", type = "range", label = "Light strength (%)", min = 5, max = 100, step = 5,
+    default = Model.HOVER_STRENGTH, hint = "how bright the light is at the cell's top; 100 is the full color",
+    requires = "hlMouse" },
+  { key = "hoverColor", type = "color", label = "Light color", default = "FFFFFF",
+    hint = "the light is added to what is under it: a bright color shows best, black not at all",
+    requires = "hlMouse" },
+
+  K.Options.Header("Indicators"),
+  { type = "group", label = "Icons", children = iconToggles() },
+  { key = "buffPlace", type = "select", widget = "spots", label = "Your buffs place", default = "br", values = Model.SPOTS,
+    hint = "on the cell, in a line from there; the middle is the centre debuff's", refresh = "places",
+    requires = "buffs" },
+
+  K.Options.Header("Visibility"),
+  { key = "hideBlizzard", type = "toggle", label = "Hide Blizzard's raid frames", default = true,
+    hint = "they come back when this is off; the raid tools on the left stay", refresh = "blizzard" },
+  { key = "rangeFade", type = "toggle", label = "Fade out of range", default = true,
+    hint = "members further than about 40 yards fade" },
+  K.Options.Tooltip(),
+  K.Options.Visibility("show", { refresh = "visibility" }),
+  K.Options.IdleOpacity({ refresh = "visibility" }),
+  K.Options.ResetPosition(unpack(PANEL_IDS)),
+
+  K.Options.Header("Advanced"),
+  { key = "rangeAlpha", type = "range", label = "Out of range opacity", min = 0.1, max = 0.9, step = 0.05, default = 0.4,
+    requires = "rangeFade" },
+  { key = "cellWidth", type = "range", label = "Cell width", min = 40, max = 160, step = 1, default = 72,
+    inherit = fromSize("w"), inheritLabel = FROM_SIZE, hint = "in a raid of up to 10", refresh = "layout" },
+  { key = "cellHeight", type = "range", label = "Cell height", min = 18, max = 80, step = 1, default = 30,
+    inherit = fromSize("h"), inheritLabel = FROM_SIZE, hint = "in a raid of up to 10", refresh = "layout" },
+  K.Options.FontSize({ max = 16, default = 10, inherit = fromSize("font"), inheritLabel = FROM_SIZE,
+    hint = "names, status words and health text; one size smaller in a raid of more than 25", refresh = "layout" }),
+  { key = "healthCustom", type = "color", label = "Custom health color", default = "3DB85C",
+    requires = { key = "healthColor", is = "custom", reason = "set Health color to Custom first" } },
+  K.Options.BackgroundOpacity({ default = 0.9 }),
+  { key = "centreSize", type = "range", label = "Centre debuff size", min = 10, max = 32, step = 1, default = 18,
+    hint = "never taller than the cell", refresh = "places",
+    requires = { key = "centre", isNot = "off", reason = "set Centre debuff first" } },
+  { key = "buffCount", type = "range", label = "Your buffs shown", min = 1, max = 4, step = 1, default = 3,
+    hint = "at most this many icons on a cell", refresh = "places", requires = "buffs" },
+  { key = "buffSize", type = "range", label = "Your buffs size", min = 6, max = 20, step = 1, default = 10,
+    refresh = "places", requires = "buffs" },
+  { key = "auraSwipe", type = "toggle", label = "Cooldown swipe", default = true,
+    hint = "on the centre debuff and your buffs: the icon darkens as it runs out" },
+  { key = "panels", type = "select", label = "Panels", default = "one", values = Model.PANEL_MODES,
+    hint = "one per group: each group, and the pets, placed in the mover on its own; they start where the one panel was, each next to the one before",
+    refresh = "layout" },
+  { key = "sortByName", type = "toggle", label = "Sort by name", default = false,
+    hint = "members in each group in name order instead of raid order", refresh = "layout" },
+  { key = "afk", type = "toggle", label = "AFK", default = false, hint = "the word AFK on members away from the keyboard" },
+}

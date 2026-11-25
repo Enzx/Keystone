@@ -6,7 +6,8 @@ local Feedback = {
   ready = false,
   toasts = {},        -- visible toasts, newest first
   pool = {},
-  held = {},          -- toasts held during combat
+  held = {},          -- texts of plain toasts held during combat
+  heldActions = {},   -- toasts with an action held during combat, shown as themselves after it
   attention = {},     -- key -> { count, last }
   flashes = {},       -- timestamps for the 3-per-second limit
   coalesce = {},      -- key -> { total, timer }
@@ -155,7 +156,11 @@ local function deltaFrame()
   return f
 end
 
-function Feedback:Delta(anchor, amount, suffix)
+-- The badge sits above the anchor's right end and drifts up. place, when given, puts it somewhere else on the
+-- anchor: place(width, height, scale) -> point, relativePoint, x, y, below, with the badge's size and effective
+-- scale (offsets are in the badge's own units). below makes it drift down, away from the anchor. place is the
+-- caller's code run from a timer: an error in it, or no point, keeps the usual place.
+function Feedback:Delta(anchor, amount, suffix, place)
   if not anchor or intensity() == "off" or amount == 0 then return end
   local f = deltaFrame()
   local up = amount > 0
@@ -167,10 +172,18 @@ function Feedback:Delta(anchor, amount, suffix)
   f:SetBackdropColor(r * 0.15, g * 0.15, b * 0.15, 0.9)
   f:SetBackdropBorderColor(r, g, b, 0.5)
   f:SetSize(f.text:GetStringWidth() + 12, 18)
-  f:ClearAllPoints()
-  f:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, 4)
   f:SetScale(intensity() == "expressive" and 1.15 or 1)
-  f.move:SetOffset(0, (Theme:ReducedMotion() or intensity() == "subtle") and 0 or 10)
+  f:ClearAllPoints()
+  local ok, point, relPoint, x, y, below
+  if place then ok, point, relPoint, x, y, below = pcall(place, f:GetWidth(), f:GetHeight(), f:GetEffectiveScale()) end
+  if ok and point then
+    f:SetPoint(point, anchor, relPoint, x or 0, y or 0)
+  else
+    below = false
+    f:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, 4)
+  end
+  local rise = (Theme:ReducedMotion() or intensity() == "subtle") and 0 or 10
+  f.move:SetOffset(0, below and -rise or rise)
   f:SetAlpha(0)
   f:Show()
   f.anim:Stop()
@@ -268,7 +281,38 @@ local function newToast()
   t.inAnim, t.inMove = ag, m
   t:EnableMouse(true)
   t:SetScript("OnMouseUp", function(self, button) if button == "RightButton" then Feedback:Dismiss(self) end end)
+  -- The countdown holds while the mouse is over the toast. Moving onto its button counts as leaving the toast,
+  -- so both say when the mouse has really gone.
+  t:SetScript("OnEnter", function(self) Feedback:HoldCountdown(self) end)
+  t:SetScript("OnLeave", function(self) Feedback:ResumeCountdown(self) end)
+  t.action:HookScript("OnLeave", function() Feedback:ResumeCountdown(t) end)
   return t
+end
+
+-- A toast goes when `left` seconds have run out; the progress line runs down from where it is.
+function Feedback:StartCountdown(t, left)
+  t.leftSecs, t.since, t.paused = left, GetTime(), nil
+  if t.timer then t.timer:Cancel() end
+  t.timer = C_Timer.NewTimer(left, function() t.timer = nil Feedback:Dismiss(t) end)
+  if t.progress:IsShown() then
+    Anim:Tween(t.progress, t.progress:GetWidth(), 0, left, function(w) t.progress:SetWidth(math.max(0.01, w)) end)
+  end
+end
+
+function Feedback:HoldCountdown(t)
+  if not t.timer then return end
+  t.timer:Cancel()
+  t.timer = nil
+  t.leftSecs = t.leftSecs - (GetTime() - t.since)
+  t.paused = true
+  Anim:Stop(t.progress)
+end
+
+-- At least a second after the mouse leaves, so a toast read to the last moment doesn't vanish under the cursor.
+-- A toast pushed out of sight runs on, as the hidden ones always have.
+function Feedback:ResumeCountdown(t)
+  if not t.paused or (t:IsShown() and t:IsMouseOver()) then return end
+  self:StartCountdown(t, math.max(1, t.leftSecs))
 end
 
 function Feedback:Layout()
@@ -281,6 +325,7 @@ function Feedback:Layout()
       t:Show()
     else
       t:Hide()
+      self:ResumeCountdown(t)
     end
   end
   local extra = #self.toasts - MAX_VISIBLE
@@ -300,6 +345,7 @@ function Feedback:Dismiss(t)
   if not idx then return end
   table.remove(self.toasts, idx)
   if t.timer then t.timer:Cancel() t.timer = nil end
+  t.paused = nil
   Anim:Stop(t.progress)
   t:Hide()
   self.pool[#self.pool + 1] = t
@@ -307,12 +353,18 @@ function Feedback:Dismiss(t)
 end
 
 -- opts: text, sub, kind (success|error|warning|info), priority (low|normal|high|critical),
---       action = { label, fn }, ttl (seconds)
+--       action = { label, fn }, ttl (seconds; 10 with an action, else 3, 6 when critical)
+-- In combat, toasts below high priority wait for it to end: plain ones as a count with their first lines, ones
+-- with an action (Undo) each as itself, button and all, with its full time from then.
 function Feedback:Toast(opts)
   if not self.ready then return end
   local priority = opts.priority or "normal"
   if inCombat() and (PRI[priority] or 1) < PRI.high then
-    self.held[#self.held + 1] = opts.text
+    if opts.action then
+      self.heldActions[#self.heldActions + 1] = opts
+    else
+      self.held[#self.held + 1] = opts.text
+    end
     return
   end
   local kind = opts.kind or "info"
@@ -356,7 +408,7 @@ function Feedback:Toast(opts)
   else
     t.sub:Hide()
   end
-  local ttl = opts.ttl or (opts.action and 5 or (priority == "critical" and 6 or 3))
+  local ttl = opts.ttl or (opts.action and 10 or (priority == "critical" and 6 or 3))
   table.insert(self.toasts, 1, t)
   self:Layout()
   if not Theme:ReducedMotion() and intensity() ~= "off" then
@@ -364,23 +416,26 @@ function Feedback:Toast(opts)
     t.inAnim:Stop()
     t.inAnim:Play()
     t.progress:Show()
-    local full = TOAST_W - 2
-    Anim:Tween(t.progress, full, 0, ttl, function(w) t.progress:SetWidth(math.max(0.01, w)) end)
+    t.progress:SetWidth(TOAST_W - 2)
   else
     t.progress:Hide()
   end
-  if t.timer then t.timer:Cancel() end
-  t.timer = C_Timer.NewTimer(ttl, function() t.timer = nil Feedback:Dismiss(t) end)
+  self:StartCountdown(t, ttl)
   self:Sound(kind == "error" and "alert" or (kind == "success" and "confirm" or "click"), priority)
   return t
 end
 
 function Feedback:CombatEnded()
-  if #self.held == 0 then return end
-  local n = #self.held
-  local first = table.concat({ self.held[1], self.held[2] }, " · ")
-  self.held = {}
-  self:Toast({ text = ("%d update%s while in combat"):format(n, n > 1 and "s" or ""), sub = first .. (n > 2 and " ..." or ""), kind = "info", ttl = 5 })
+  if #self.held > 0 then
+    local n = #self.held
+    local first = table.concat({ self.held[1], self.held[2] }, " · ")
+    self.held = {}
+    self:Toast({ text = ("%d update%s while in combat"):format(n, n > 1 and "s" or ""), sub = first .. (n > 2 and " ..." or ""), kind = "info", ttl = 5 })
+  end
+  -- In the order they came, so the latest ends on top. One that is held again (still in combat) waits for the next end.
+  local actions = self.heldActions
+  self.heldActions = {}
+  for _, opts in ipairs(actions) do self:Toast(opts) end
 end
 
 -- Dispatcher for ctx:Feedback(kind, opts) ----------------------------------------------------------------
@@ -397,7 +452,7 @@ function Feedback:Fire(kind, opts, ctx)
   elseif kind == "changed" then
     local key = (ctx and ctx.id or "core") .. ":" .. tostring(opts.key or opts.target)
     self:Coalesce(key, opts.delta or 0, opts.window or 0.5, function(total)
-      if opts.badge ~= false then self:Delta(opts.target, total, opts.suffix) end
+      if opts.badge ~= false then self:Delta(opts.target, total, opts.suffix, opts.place) end
       if opts.onFlush then opts.onFlush(total) end
     end)
   elseif kind == "threshold" then

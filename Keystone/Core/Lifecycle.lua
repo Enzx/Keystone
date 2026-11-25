@@ -189,6 +189,24 @@ local function runOnDisable(ctx)
   ctx.disabling = nil
 end
 
+-- Undoes a node that got partway through enabling: its own OnDisable/deactivate first (what it did outside ctx,
+-- such as registrations on capabilities), then everything it registered through ctx.
+local function failEnable(self, ctx, id, reason)
+  runOnDisable(ctx)
+  ctx:Teardown()
+  return self:MarkFailed(id, reason)
+end
+
+-- The first capability the node declares, has a contract for, and did not hand over; nil when it provided them
+-- all. Dependents are wired to this node by the plan and would otherwise call into nothing. A capability with no
+-- contract (unit.frames) is a label: the resolver orders and conflicts by it, and with no methods to hold an
+-- implementation to, the host does not ask for one.
+local function unprovided(node, ctx)
+  for _, p in ipairs(node.provides or {}) do
+    if Registry.contracts[p.name] and not ctx.provided[p.name] then return p.name .. "@" .. (p.spec or "1") end
+  end
+end
+
 function L:EnableNode(id)
   local node = self.nodeById[id]
   if not node or self.active[id] then return true end
@@ -207,15 +225,21 @@ function L:EnableNode(id)
     local impls = {}
     if def.activate then
       local ok, res = Guard:Try(ctx, "activate", def.activate, ctx)
-      if not ok then ctx:Teardown() return self:MarkFailed(id, "activate() raised an error: " .. lastErrorLine()) end
+      -- Like a failed OnEnable: deactivate undoes what activate did before the throw (hooks on the target addon,
+      -- modifiers). The adapters' deactivate functions only clear what is there, so a half-done activate is safe.
+      if not ok then return failEnable(self, ctx, id, "activate() raised an error: " .. lastErrorLine()) end
       impls = res or {}
     end
     for _, p in ipairs(node.provides or {}) do
       local impl = impls[p.name]
       if impl then
         local ok, err = pcall(ctx.Provide, ctx, p.name, impl)
-        if not ok then ctx:Teardown() return self:MarkFailed(id, tostring(err)) end
+        if not ok then return failEnable(self, ctx, id, tostring(err)) end
       end
+    end
+    local missing = unprovided(node, ctx)
+    if missing then
+      return failEnable(self, ctx, id, ("adapter %s declares %s but activate() returned no implementation of it"):format(id, missing))
     end
     self:ApplyAdapterFeatures(id)
     if def.skin then
@@ -242,13 +266,13 @@ function L:EnableNode(id)
     ctx.title = plugin.title or node.title or id
     if not ctx.initialized then
       ns.Settings:SanitizeStored(id)
-      local data, migrated, err = Storage:PluginData(id, plugin.defaults, plugin.schema, plugin.migrations)
-      if not migrated then Telemetry:Log("ERROR", id, "Migration failed, defaults used, old data in _backup: " .. tostring(err)) end
-      ctx.db = data
+      ctx.db = Storage:PluginData(id, plugin.defaults)
       ctx.char = Storage:CharData(id, plugin.charDefaults)
       ctx.global = Storage:GlobalData(id, plugin.globalDefaults)
       if plugin.OnInitialize then
         local ok = Guard:Try(ctx, "OnInitialize", plugin.OnInitialize, plugin, ctx)
+        -- No OnDisable here: it undoes OnEnable, which never ran, and may expect state OnEnable builds. What
+        -- OnInitialize registered through ctx goes with the teardown; it should register nothing else.
         if not ok then ctx:Teardown() return self:MarkFailed(id, "OnInitialize raised an error: " .. lastErrorLine()) end
       end
       ctx.initialized = true
@@ -256,13 +280,12 @@ function L:EnableNode(id)
     ctx.active = true
     if plugin.OnEnable then
       local ok = Guard:Try(ctx, "OnEnable", plugin.OnEnable, plugin, ctx)
-      if not ok then
-        -- Registrations made on capabilities before the throw are not ctx-owned; OnDisable undoes them.
-        local reason = "OnEnable raised an error: " .. lastErrorLine()
-        runOnDisable(ctx)
-        ctx:Teardown()
-        return self:MarkFailed(id, reason)
-      end
+      -- Registrations made on capabilities before the throw are not ctx-owned; OnDisable undoes them.
+      if not ok then return failEnable(self, ctx, id, "OnEnable raised an error: " .. lastErrorLine()) end
+    end
+    local missing = unprovided(node, ctx)
+    if missing then
+      return failEnable(self, ctx, id, ("plugin %s declares %s in X-Keystone-Provides but did not ctx:Provide it in OnEnable"):format(id, missing))
     end
   end
   self.active[id] = true

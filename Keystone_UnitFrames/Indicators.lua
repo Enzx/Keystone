@@ -50,7 +50,12 @@ end
 
 -- Combat glow -------------------------------------------------------------------------------------------------
 -- A red edge with a soft halo around the frame, breathing slowly while the unit is in combat. The holder takes
--- a hidden combat flag through its alpha; the glow inside it does the breathing.
+-- a hidden combat flag through its alpha; the glow inside it does the breathing. Two shapes ("Combat glow
+-- shape"): square (straight edges with gradient strips outside them) and rounded (the game's round-cornered
+-- tooltip border, once tight around the frame and once wider and fainter as the halo).
+local ROUND_EDGE = "Interface\\Tooltips\\UI-Tooltip-Border"
+-- Each round border: how far outside the frame it sits, its edge size and its opacity.
+local ROUND_RINGS = { { out = 4, edge = 14, alpha = 0.95 }, { out = 8, edge = 20, alpha = 0.35 } }
 local GLOW_EDGES = {
   { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
   { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil },
@@ -89,6 +94,15 @@ function P:BuildGlow(b)
     t.side = side
     glow.halos[#glow.halos + 1] = t
   end
+  glow.rings = {}
+  for i, ring in ipairs(ROUND_RINGS) do
+    local r = CreateFrame("Frame", nil, glow, "BackdropTemplate")
+    r:SetPoint("TOPLEFT", b, "TOPLEFT", -ring.out, ring.out)
+    r:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", ring.out, -ring.out)
+    r:SetBackdrop({ edgeFile = ROUND_EDGE, edgeSize = ring.edge })
+    r.alpha = ring.alpha
+    glow.rings[i] = r
+  end
   local breathe = glow:CreateAnimationGroup()
   breathe:SetLooping("BOUNCE")
   local a = breathe:CreateAnimation("Alpha")
@@ -101,7 +115,16 @@ end
 
 function P:ColorGlow(b)
   local r, g, bl = self.ctx:Theme():C("danger")
-  for _, t in ipairs(b.glow.edges) do t:SetColorTexture(r, g, bl, 0.9) end
+  local round = self.ctx:Get("combatGlowShape") ~= "square"
+  for _, ring in ipairs(b.glow.rings) do
+    ring:SetBackdropBorderColor(r, g, bl, ring.alpha)
+    ring:SetShown(round)
+  end
+  for _, t in ipairs(b.glow.edges) do
+    t:SetColorTexture(r, g, bl, 0.9)
+    t:SetShown(not round)
+  end
+  for _, t in ipairs(b.glow.halos) do t:SetShown(not round) end
   if not CreateColor then return end
   local on, off = CreateColor(r, g, bl, 0.45), CreateColor(r, g, bl, 0)
   for _, t in ipairs(b.glow.halos) do

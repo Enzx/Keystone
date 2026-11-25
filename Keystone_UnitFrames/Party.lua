@@ -272,7 +272,7 @@ function P:FillPartyMember(b)
   if b.pp:IsShown() then
     b.pp:SetText(Model.ValueText(self:Opt(b.def, "powerText"), math.floor((m.powerShare or 0) * m.maxPower), m.maxPower))
   end
-  b.ppct:SetText(Model.ValueText("percent", math.floor((m.powerShare or 0) * m.maxPower), m.maxPower))
+  b.ppct:SetText(Model.ValueText(self:ColumnText(b) or "percent", math.floor((m.powerShare or 0) * m.maxPower), m.maxPower))
   if b.cls then
     if b.role then self:SetRoleIcon(b, m.role) end
     local coords = self:ClassCoords(b, m.class)
@@ -349,9 +349,12 @@ function P:ToggleTestParty()
     return
   end
   self.partyTest = not self.partyTest
+  -- The button is on the settings page, so the window is open (it may have opened before the plugin was on, and
+  -- so before its KS_SETTINGS_WINDOW): the test party lasts until it and the mover are closed.
+  if self.partyTest then self.settingsShown = true end
   ctx:Secure(function() P:SyncPartyPreview() end)
   ctx:Feedback("toast", { text = self.partyTest and "Test party on" or "Test party off",
-    sub = self.partyTest and "Press Test party again to stop" or nil, kind = "info", priority = "low" })
+    sub = self.partyTest and "Until you close the settings window and the mover" or nil, kind = "info", priority = "low" })
 end
 
 -- Party in the Tiles look ----------------------------------------------------------------------------------------

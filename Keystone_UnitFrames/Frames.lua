@@ -52,7 +52,7 @@ function P:BuildFrame(def, container, ctx)
   b:SetAttribute("*type1", "target")
   b:SetAttribute("*type2", "togglemenu")
   b:RegisterForClicks("AnyUp")
-  W.Backdrop(b, "surface1", "borderSubtle", ctx:Get("bgAlpha"), "bar")
+  W.Backdrop(b, "surface1", "borderSubtle", self:Opt(def, "bgAlpha"), "bar")
 
   -- The damage trail sits under the health bar and carries the track; the health bar draws only its fill, and
   -- incoming heals hang off the end of that fill (clipped to the bar).
@@ -75,6 +75,13 @@ function P:BuildFrame(def, container, ctx)
   over:SetAllPoints()
   over:SetFrameLevel(b:GetFrameLevel() + 4)
   b.over = over
+  -- A light over the whole frame while the mouse is on it: above the bars, under the texts and icons. It fades
+  -- from its strength at the frame's top to nothing at its bottom (P:LightHover colors it as the mouse arrives).
+  b.hover = over:CreateTexture(nil, "BACKGROUND")
+  b.hover:SetAllPoints(b)
+  b.hover:SetTexture("Interface\\Buttons\\WHITE8X8")
+  b.hover:SetBlendMode("ADD")
+  b.hover:Hide()
   b.name = over:CreateFontString(nil, "OVERLAY")
   b.name:SetJustifyH("LEFT")
   b.name:SetWordWrap(false)
@@ -135,9 +142,15 @@ function P:BuildFrame(def, container, ctx)
 
   b:SetScript("OnEnter", function(self)
     ctx:WakePanel(self.panelId)
+    P:LightHover(self)
     P:ShowTip(self)
   end)
-  b:SetScript("OnLeave", function(self) ctx:HideTooltip(self) end)
+  b:SetScript("OnLeave", function(self)
+    self.hover:Hide()
+    ctx:HideTooltip(self)
+  end)
+  -- A frame that hides under the mouse (its unit went away) gets no OnLeave.
+  b:HookScript("OnHide", function(self) self.hover:Hide() end)
   ClickCastFrames = ClickCastFrames or {}
   ClickCastFrames[b] = true
 
@@ -370,6 +383,31 @@ function P:LayoutFrame(b)
   -- The look lays the frame out: Tiles its own way (Tiles.lua), the others with LayoutBars.
   Model.Look(p.look).layout(self, b, p)
   if def.cast then self:PlaceCast(def.id) end
+  -- The aura rows follow the frame's size (and the cast bar placed just now); they are protected, so in combat
+  -- they wait.
+  local a = self.auras and self.auras[def.id]
+  if a then self.ctx:Secure(function() P:ReconfigureAuras(a) end) end
+end
+
+-- The light under the mouse, in the strength set ("Light strength"). The strength is the gradient's own top
+-- alpha: a gradient sets the texture's corner colors, alpha included, so the texture's SetAlpha doesn't dim it.
+-- Gradients run bottom to top. Colored again only when the strength or the color ("Light color") changed.
+function P:LightHover(b)
+  local ctx = self.ctx
+  local on = not b.preview and ctx:Get("hoverLight")
+  if on then
+    local strength, color = Model.HoverAlpha(ctx:Get("hoverStrength")), ctx:Get("hoverColor")
+    if b.hoverStrength ~= strength or b.hoverColor ~= color then
+      b.hoverStrength, b.hoverColor = strength, color
+      local r, g, bl = hexRGB(color)
+      if CreateColor and b.hover.SetGradient then
+        b.hover:SetGradient("VERTICAL", CreateColor(r, g, bl, 0), CreateColor(r, g, bl, strength))
+      else
+        b.hover:SetVertexColor(r, g, bl, strength / 2) -- no gradients: an even light of the same total
+      end
+    end
+  end
+  b.hover:SetShown(on and true or false)
 end
 
 -- The looks other than Tiles: the bars inside the look's frame or art (Model.LookGeometry), texts on the bars,

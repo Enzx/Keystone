@@ -32,6 +32,10 @@ function Context:Unlisten(msg, fn) Bus:Unlisten(self, msg, fn) end
 function Context:Send(msg, ...) Bus:Send(msg, ...) end
 
 -- Capabilities -------------------------------------------------------------------
+-- ctx:Use(cap) is a proxy to whichever provider is current: any method can be called on it, and with no provider
+-- (or a provider without that method) the call does nothing and is logged once. ctx:Has(cap) says whether there
+-- is a provider; ctx:HasMethod(cap, method) whether it has that method, for a method a contract does not require
+-- (the proxy answers every name, so it cannot tell). ctx:UseRaw(cap) is the provider's own table, or nil.
 function Context:Use(cap)
   local p = self.proxies[cap]
   if not p then
@@ -46,6 +50,7 @@ end
 
 function Context:UseRaw(cap) return (Registry:GetImpl(cap)) end
 function Context:Has(cap) return Registry:Has(cap) end
+function Context:HasMethod(cap, method) return Registry:HasMethod(cap, method) end
 
 function Context:Provide(cap, impl)
   local declared = false
@@ -142,6 +147,10 @@ function Context:CancelTimer(timer)
   end
 end
 
+-- Runs fn(job) as a time-sliced job (Core/Jobs.lua): the way to do work that can take longer than a frame's
+-- budget, such as scanning the bags or the quest log, building a long list or parsing an import string. fn calls
+-- job:Check() between items, never inside pcall; job:SetProgress(p, text) reports progress. opts: label,
+-- onProgress(job, p, text), onDone(job). Returns the job (job:Cancel()); disabling the plugin cancels its jobs.
 function Context:Job(fn, opts) return Jobs:Start(self, fn, opts) end
 
 function Context:Secure(fn) return Guard:Secure(self, fn) end
@@ -164,10 +173,6 @@ function Context:CopyStored(prefix)
   end
   return out
 end
-
--- Moves stored settings to their new keys after a rename (Storage.MoveKeys). Call it at the top of OnEnable,
--- before the settings are read. Moves are raw, like the old values were written: nothing is checked or announced.
-function Context:MoveStored(moves) ns.Storage.MoveKeys(ns.Storage:SettingsStore(self.id, "profile"), moves) end
 
 function Context:Log(level, ...)
   local parts = {}
@@ -258,7 +263,8 @@ function Context:Teardown()
   if ns.Layout then ns.Layout:HideOwned(self) end
 end
 
--- Resource counts for the leak test.
+-- Resource counts for the leak test. jobs leaves out cancelled jobs (the scheduler drops them on its next
+-- frame); panelsShown counts this plugin's panels on screen; secureQueued its work waiting for combat to end.
 function Context:Counts()
   local timers = 0
   for _ in pairs(self.timers) do timers = timers + 1 end
@@ -271,6 +277,14 @@ function Context:Counts()
       if e.installed then installed = installed + 1 end
     end
   end
+  local panelsShown = 0
+  for _, p in pairs(ns.Layout and ns.Layout.panels or {}) do
+    if p.ctx == self and p.frame:IsShown() then panelsShown = panelsShown + 1 end
+  end
+  local secureQueued = 0
+  for _, item in ipairs(Guard.queue) do
+    if item.owner == self then secureQueued = secureQueued + 1 end
+  end
   return {
     listeners = Bus:Count(self),
     timers = timers,
@@ -278,5 +292,8 @@ function Context:Counts()
     hooks = hooks,
     hooksInstalled = installed,
     themed = ns.Theme and ns.Theme:CountBindings(self) or 0,
+    jobs = Jobs:Count(self),
+    panelsShown = panelsShown,
+    secureQueued = secureQueued,
   }
 end

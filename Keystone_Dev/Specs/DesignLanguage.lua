@@ -240,4 +240,83 @@ KeystoneSpec("Design: settings sections and groups", function(T, ns)
   T.eq(stored, { Advanced = true })
   OG.RememberSection(stored, "Advanced", false)
   T.eq(stored, {})
+
+  -- A caller may say whether a section starts collapsed (the plugin pane's Details does).
+  T.ok(not OG.SectionOpen("xp.bar", nil, true), "told it starts collapsed")
+  T.ok(OG.SectionOpen("Advanced", nil, false), "told it starts open, whatever its label")
+  T.ok(OG.SectionOpen("xp.bar", { ["xp.bar"] = true }, true), "the player's choice wins")
+  OG.RememberSection(stored, "xp.bar", false, true)
+  T.eq(stored, {}, "closed is its default: nothing kept")
+  OG.RememberSection(stored, "xp.bar", true, true)
+  T.eq(stored, { ["xp.bar"] = true })
+end)
+
+KeystoneSpec("Design: the 3x3 place picker's cells", function(T, ns)
+  local _, OG = settingsCode(ns)
+  local function values(cells)
+    local out = {}
+    for i, c in ipairs(cells) do out[i] = c and c.value or "-" end
+    return table.concat(out, " ")
+  end
+  -- Around a frame: eight places and the frame's own in the middle.
+  local spots = { { value = "default", text = "Own place" } }
+  for _, k in ipairs({ "tl", "t", "tr", "l", "r", "bl", "b", "br" }) do spots[#spots + 1] = { value = k, text = k } end
+  local cells = OG.SpotCells(spots)
+  T.eq(values(cells), "tl t tr l default r bl b br", "the grid's order, the other value in the middle")
+  T.eq(cells[5].text, "Own place")
+  T.eq(cells[5].middle, true)
+  T.eq(cells[1].middle, false)
+  -- Fewer places: the cells without a value are empty.
+  cells = OG.SpotCells({ { value = "panel", text = "Own panel" }, { value = "tl", text = "a" }, { value = "tr", text = "b" },
+    { value = "l", text = "c" }, { value = "r", text = "d" }, { value = "bl", text = "e" }, { value = "br", text = "f" } })
+  T.eq(values(cells), "tl - tr l panel r bl - br", "no place in the middle of the top and bottom edges")
+  T.eq(cells[2], false)
+  -- No value for the middle: it is empty too.
+  T.eq(values(OG.SpotCells({ { value = "t", text = "Top" }, { value = "b", text = "Bottom" } })), "- t - - - - - b -")
+end)
+
+KeystoneSpec("Design: reset all settings of a plugin", function(T, ns)
+  local Settings = settingsCode(ns)
+  local opts = {
+    { type = "header", label = "Look" },
+    { key = "size", type = "range" },
+    { key = "color", type = "color" },
+    { type = "group", label = "Shows", children = { { key = "showA", type = "toggle" }, { key = "hiddenB", type = "toggle", hidden = true } } },
+    { key = "perChar", type = "toggle", scope = "character" },
+    { key = "everywhere", type = "toggle", scope = "global" },
+    { type = "execute", label = "Run" },
+  }
+  local stores = {
+    profile = { size = 14, showA = false, hiddenB = true, unknownKey = 1, perChar = true },
+    character = { perChar = false },
+    global = { everywhere = true },
+  }
+  local list = Settings.ResetList(opts, stores, Settings.RESET_SCOPES)
+  local got = {}
+  for _, e in ipairs(list) do got[#got + 1] = e.key .. "=" .. tostring(e.value) .. "@" .. e.scope end
+  T.eq(got, { "hiddenB=true@profile", "perChar=false@character", "showA=false@profile", "size=14@profile" },
+    "profile and this character's values, hidden and grouped ones too; each from its own scope")
+  T.ok(not Settings.RESET_SCOPES.global, "values kept for all profiles are left alone")
+  T.eq(Settings.ResetList(opts, { profile = {} }, Settings.RESET_SCOPES), {}, "nothing stored: nothing to reset")
+end)
+
+-- The settings window's pure parts (UI/Manager.lua). In-game the window is loaded already; offline it is loaded
+-- into a scratch table like the settings code above.
+local function managerCode(ns)
+  if ns.Manager then return ns.Manager end
+  local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone_Dev.Specs.DesignLanguage%.lua$") or ""
+  local scratch = setmetatable({}, { __index = ns })
+  assert(loadfile(root .. "Keystone/UI/Manager.lua"))("Keystone", scratch)
+  return scratch.Manager
+end
+
+KeystoneSpec("Design: settings window summary and plugin problems", function(T, ns)
+  local M = managerCode(ns)
+  T.eq(M.SummaryLines({ active = 6, total = 9 }, "Default", "0.1.0"), { "6 of 9 running", "profile Default", "v0.1.0" })
+  T.eq(M.DetailProblem("active", "anything", nil), nil, "running: nothing to act on")
+  T.eq(M.DetailProblem("inactive", nil, nil), nil)
+  T.eq(M.DetailProblem("blocked", "needs xp.display", "Enable or install a provider of xp.display"),
+    "needs xp.display\nFix: Enable or install a provider of xp.display")
+  T.eq(M.DetailProblem("suppressed", "another provider is selected", nil), "another provider is selected", "a conflict")
+  T.eq(M.DetailProblem("failed", "", nil), nil, "no reason given: nothing to show")
 end)

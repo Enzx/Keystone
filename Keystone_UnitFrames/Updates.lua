@@ -9,6 +9,7 @@ local GRAY = U.Shared.GRAY
 local hexRGB = U.Shared.hexRGB
 local healthColor = U.Shared.healthColor
 local healthPoints = U.Shared.healthPoints
+local frameRule = U.Shared.frameRule
 local levelColor = U.Shared.levelColor
 local setBar = U.Shared.setBar
 local setValueText = U.Shared.setValueText
@@ -29,6 +30,10 @@ local function frameKind(def)
   if def.mini then return "small" end
   return def.party and "party" or "small"
 end
+
+-- The game's own percent of a unit's health or power, for texts when the numbers are hidden (setValueText).
+local function healthPercent(unit) return UnitHealthPercent(unit, false, scaleTo100()) end
+local function powerPercent(unit, ptype) return UnitPowerPercent(unit, ptype, false, scaleTo100()) end
 
 -- Dead, a ghost, or a player gone offline (readable flags only).
 local function lifeless(unit)
@@ -60,21 +65,27 @@ function P:UpdateHealth(b)
     b.pct:SetText("")
     return
   end
-  self:SetHealthText(b, cur, maxV, function() return UnitHealthPercent(unit, false, scaleTo100()) end)
+  self:SetHealthText(b, cur, maxV, healthPercent)
+end
+
+-- What the frame's column shows (Tiles, with the percent in its own column): a Model.COLUMN_TEXTS value; nil
+-- when the frame has no column.
+function P:ColumnText(b)
+  local tiles = b.pieces and b.pieces.tiles
+  if not tiles or b.tilesPercent ~= "column" then return nil end
+  return self:Opt(b.def, "columnText")
 end
 
 -- The health text in the frame's preset; with the percent in its own column (Tiles) the bar shows the rest of
--- the preset, and "Percent: off" leaves the percent out.
+-- the preset, and "Percent: off" leaves the percent out. pctFn(unit): the game's percent, for hidden numbers.
 function P:SetHealthText(b, cur, maxV, pctFn)
   local def = b.def
-  local preset = Model.FramePreset(self:Opt(def, "healthText"), frameKind(def))
-  local percent = (b.pieces and b.pieces.tiles) and b.tilesPercent or self:Opt(def, "percent")
-  if percent == "off" or (percent == "column" and b.pieces and b.pieces.tiles) then
-    if preset == "curpct" then preset = percent == "column" and "both" or "current"
-    elseif preset == "percent" then preset = "none" end
-  end
-  setValueText(b.hp, preset, cur, maxV, pctFn, self:Opt(def, "healthTemplate"))
-  if b.pct:IsShown() then setValueText(b.pct, "percent", cur, maxV, pctFn) end
+  local tiles = b.pieces and b.pieces.tiles
+  local percent = tiles and b.tilesPercent or self:Opt(def, "percent")
+  local column = self:ColumnText(b)
+  local preset = Model.BarPreset(Model.FramePreset(self:Opt(def, "healthText"), frameKind(def)), percent, column)
+  setValueText(b.hp, preset, cur, maxV, pctFn, self:Opt(def, "healthTemplate"), b.unit)
+  if b.pct:IsShown() then setValueText(b.pct, column or "percent", cur, maxV, pctFn, nil, b.unit) end
 end
 
 function P:UpdatePower(b)
@@ -84,15 +95,46 @@ function P:UpdatePower(b)
   local cur, maxV = UnitPower(unit, ptype), UnitPowerMax(unit, ptype)
   setBar(b.power, cur, maxV)
   self:PaintPower(b, unit, ptype, cur, maxV)
-  local function pctFn() return UnitPowerPercent(unit, ptype, false, scaleTo100()) end
-  if b.pp:IsShown() then setValueText(b.pp, self:Opt(b.def, "powerText"), cur, maxV, pctFn) end
-  if b.ppct:IsShown() then setValueText(b.ppct, "percent", cur, maxV, pctFn) end
+  -- A unit without power (many creatures) shows no "0 / 0". Its maximum may be hidden in combat: then what was
+  -- last seen holds, for as long as the frame shows the same unit.
+  local guid = UnitGUID(unit)
+  if readable(guid) and guid ~= b.powerGuid then b.powerGuid, b.noPower = guid, nil end
+  if readable(maxV) then b.noPower = Model.NoPower(maxV) end
+  if b.noPower then
+    b.pp:SetText("")
+    b.ppct:SetText("")
+    return
+  end
+  if b.pp:IsShown() then setValueText(b.pp, self:Opt(b.def, "powerText"), cur, maxV, powerPercent, nil, unit, ptype) end
+  if b.ppct:IsShown() then setValueText(b.ppct, self:ColumnText(b) or "percent", cur, maxV, powerPercent, nil, unit, ptype) end
 end
 
 -- A cast bar on the name tile covers the name and the tag (CoverName) until it hides, whatever the colors set.
 local function keepCovered(self, b)
   local cb = self.casts[b.def.id]
   if cb and cb.attached == "name" and cb:IsShown() then self:CoverName(cb) end
+end
+
+-- A tapped mob: the name dimmed and the "Tapped" tag shown. A hidden tapped flag goes to their alphas as it is.
+local function tappedFromBoolean(b, tapped)
+  b.name:SetAlphaFromBoolean(tapped, 0.6, 1)
+  b.tag:SetAlphaFromBoolean(tapped, 1, 0)
+end
+
+-- The name's and the tag's alpha for the tapped state UpdateColors found (b.tapped readable, b.hTapped hidden).
+-- Also when a cast bar stops covering the name (CoverName).
+function P:TappedAlpha(b)
+  local tapped = b.hTapped
+  if type(tapped) ~= "nil" and pcall(tappedFromBoolean, b, tapped) then return end
+  b.name:SetAlpha(b.tapped and 0.6 or 1)
+  b.tag:SetAlpha(b.tapped and 1 or 0)
+end
+
+-- Fills a table kept on the frame (no new table per update).
+local function fill3(t, r, g, bl)
+  t = t or {}
+  t[1], t[2], t[3] = r, g, bl
+  return t
 end
 
 -- Health color: gray when dead or offline; class or reaction color; the tapped color for a mob another player
@@ -102,13 +144,13 @@ function P:UpdateColors(b)
   if not active(b) then return end
   local ctx, unit = self.ctx, b.unit
   local r, g, bl
-  local points
+  local rule
   b.lifeless = lifeless(unit)
   if b.lifeless then
     r, g, bl = GRAY[1], GRAY[2], GRAY[3]
   else
     r, g, bl = healthColor(b.def, unit)
-    points = healthPoints(b.def, r, g, bl)
+    rule = frameRule(b, "healthRule", healthPoints, r, g, bl)
     if not r then r, g, bl = Model.EvalPoints(Model.GRADIENT, 1) end
   end
   self:UpdatePlate(b)
@@ -116,25 +158,25 @@ function P:UpdateColors(b)
   local tr, tg, tb = hexRGB(ctx:Get("tappedColor"))
   local tapped = UnitIsTapDenied and UnitIsTapDenied(unit)
   local tagOn = ctx:Get("tappedTag")
-  b.hBase, b.hPoints, b.hTappedRGB = { r, g, bl }, points, { tr, tg, tb }
+  b.hBase, b.hTappedRGB = fill3(b.hBase, r, g, bl), fill3(b.hTappedRGB, tr, tg, tb)
+  b.hRule, b.hPoints = rule, rule and rule.points
   if isSecret(tapped) then
     b.tapped = nil
     b.hTapped = tapped
-    pcall(function()
-      b.name:SetAlphaFromBoolean(tapped, 0.6, 1)
-      b.tag:SetText(tagOn and "Tapped" or "")
-      b.tag:SetAlphaFromBoolean(tapped, 1, 0)
-    end)
+    b.tag:SetText(tagOn and "Tapped" or "")
+    self:TappedAlpha(b)
     keepCovered(self, b)
     self:PaintHealth(b)
     return
   end
   b.hTapped = nil
   b.tapped = tapped and true or false
-  if b.tapped then b.hBase, b.hPoints = { tr, tg, tb }, nil end
+  if b.tapped then
+    fill3(b.hBase, tr, tg, tb)
+    b.hRule, b.hPoints = nil, nil
+  end
   self:PaintHealth(b)
-  b.name:SetAlpha(b.tapped and 0.6 or 1)
-  b.tag:SetAlpha(1)
+  self:TappedAlpha(b)
   b.tag:SetText((b.tapped and tagOn) and "Tapped" or "")
   keepCovered(self, b)
 end
@@ -188,7 +230,7 @@ end
 
 function P:UpdateIcons(b)
   if not active(b) then return end
-  local ctx, unit = self.ctx, b.unit
+  local unit = b.unit
   if b.leader then
     b.leader:SetShown(self:Opt(b.def, "leaderIcon") and IsInGroup() and truthy(UnitIsGroupLeader(unit)))
   end
@@ -257,6 +299,20 @@ function P:ResetTrail(b)
   t.anim, t.shown, t.max = nil, nil, nil
 end
 
+-- The slide, as the trail's OnUpdate: from t.from to t.goal, after holding TRAIL_HOLD seconds.
+local function trailStep(t, dt)
+  t.elapsed = t.elapsed + dt
+  if t.elapsed < TRAIL_HOLD then return end
+  local k = math.min(1, (t.elapsed - TRAIL_HOLD) / TRAIL_TIME)
+  k = 1 - (1 - k) * (1 - k)
+  t.shown = t.from + (t.goal - t.from) * k
+  t:SetValue(t.shown)
+  if k >= 1 then
+    t:SetScript("OnUpdate", nil)
+    t.anim = nil
+  end
+end
+
 function P:UpdateTrail(b, cur, maxV)
   local t = b.trail
   if not self.ctx:Get("trail") then
@@ -287,19 +343,8 @@ function P:UpdateTrail(b, cur, maxV)
   t.goal = cur
   if t.anim then return end -- already sliding: it heads for the new value
   t.anim = true
-  local from, elapsed = t.shown, 0
-  t:SetScript("OnUpdate", function(self, dt)
-    elapsed = elapsed + dt
-    if elapsed < TRAIL_HOLD then return end
-    local k = math.min(1, (elapsed - TRAIL_HOLD) / TRAIL_TIME)
-    k = 1 - (1 - k) * (1 - k)
-    self.shown = from + (self.goal - from) * k
-    self:SetValue(self.shown)
-    if k >= 1 then
-      self:SetScript("OnUpdate", nil)
-      self.anim = nil
-    end
-  end)
+  t.from, t.elapsed = t.shown, 0
+  t:SetScript("OnUpdate", trailStep)
 end
 
 -- Incoming heals ----------------------------------------------------------------------------------------------
@@ -330,6 +375,33 @@ local function healCalculator()
   return calculator or nil
 end
 
+-- The calculator's split into the two segments (pcall: its values may be refused).
+local function detailedHeals(unit, c, h)
+  UnitGetDetailedHealPrediction(unit, "player", c)
+  local maxV = c:GetMaximumHealth()
+  local _, mine, others = c:GetIncomingHeals()
+  h.mine:SetMinMaxValues(0, maxV)
+  h.mine:SetValue(mine)
+  h.others:SetMinMaxValues(0, maxV)
+  h.others:SetValue(others)
+end
+
+-- Without the calculator: the plain totals.
+local function plainHeals(unit, h)
+  local maxV = UnitHealthMax(unit)
+  local all, mine = UnitGetIncomingHeals(unit), UnitGetIncomingHeals(unit, "player")
+  h.mine:SetMinMaxValues(0, maxV)
+  h.others:SetMinMaxValues(0, maxV)
+  if readable(all, mine) then
+    all, mine = all or 0, mine or 0
+    h.mine:SetValue(mine)
+    h.others:SetValue(math.max(0, all - mine))
+  else
+    h.mine:SetValue(0)
+    h.others:SetValue(all)
+  end
+end
+
 function P:UpdateHeals(b)
   local h = b and b.heals
   if not h or b.preview then return end
@@ -344,33 +416,28 @@ function P:UpdateHeals(b)
   end
   local unit = b.unit
   local c = healCalculator()
-  local ok = c and pcall(function()
-    UnitGetDetailedHealPrediction(unit, "player", c)
-    local maxV = c:GetMaximumHealth()
-    local _, mine, others = c:GetIncomingHeals()
-    h.mine:SetMinMaxValues(0, maxV)
-    h.mine:SetValue(mine)
-    h.others:SetMinMaxValues(0, maxV)
-    h.others:SetValue(others)
-  end)
-  if not ok and UnitGetIncomingHeals then
-    ok = pcall(function()
-      local maxV = UnitHealthMax(unit)
-      local all, mine = UnitGetIncomingHeals(unit), UnitGetIncomingHeals(unit, "player")
-      h.mine:SetMinMaxValues(0, maxV)
-      h.others:SetMinMaxValues(0, maxV)
-      if readable(all, mine) then
-        all, mine = all or 0, mine or 0
-        h.mine:SetValue(mine)
-        h.others:SetValue(math.max(0, all - mine))
-      else
-        h.mine:SetValue(0)
-        h.others:SetValue(all)
-      end
-    end)
-  end
+  local ok = c and pcall(detailedHeals, unit, c, h)
+  if not ok and UnitGetIncomingHeals then ok = pcall(plainHeals, unit, h) end
   h.mine:SetShown(ok and true or false)
   h.others:SetShown(ok and true or false)
+end
+
+-- The calculator's damage absorbs into the segment; returns whether they are bigger than the missing health.
+local function detailedAbsorbs(unit, c, seg)
+  UnitGetDetailedHealPrediction(unit, "player", c)
+  local maxV = c:GetMaximumHealth()
+  local amount, more = c:GetDamageAbsorbs()
+  seg:SetMinMaxValues(0, maxV)
+  if type(amount) == "nil" then amount = 0 end
+  seg:SetValue(amount)
+  return more
+end
+
+local function plainAbsorbs(unit, seg)
+  seg:SetMinMaxValues(0, UnitHealthMax(unit))
+  local total = UnitGetTotalAbsorbs(unit)
+  if type(total) == "nil" then total = 0 end
+  seg:SetValue(total)
 end
 
 -- Shields: damage absorbs from the same calculator (or the plain total), after the incoming heals and clipped by
@@ -385,24 +452,10 @@ function P:UpdateAbsorbs(b)
   end
   local unit = b.unit
   local c = healCalculator()
-  local over
-  local ok = c and pcall(function()
-    UnitGetDetailedHealPrediction(unit, "player", c)
-    local maxV = c:GetMaximumHealth()
-    local amount, more = c:GetDamageAbsorbs()
-    seg:SetMinMaxValues(0, maxV)
-    if type(amount) == "nil" then amount = 0 end
-    seg:SetValue(amount)
-    over = more
-  end)
-  if not ok and UnitGetTotalAbsorbs then
-    ok = pcall(function()
-      seg:SetMinMaxValues(0, UnitHealthMax(unit))
-      local total = UnitGetTotalAbsorbs(unit)
-      if type(total) == "nil" then total = 0 end
-      seg:SetValue(total)
-    end)
-  end
+  local ok, over = false, nil
+  if c then ok, over = pcall(detailedAbsorbs, unit, c, seg) end
+  if not ok then over = nil end -- a failed pcall's second value is its error
+  if not ok and UnitGetTotalAbsorbs then ok = pcall(plainAbsorbs, unit, seg) end
   seg:SetShown(ok and true or false)
   if ok and type(over) ~= "nil" then
     edge:Show()
@@ -429,6 +482,26 @@ function P:UpdateFrame(b, keepTrail)
 end
 
 function P:UpdateUnit(id, keepTrail) self:UpdateFrame(self.buttons[id], keepTrail) end
+
+-- A polled frame on the frames' ticker (a unit with no events of its own: target of target, focus target, party
+-- targets): its health and power, which change without an event, and the whole frame only when the unit behind it
+-- is someone else (Model.PolledUnitChanged; its GUID may be hidden). The ticker does the range fade itself.
+function P:PollFrame(b)
+  if not b then return end
+  if not active(b) then
+    b.polledGuid = nil
+    return
+  end
+  local guid = UnitGUID(b.unit)
+  local changed
+  changed, b.polledGuid = Model.PolledUnitChanged(b.polledGuid, guid, isSecret(guid))
+  if changed then
+    self:UpdateFrame(b)
+    return
+  end
+  self:UpdateHealth(b)
+  self:UpdatePower(b)
+end
 
 function P:UpdateAll()
   for _, b in pairs(self.buttons) do self:UpdateFrame(b) end

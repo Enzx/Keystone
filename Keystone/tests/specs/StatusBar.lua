@@ -15,6 +15,7 @@ KeystoneSpec("Status bar: the order splits at |, unknown items are refused", fun
   l = P.ParseOrder("a, a", KNOWN)
   T.eq(#l, 1, "duplicates once")
   T.eq(P.ValidOrder("a, zz", KNOWN), false)
+  T.eq(select(2, P.ValidOrder("a, zz", KNOWN)), "unknown item 'zz'", "the message names the word")
   T.eq(P.ValidOrder("a | b | c", KNOWN), false)
   T.eq(P.ValidOrder("", KNOWN), true)
 end)

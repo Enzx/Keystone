@@ -14,7 +14,7 @@ K.version = ns.VERSION
 K.apiVersion = ns.API_VERSION
 
 --- Create (or fetch) the Lua side of a plugin. The id must match X-Keystone-Id in its TOC.
---- Set fields on the returned object: title, defaults, charDefaults, schema, migrations, options,
+--- Set fields on the returned object: title, defaults, charDefaults, globalDefaults, options,
 --- and the hooks OnInitialize(ctx), OnEnable(ctx), OnDisable(ctx), OnSettingChanged(ctx, key, value).
 function K:NewPlugin(id) return Registry:NewPlugin(id) end
 
@@ -56,6 +56,13 @@ function K:TextStyles()
   local list = {}
   for i, it in ipairs(ns.Theme.TEXT_STYLE_LIST) do list[i] = it end
   return list
+end
+
+--- The file of a font the player can pick (a "media" option with mediatype "font" stores its name), for SetFont
+--- and Theme:SetFont; nil when no font of that name is registered (a font pack that isn't loaded).
+function K:FontPath(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  return ns.Media:Fetch("font", name)
 end
 
 --- This character's key in the saved variables (Storage.CharKey): name-surname on WoW: Forever, name-realm

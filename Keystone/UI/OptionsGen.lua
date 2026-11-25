@@ -56,17 +56,19 @@ function OptionsGen.SectionChanges(plan, section, changed)
 end
 
 -- Whether a section is open: the player's choice (stored: label -> open), else open unless it is one that
--- starts collapsed.
-function OptionsGen.SectionOpen(label, stored)
+-- starts collapsed. collapsed: whether it starts collapsed, when the caller decides (nil: by its label).
+function OptionsGen.SectionOpen(label, stored, collapsed)
   local v = stored and stored[label]
   if v ~= nil then return v end
-  return not COLLAPSED_FIRST[label]
+  if collapsed == nil then collapsed = COLLAPSED_FIRST[label] end
+  return not collapsed
 end
 
 -- Keeps a choice in stored only while it differs from the section's default, as the Appearance page keeps
 -- its Advanced section (nothing stored for a page nobody changed).
-function OptionsGen.RememberSection(stored, label, open)
-  if open == not COLLAPSED_FIRST[label] then stored[label] = nil else stored[label] = open and true or false end
+function OptionsGen.RememberSection(stored, label, open, collapsed)
+  if collapsed == nil then collapsed = COLLAPSED_FIRST[label] or false end
+  if open == not collapsed then stored[label] = nil else stored[label] = open and true or false end
 end
 
 -- Section choices live in the profile's UI state (ui.sections[pluginId][label]), not in the plugin's settings:
@@ -77,29 +79,40 @@ local function sectionChoices(pluginId)
   return all and all[pluginId]
 end
 
-local function rememberSection(pluginId, label, open)
+local function rememberSection(pluginId, label, open, collapsed)
   local ui = ns.Storage.profile and ns.Storage.profile.ui
   if not ui then return end
   ui.sections = ui.sections or {}
   local mine = ui.sections[pluginId] or {}
   ui.sections[pluginId] = mine
-  OptionsGen.RememberSection(mine, label, open)
+  OptionsGen.RememberSection(mine, label, open, collapsed)
   if next(mine) == nil then ui.sections[pluginId] = nil end
   if next(ui.sections) == nil then ui.sections = nil end
 end
 
+-- The Details section of the plugin detail pane (the resolver's explanation) is remembered like a section, per
+-- plugin or adapter, and starts collapsed. It is kept under an id of its own (ui.sections["keystone.details"]
+-- [nodeId]) so it can't meet a section of the same label on a plugin's page.
+local DETAILS_ID = "keystone.details"
+function OptionsGen:DetailsOpen(nodeId)
+  return OptionsGen.SectionOpen(nodeId, sectionChoices(DETAILS_ID), true)
+end
+function OptionsGen:RememberDetails(nodeId, open)
+  rememberSection(DETAILS_ID, nodeId, open, true)
+end
+
 -- Rows --------------------------------------------------------------------------------------------------------
 
--- A row for one option. indent: how far its label sits in (inside groups); the control column stays where it
--- is on every row. The page places the row (page:Layout) and reads row.step, its height plus the gap below.
-local function makeRow(page, opt, pluginId, indent)
-  local rowH = Theme:M("row")
+-- A row for one option. depth: how many groups it sits in (its label is indented that much); the control column
+-- stays where it is on every row. The page places the row (page:Layout) and reads row.step, its height plus the
+-- gap below. Everything that follows the row metric is placed in row:SetMetrics, which the page calls again
+-- when the density changes.
+local function makeRow(page, opt, pluginId, depth)
+  local rowH, indent, top = 0, 0, 0 -- set by row:SetMetrics
   local row = CreateFrame("Frame", nil, page)
   row.opt = opt
 
   local label = W.Text(row, "body", "text2")
-  label:SetPoint("TOPLEFT", indent, -(rowH / 2 - 6))
-  label:SetWidth(LABEL_W - indent)
   label:SetJustifyH("LEFT")
   label:SetText(opt.label or opt.key)
   if opt.scope == "character" or opt.scope == "global" then
@@ -132,15 +145,17 @@ local function makeRow(page, opt, pluginId, indent)
     page:Layout()
   end
 
-  local c, unsupported
+  -- align: where the control sits in the row's first line ("center": a 16 px control centered on it, "label":
+  -- text on the label's line, else at the top).
+  local c, unsupported, align
   local t = opt.type
   if t == "toggle" then
     c = W.Toggle(row, function(v) set(v) end)
-    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH - 16) / 2)
+    align = "center"
     function row:Load() c:SetChecked(Settings:Get(pluginId, opt.key)) end
   elseif t == "range" then
     c = W.Slider(row, opt.min or 0, opt.max or 100, opt.step or 1, function(v) set(v) end)
-    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH - 16) / 2)
+    align = "center"
     c:SetWidth(180)
     local val = W.Text(row, "number", "text")
     val:SetPoint("LEFT", c, "RIGHT", 10, 0)
@@ -153,17 +168,15 @@ local function makeRow(page, opt, pluginId, indent)
     end
   elseif t == "select" and opt.widget == "spots" then
     c = OptionsGen.Spots(row, opt, function(v) set(v) end)
-    c:SetPoint("TOPLEFT", CONTROL_X, 0)
     row.controlH = c:GetHeight()
     function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) end
   elseif t == "select" or t == "media" then
     c = W.Dropdown(row, function() return Settings:Values(opt) end, function(v) set(v) end)
-    c:SetPoint("TOPLEFT", CONTROL_X, 0)
     c:SetWidth(200)
     function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) end
   elseif t == "color" then
     c = W.ColorSwatch(row, function() return Settings:Get(pluginId, opt.key) end, function(hex) set(hex) end)
-    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH - 16) / 2)
+    align = "center"
     local hex = W.Text(row, "number", "text2")
     hex:SetPoint("LEFT", c, "RIGHT", 8, 0)
     function row:Load()
@@ -172,7 +185,6 @@ local function makeRow(page, opt, pluginId, indent)
     end
   elseif t == "text" then
     c = W.EditBox(row, { mono = opt.mono, onCommit = function(text) set(text) end })
-    c:SetPoint("TOPLEFT", CONTROL_X, 0)
     c:SetWidth(opt.width or 240)
     function row:Load() c:SetText(tostring(Settings:Get(pluginId, opt.key) or "")) c:SetInvalid(false) end
   elseif t == "execute" then
@@ -180,13 +192,12 @@ local function makeRow(page, opt, pluginId, indent)
       local plugin = Registry.plugins[pluginId]
       if opt.func then ns.Guard:Try(plugin and plugin.ctx, "execute", opt.func, plugin and plugin.ctx) end
     end)
-    c:SetPoint("TOPLEFT", CONTROL_X, 0)
     label:SetText("")
     function row:Load() end
   else
     -- A type this page has no control for: the row says so, and the rest of the page still works.
     c = W.Text(row, "small", "textMuted")
-    c:SetPoint("TOPLEFT", CONTROL_X, -(rowH / 2 - 6))
+    align = "label"
     c:SetText(("control type '%s' is not supported"):format(tostring(t)))
     function row:Load() end
     unsupported = true
@@ -201,12 +212,26 @@ local function makeRow(page, opt, pluginId, indent)
   note:SetWordWrap(true)
   err:SetWordWrap(true)
   err:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -3)
-  local top = math.max(rowH, row.controlH or 0)
-  note:SetPoint("TOPLEFT", CONTROL_X, -(top + 3))
+
+  -- Places what follows the row metric (the first line's height) and the indent (groups' indent follows pad
+  -- and gap): the label, the control's height in the row, where the note starts. Fit then places them across.
+  local controlY = 0
+  function row:SetMetrics(indentUnit)
+    rowH, indent = Theme:M("row"), depth * indentUnit
+    top = math.max(rowH, self.controlH or 0)
+    label:ClearAllPoints()
+    label:SetPoint("TOPLEFT", indent, -(rowH / 2 - 6))
+    label:SetWidth(LABEL_W - indent)
+    controlY = (align == "center" and -(rowH - 16) / 2) or (align == "label" and -(rowH / 2 - 6)) or 0
+    c:ClearAllPoints()
+    c:SetPoint("TOPLEFT", CONTROL_X, controlY)
+    note:ClearAllPoints()
+    note:SetPoint("TOPLEFT", CONTROL_X, -(top + 3))
+    self.measured = nil
+  end
 
   -- Lays the row out for the page's width: the label column shrinks on narrow pages, and controls and
   -- notes stay inside the page.
-  local controlY = select(5, c:GetPoint(1)) or 0
   local baseWidth = c:GetWidth()
   function row:Fit(width)
     if not width or width <= 0 then return end
@@ -279,38 +304,68 @@ local function makeRow(page, opt, pluginId, indent)
   return row
 end
 
--- Places around a frame as a 3x3 grid (the middle: the frame's own place). values: the option's, keyed tl, t, tr,
--- l, default, r, bl, b, br.
-local SPOT_GRID = { "tl", "t", "tr", "l", "default", "r", "bl", "b", "br" }
+-- Places as a 3x3 grid: around a frame, or on an icon. The option's values are keyed tl, t, tr, l, r, bl, b, br
+-- for the eight outer cells; the middle cell is its one value that is none of those (the frame's own place, a
+-- panel of its own, the icon's middle). A cell the option has no value for is drawn faint and takes no click. The
+-- name of the place picked stands beside the grid.
+local SPOT_GRID = { "tl", "t", "tr", "l", false, "r", "bl", "b", "br" }
+local SPOT_KEYS = {}
+for _, k in ipairs(SPOT_GRID) do if k then SPOT_KEYS[k] = true end end
+
+-- The grid's cells for a list of values ({ value, text }): nine of { value, text } in grid order, false for a cell
+-- without a value.
+function OptionsGen.SpotCells(values)
+  local text, middle = {}, nil
+  for _, v in ipairs(values) do
+    text[v.value] = v.text
+    if not SPOT_KEYS[v.value] and middle == nil then middle = v.value end
+  end
+  local cells = {}
+  for i, key in ipairs(SPOT_GRID) do
+    local value = key or middle
+    cells[i] = (value ~= nil and text[value] ~= nil) and { value = value, text = text[value], middle = not key } or false
+  end
+  return cells
+end
+
 function OptionsGen.Spots(parent, opt, onPick)
   local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   W.Backdrop(f, "surface1", "borderStrong")
   local bw, bh, gap, pad = 16, 9, 2, 3
   f:SetSize(pad * 2 + bw * 3 + gap * 2, pad * 2 + bh * 3 + gap * 2)
-  local text = {}
-  for _, v in ipairs(Settings:Values(opt)) do text[v.value] = v.text end
+  f.caption = W.Text(f, "small", "text2")
+  f.caption:SetPoint("LEFT", f, "RIGHT", 8, 0)
   f.cells = {}
-  for i, value in ipairs(SPOT_GRID) do
+  for i, cell in ipairs(OptionsGen.SpotCells(Settings:Values(opt))) do
     local b = CreateFrame("Button", nil, f)
     b:SetSize(bw, bh)
     b:SetPoint("TOPLEFT", pad + ((i - 1) % 3) * (bw + gap), -(pad + math.floor((i - 1) / 3) * (bh + gap)))
-    b.fill = W.Fill(b, value == "default" and "surface2" or "surface3")
+    b.rest = cell and (cell.middle and "surface2" or "surface3") or "surface1"
+    b.fill = W.Fill(b, b.rest)
     b.fill:SetAllPoints()
-    b.value = value
-    b:SetScript("OnClick", function() f:SetValue(value) onPick(value) end)
-    W.Tip(b, text[value] or value)
+    if cell then
+      b.value, b.text = cell.value, cell.text
+      b:SetScript("OnClick", function() f:SetValue(cell.value) onPick(cell.value) end)
+      W.Tip(b, cell.text)
+    else
+      b:EnableMouse(false)
+    end
     f.cells[#f.cells + 1] = b
   end
   function f:SetValue(v)
     self.value = v
+    local name = ""
     for _, b in ipairs(self.cells) do
-      W.SetFill(b.fill, b.value == v and "accent" or (b.value == "default" and "surface2" or "surface3"))
+      local picked = b.value ~= nil and b.value == v
+      if picked then name = b.text or "" end
+      W.SetFill(b.fill, picked and "accent" or b.rest)
     end
+    self.caption:SetText(name)
   end
   -- Same method as every other control: disabled cells don't take clicks, and the grid dims.
   function f:SetEnabled(on)
     on = on and true or false
-    for _, b in ipairs(self.cells) do b:SetEnabled(on) end
+    for _, b in ipairs(self.cells) do if b.value ~= nil then b:SetEnabled(on) end end
     self:SetAlpha(on and 1 or W.DISABLED_ALPHA)
   end
   return f
@@ -328,8 +383,8 @@ local function buildPage(parent, pluginId, options, showHidden)
   page:SetPoint("RIGHT")
   page.rows = {}
   local plan = OptionsGen.Plan(options, showHidden)
-  local indent = Theme:M("pad") + Theme:M("gap")
-  local groupStep, groupEndGap = Theme:M("row"), Theme:M("gap")
+  -- Set by page:ApplyMetrics from the density in effect.
+  local groupEndGap = 0
   -- items[i]: the frame drawn for plan[i]; closes[i]: how many groups end after it.
   local items, closes = {}, {}
 
@@ -346,33 +401,49 @@ local function buildPage(parent, pluginId, options, showHidden)
       -- A group's label is lesser than a section's (small capitals, no line), and a thin line runs down the
       -- left of its children to its last one, so the rows after it don't read as part of it.
       local g = CreateFrame("Frame", nil, page)
-      g:SetHeight(groupStep)
-      local x = e.depth * indent
-      local lbl = W.SectionLabel(g, e.label)
-      lbl:SetPoint("LEFT", x, 0)
+      g.label = W.SectionLabel(g, e.label)
       g.guide = W.Fill(g, "borderSubtle", "ARTWORK")
       g.guide:SetWidth(1)
-      g.guideX = x + 2
-      g.step, g.offsetY = groupStep, 0
+      g.offsetY = 0
       items[i] = g
       closes[e.last] = (closes[e.last] or 0) + 1
     else
-      local row = makeRow(page, e.opt, pluginId, e.depth * indent)
+      local row = makeRow(page, e.opt, pluginId, e.depth)
       row.offsetY = 0
       page.rows[#page.rows + 1] = row
       items[i] = row
     end
   end
 
-  -- Each group's line runs from under its label to the bottom of its last entry (always a row: empty groups
-  -- are left out of the plan), wherever the layout puts them.
-  for i, e in ipairs(plan) do
-    if e.kind == "group" then
-      local g = items[i]
-      g.guide:SetPoint("TOPLEFT", g, "BOTTOMLEFT", g.guideX, 0)
-      g.guide:SetPoint("BOTTOMLEFT", items[e.last], "BOTTOMLEFT", g.guideX, 0)
+  -- What follows the density: a group's height and indent, each row's metrics. The page is built with the
+  -- metrics in effect and placed again when they change (Compact density on a page built Comfortable).
+  local function metricKey() return Theme:M("row") .. ":" .. Theme:M("pad") .. ":" .. Theme:M("gap") end
+  function page:ApplyMetrics()
+    self.metrics = metricKey()
+    local indent = Theme:M("pad") + Theme:M("gap")
+    local groupStep = Theme:M("row")
+    groupEndGap = Theme:M("gap")
+    for i, e in ipairs(plan) do
+      local item = items[i]
+      if e.kind == "group" then
+        -- The line runs from under the label to the bottom of the group's last entry (always a row: empty
+        -- groups are left out of the plan), wherever the layout puts them.
+        local x = e.depth * indent
+        item:SetHeight(groupStep)
+        item.step = groupStep
+        item.label:ClearAllPoints()
+        item.label:SetPoint("LEFT", x, 0)
+        item.guide:ClearAllPoints()
+        item.guide:SetPoint("TOPLEFT", item, "BOTTOMLEFT", x + 2, 0)
+        item.guide:SetPoint("BOTTOMLEFT", items[e.last], "BOTTOMLEFT", x + 2, 0)
+      elseif e.kind == "row" then
+        item:SetMetrics(indent)
+      end
+      item.y = nil -- placed again by the next Layout
     end
+    self.fitWidth = nil
   end
+  page:ApplyMetrics()
 
   -- Places what is shown from the top: a collapsed section shows only its header (with how many of its
   -- options the player changed), and everything below moves up.
@@ -410,6 +481,7 @@ local function buildPage(parent, pluginId, options, showHidden)
     for _, r in ipairs(self.rows) do r:Fit(w) end
   end
   function page:Refresh()
+    if self.metrics ~= metricKey() then self:ApplyMetrics() end
     self:Fit()
     for _, r in ipairs(self.rows) do r:Refresh() end
     self:Layout()
@@ -428,6 +500,10 @@ local function buildPage(parent, pluginId, options, showHidden)
   ns.Bus:Listen(nil, "KS_THEME_CHANGED", function()
     for _, r in ipairs(page.rows) do r.measured = nil end
     if page:IsVisible() then page:Refresh() end
+  end)
+  -- A page kept by its caller (ctx:OptionList) and shown again after a density change catches up then.
+  page:HookScript("OnShow", function(self)
+    if self.metrics ~= metricKey() then self:Refresh() end
   end)
   page:Refresh()
   return page

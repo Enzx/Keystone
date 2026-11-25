@@ -29,11 +29,9 @@ Bus:RegisterEvent(nil, "ADDON_LOADED", function(_, name)
   if name ~= ADDON then return end
   Storage:Init()
   Telemetry:Init()
-  if Storage.migratedFrom then
-    Telemetry:Log("INFO", "core", ("character data moved from key %q to %q"):format(Storage.migratedFrom, Storage.charKey))
-  end
   ns.Media:Init()
   ns.Layout:Init()
+  ns.Elements:Init()
   ns.Feedback:Init()
   Telemetry:Mark("core loaded")
 end)
@@ -60,6 +58,8 @@ Bus:RegisterEvent(nil, "PLAYER_LOGIN", function()
     C_Timer.After(2, notifyPlan)
   end
   ns.Manager:RegisterSettingsEntry()
+  -- The first-run style prompt, once per account, when the player is in the world and out of combat.
+  ns.Welcome:Init()
   Telemetry:Mark("ready")
 end)
 

@@ -128,14 +128,16 @@ function P:SwingMeleeOff(why, text)
 end
 
 -- Reading the game -----------------------------------------------------------------------------------------------
--- Attack speeds and what you have equipped. Returns the old speeds, to rescale swings under way.
+-- Attack speeds and what you have equipped. Returns the old speeds, to rescale swings under way. These events come
+-- in bursts in combat, so the tables are reused: the returned one holds until the next read.
 function P:SwingReadSpeeds()
-  local s = self.speeds
-  local old = { main = s.main, off = s.off, ranged = s.ranged }
+  local s, old = self.speeds, self.speedsBefore
+  old.main, old.off, old.ranged = s.main, s.off, s.ranged
   local main, off = UnitAttackSpeed("player")
   local ranged
   if UnitRangedDamage then ranged = UnitRangedDamage("player") end
-  s.hidden = { main = isSecret(main), off = isSecret(off), ranged = isSecret(ranged) }
+  local hidden = s.hidden
+  hidden.main, hidden.off, hidden.ranged = isSecret(main), isSecret(off), isSecret(ranged)
   s.main, s.off, s.ranged = Swing.Seconds(plain(main)), Swing.Seconds(plain(off)), Swing.Seconds(plain(ranged))
   -- The off-hand speed is there only while dual wielding; a hidden one can't say, so the lane stays.
   self.gear.dual = s.off ~= nil or s.hidden.off
@@ -472,7 +474,7 @@ end
 
 function P:SwingEnable(ctx)
   self.swingState = Swing.New()
-  self.speeds = { hidden = {} }
+  self.speeds, self.speedsBefore = { hidden = {} }, {}
   self.gear = { dual = false, ranged = false }
   self.swingOff = {}
   self.swingPreview = false

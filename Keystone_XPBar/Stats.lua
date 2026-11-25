@@ -59,6 +59,36 @@ function Stats.Gain(before, after)
   return after.xp - before.xp
 end
 
+-- The level the bar draws a reading at. A level-up counted early (the reading is `rolled`) is drawn at the new
+-- level already: the bar plays its level-up then, instead of gliding back to the new level's value at the old
+-- level first. The reading with the new level then changes nothing.
+function Stats.ShownLevel(reading)
+  return reading.rolled and reading.level + 1 or reading.level
+end
+
+-- Where along the bar the XP gain badge sits: its left edge, from the bar's left end. at: "fill" (the edge of the
+-- fill, `fill` being 0..1), "start", "middle" or "end". The badge is centred on that point, kept over the bar
+-- (flush with an end near it), then kept on the screen. All in the badge's units: barLeft is the bar's left edge
+-- from the screen's, screenWidth the screen's width (both optional).
+function Stats.BadgeX(at, fill, barWidth, badgeWidth, barLeft, screenWidth)
+  local x
+  if at == "start" then x = 0
+  elseif at == "middle" then x = barWidth / 2
+  elseif at == "end" then x = barWidth
+  else x = math.max(0, math.min(fill or 0, 1)) * barWidth end
+  local left = math.max(0, math.min(x - badgeWidth / 2, barWidth - badgeWidth))
+  if barLeft and screenWidth then
+    left = math.max(-barLeft, math.min(left, screenWidth - barLeft - badgeWidth))
+  end
+  return left
+end
+
+-- Whether the badge goes under the bar: when the room above it, up to the top of the screen, can't hold what the
+-- badge needs (its height, the gap and how far it drifts). A bar at the top edge (the status bar there) has none.
+function Stats.BadgeBelow(roomAbove, need)
+  return roomAbove ~= nil and roomAbove < need
+end
+
 -- Stores a gain at the current active time and forgets gains older than the history.
 function Stats.Record(session, amount)
   session.gained = session.gained + amount

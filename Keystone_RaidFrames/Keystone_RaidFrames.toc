@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: Keystone - Raid Frames
+## Notes: Raid frames by raid group, role or class, with pets: class colors, health text, heals and shields, debuffs you can remove, a centre debuff, your buffs, aggro, range fade, role, leader, marker and ready check icons, a test raid, one panel or one per group, placed in Keystone's mover.
+## Version: 0.2.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: raid.frames
+## X-Keystone-Version: 0.2.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Category: Combat
+
+Model.lua
+Auras.xml
+Options.lua
+Cell.lua
+Auras.lua
+Updates.lua
+Headers.lua
+Preview.lua
+Blizzard.lua
+RaidFrames.lua

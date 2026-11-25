@@ -6,38 +6,48 @@
 -- timers, dispel colors and tooltips. Keystone picks the filters, sizes and placement, and builds the parts of
 -- each icon when the container makes it.
 --
--- Each frame's auras sit in a panel of their own (placed in the mover; its size says how many icons fit): a buff
--- row and a debuff row, each with your own auras first (optionally bigger) and then everybody else's. Debuffs
--- lead on enemies. Once a container lays out auras its size is secret: the only thing anchored to one is the
--- other row. Icons already made can't be restyled while auras are secret, so a restyle then waits until they
--- aren't.
+-- Each frame has a buff row and a debuff row, each with your own auras first (optionally bigger) and then
+-- everybody else's; debuffs lead on enemies. A row is attached to its frame (above, below, left or right of it)
+-- or sits in the frame's aura panel, placed and sized in the mover. Attached rows are children of the frame's
+-- secure unit button: the containers are protected, and as the button's children they follow it wherever the
+-- frame goes and hide with it, with nothing to move in combat. Once a container lays out auras its size is secret:
+-- the only thing anchored to one is the other row on the same side. Icons already made can't be restyled while
+-- auras are secret, so a restyle then waits until they aren't.
 local _, U = ...
 local Model = U.Model
 local P = U.Plugin
+local K = LibStub("Keystone-1.0")
 
-local isSecret = issecretvalue or function() return false end
+local isSecret = U.Shared.isSecret
+local truthy = U.Shared.truthy
+local CAST_KEY = U.Shared.CAST_KEY
 local AURA, GAP = Model.AURA_ICON, Model.AURA_GAP
 local CROP = 0.08
 local EDGE = 2           -- the dark edge (and the dispel color on debuffs) around an icon, in icon units
-local COUNTDOWN_FROM = 60 -- time left shows in the last minute
+-- A row's maximum line size is a little over its icons' length, so a full row isn't wrapped by a rounding error.
+local LINE_SLACK = 0.5
 local KINDS = { "buffs", "debuffs" }
 local GROUPS = { "mine", "other" }
 local FILTER_OF = { buffs = "HELPFUL", debuffs = "HARMFUL" }
 local AURA_KEY = { player = "auraPlayer", target = "auraTarget", focus = "auraFocus" }
 P.AURA_KEY = AURA_KEY
+-- Each kind's settings (Options.lua).
+local KIND_KEYS = {
+  buffs = { shown = "auraBuffs", size = "auraBuffSize", place = "auraBuffPlace", perRow = "auraBuffPerRow",
+            rows = "auraBuffRows" },
+  debuffs = { shown = "auraDebuffs", size = "auraDebuffSize", place = "auraDebuffPlace", perRow = "auraDebuffPerRow",
+              rows = "auraDebuffRows" },
+}
 
--- Sample icons for the mover.
+-- Sample icons for the mover; debuffs take the dispel colors in turn ("Only those you can remove" skips none).
 local SAMPLES = {
   buffs = { "Interface\\Icons\\Spell_Holy_WordFortitude", "Interface\\Icons\\Spell_Nature_Regeneration",
             "Interface\\Icons\\Spell_Holy_MagicalSentry", "Interface\\Icons\\Spell_Nature_Rejuvenation" },
   debuffs = { "Interface\\Icons\\Spell_Shadow_ShadowWordPain", "Interface\\Icons\\Ability_Warrior_Sunder",
               "Interface\\Icons\\Spell_Shadow_CurseOfTounges" },
 }
-
-local function truthy(v)
-  if isSecret(v) then return false end
-  return v and true or false
-end
+local SAMPLE_TYPES = { "Magic", "Curse", "Disease", "Poison", "none" }
+local SAMPLE_REMOVABLE = { "Magic", "Curse", "Disease", "Poison" }
 
 local function aurasSecret()
   if C_Secrets and C_Secrets.ShouldAurasBeSecret then return truthy(C_Secrets.ShouldAurasBeSecret()) end
@@ -49,44 +59,123 @@ local function eventValid(ev)
   return false
 end
 
--- Time left: whole seconds, tenths in the last one; shown only for the last minute (a step curve on its color).
-local formatter, countdownCurve
-local function countdownOptions()
-  if formatter == nil then
-    formatter = false
-    if C_StringUtil and C_StringUtil.CreateNumericRuleFormatter and Enum.NumericRuleFormatRounding then
-      local ok, f = pcall(C_StringUtil.CreateNumericRuleFormatter)
-      if ok and f then
-        local down = Enum.NumericRuleFormatRounding.Down
-        f:SetBreakpoints({
-          { threshold = 0, format = "%.1f", step = 0.1, rounding = down },
-          { threshold = 1, format = "%d", step = 1, rounding = down },
-        })
-        formatter = f
+local function dispelColor(t)
+  local c = DebuffTypeColor and DebuffTypeColor[t]
+  if c then return c.r, c.g, c.b end
+  local f = Model.DISPEL_COLORS[t] or Model.DISPEL_COLORS.none
+  return f[1], f[2], f[3]
+end
+
+local function numberFont(Theme)
+  local npath, _, flags = Theme:Font("number")
+  return npath, (flags and flags ~= "") and flags or "OUTLINE"
+end
+
+-- The time left's color by the seconds left (a step curve): the chosen color, the theme's warning red in the last
+-- seconds when that is on, and invisible until the time shows (Model.AuraTimeSteps). One curve per combination.
+local curves = {}
+local function timeCurve(color, from, warn)
+  local Theme = P.ctx:Theme()
+  local red = warn and Theme:HudHex("poor") or ""
+  local key = color .. "|" .. from .. "|" .. red
+  local curve = curves[key]
+  if curve == nil then
+    curve = false
+    if C_CurveUtil and C_CurveUtil.CreateColorCurve and Enum.LuaCurveType then
+      local r, g, b = K.HexToRGB(color)
+      local wr, wg, wb = K.HexToRGB(red)
+      curve = C_CurveUtil.CreateColorCurve()
+      curve:SetType(Enum.LuaCurveType.Step)
+      for _, step in ipairs(Model.AuraTimeSteps(from, warn)) do
+        if step.color == "warn" then curve:AddPoint(step.at, CreateColor(wr, wg, wb, 1))
+        else curve:AddPoint(step.at, CreateColor(r, g, b, step.color == "hidden" and 0 or 1)) end
       end
     end
+    curves[key] = curve
   end
-  if countdownCurve == nil then
-    countdownCurve = false
-    if C_CurveUtil and C_CurveUtil.CreateColorCurve and Enum.LuaCurveType then
-      local r, g, b = P.ctx:Theme():Hud("value")
-      local c = C_CurveUtil.CreateColorCurve()
-      c:SetType(Enum.LuaCurveType.Step)
-      c:AddPoint(0, CreateColor(r, g, b, 1))
-      c:AddPoint(COUNTDOWN_FROM, CreateColor(r, g, b, 0))
-      countdownCurve = c
+  return curve
+end
+
+-- The number formats for the time left (Model.AuraTimeRules), each made once: "long" with minutes and hours, and
+-- "short" in seconds only. The long one's rules divide the seconds through a rule's components; a client that
+-- doesn't keep the components would write the seconds with an "m" after them, so the rules are read back, and
+-- when the components are gone the long format counts as unavailable (false).
+local formatters = {}
+local function timeFormatter(long)
+  local key = long and "long" or "short"
+  local f = formatters[key]
+  if f ~= nil then return f end
+  f = false
+  if C_StringUtil and C_StringUtil.CreateNumericRuleFormatter and Enum.NumericRuleFormatRounding then
+    local ok, made = pcall(C_StringUtil.CreateNumericRuleFormatter)
+    if ok and made then
+      local set = pcall(made.SetBreakpoints, made, Model.AuraTimeRules(long, Enum.NumericRuleFormatRounding.Down))
+      if set and long then
+        set = false
+        local read, got = pcall(made.GetBreakpoints, made)
+        for _, rule in ipairs(read and type(got) == "table" and got or {}) do
+          if type(rule.components) == "table" and rule.components[1] then set = true end
+        end
+      end
+      if set then f = made end
     end
   end
+  formatters[key] = f
+  return f
+end
+
+-- Whether the time can be written in minutes and hours on this client.
+function P:AuraTimeLong()
+  return timeFormatter(true) and true or false
+end
+
+-- From how many seconds the time shows on this client: without the long format nothing shows above five minutes
+-- (Always would write half an hour as 1800).
+local SHORT_MAX = 300
+local function timeFrom(from)
+  if from and from > SHORT_MAX and not timeFormatter(true) then return SHORT_MAX end
+  return from
+end
+
+-- The time left on an icon: the number format, and its color by the seconds left when the color changes (hidden
+-- until the time shows, red in the last seconds). A time that always shows in one color needs no curve: the font
+-- string's own color does it.
+local function countdownOptions(style)
+  local from = timeFrom(style.timeFrom) or math.huge
   local opts = {}
-  if formatter then opts.textFormatter = formatter end
-  if countdownCurve and Enum.DurationTextBindingProperty then
-    opts.textColor = { curve = countdownCurve, property = Enum.DurationTextBindingProperty.RemainingDuration }
+  local f = from > 60 and timeFormatter(true) or timeFormatter(false)
+  if f then opts.textFormatter = f end
+  if from < math.huge or style.timeWarn then
+    local curve = timeCurve(style.timeColor or P.ctx:Theme():HudHex("value"), from, style.timeWarn)
+    if curve and Enum.DurationTextBindingProperty then
+      opts.textColor = { curve = curve, property = Enum.DurationTextBindingProperty.RemainingDuration }
+    end
   end
   return opts
 end
 
 -- Icons ------------------------------------------------------------------------------------------------------
--- Sizes, swipe and time left of one icon. Only while auras aren't secret (see RestyleAuras).
+-- The style of a group's icons from a frame's settings (read: the frame's own, or those for all frames for the
+-- party's rows): size in icon units (bigger for your own when big), swipe, time left, stack count, and the font
+-- and text style of both texts (font: the file, nil for the theme's number font; textStyle: nil for Keystone's).
+local function iconStyle(style, read, big, look)
+  style.size = big and math.floor(AURA * (1 + read("auraBigBy") / 100) + 0.5) or AURA
+  style.swipe = read("auraSwipe")
+  style.timeFrom = Model.AuraTimeFrom(read("auraTimeShown"))
+  style.timeSize = read("auraTimeSize")
+  style.timePlace = read("auraTimePlace")
+  style.timeColor = read("auraTimeColor")
+  style.timeWarn = read("auraTimeWarn")
+  style.font = K:FontPath(read("auraTextFont"))
+  local textStyle = read("auraTextStyle")
+  style.textStyle = textStyle ~= "keystone" and textStyle or nil
+  style.stacks = read("auraStacks")
+  style.stackSize = read("auraStackSize")
+  style.stackPlace = read("auraStackPlace")
+  style.edge = { Model.AuraEdge(look) }
+end
+
+-- Sizes, swipe, time left and stack count of one icon. Only while auras aren't secret (see RestyleAuras).
 function P:StyleAuraButton(button, style)
   button:SetSize(style.size, style.size)
   -- The edge in the look's color (debuffs draw their dispel color over it).
@@ -95,13 +184,24 @@ function P:StyleAuraButton(button, style)
   button.CooldownHolder:SetAlpha(style.swipe and 1 or 0)
   cd:SetDrawSwipe(style.swipe and true or false)
   local Theme = self.ctx:Theme()
-  local npath, _, flags = Theme:Font("number")
-  flags = (flags and flags ~= "") and flags or "OUTLINE"
+  local npath, flags = numberFont(Theme)
+  local path = style.font or npath
   local scale = style.size / AURA
-  Theme:SetFont(button.Count, npath, math.floor(13 * scale + 0.5), flags)
-  Theme:SetFont(button.Countdown, npath, math.floor(12 * scale + 0.5), flags)
-  if style.countdown then
-    button:SetDurationText(button.Countdown, countdownOptions())
+  Theme:SetFont(button.Count, path, Model.AuraTextSize(Model.AURA_STACK_TEXT, style.stackSize, scale), flags, style.textStyle)
+  local corner = Model.AuraTextPoint(style.stackPlace, "br")
+  button.Count:ClearAllPoints()
+  button.Count:SetPoint(corner.point, corner.x, corner.y)
+  button.Count:SetJustifyH(corner.justify)
+  -- The container keeps setting the count; hiding its holder hides it whatever the count.
+  button.TextHolder:SetAlpha(style.stacks == false and 0 or 1)
+  Theme:SetFont(button.Countdown, path, Model.AuraTextSize(Model.AURA_TIME_TEXT, style.timeSize, scale), flags, style.textStyle)
+  local at = Model.AuraTextPoint(style.timePlace, "t")
+  button.Countdown:ClearAllPoints()
+  button.Countdown:SetPoint(at.point, at.x, at.y)
+  button.Countdown:SetJustifyH(at.justify)
+  button.Countdown:SetTextColor(K.HexToRGB(style.timeColor or Theme:HudHex("value")))
+  if style.timeFrom then
+    button:SetDurationText(button.Countdown, countdownOptions(style))
     button.CountdownHolder:SetAlpha(1)
   else
     button:ClearDurationText()
@@ -155,10 +255,9 @@ local function initButton(button, kind, style, a)
   button.Countdown = button.CountdownHolder:CreateFontString(nil, "OVERLAY")
   button.Countdown:SetPoint("TOP", 0, -2)
   -- Fonts before the container sees the texts: it sets the stack count as soon as it has the font string.
-  local npath, _, flags = P.ctx:Theme():Font("number")
-  flags = (flags and flags ~= "") and flags or "OUTLINE"
-  button.Count:SetFont(npath, 13, flags)
-  button.Countdown:SetFont(npath, 12, flags)
+  local npath, flags = numberFont(P.ctx:Theme())
+  button.Count:SetFont(npath, Model.AURA_STACK_TEXT, flags)
+  button.Countdown:SetFont(npath, Model.AURA_TIME_TEXT, flags)
 
   button:SetIcon(button.Icon)
   button:SetApplicationCount(button.Count)
@@ -169,12 +268,13 @@ local function initButton(button, kind, style, a)
 end
 
 -- Rows -------------------------------------------------------------------------------------------------------
-function P:BuildAuras(def, f)
-  if self.aurasUnsupported then return end
-  local a = { def = def, unit = def.unit, panel = f, style = { buffs = {}, debuffs = {} }, hostile = false,
-              outOfSight = false, count = { buffs = 0, debuffs = 0 } }
+-- A frame's rows, made once its unit button exists (b). Out of combat: the containers are protected.
+function P:BuildAuras(def, b)
+  if self.aurasUnsupported or self.auras[def.id] then return end
+  local a = { def = def, unit = def.unit, button = b, style = { buffs = {}, debuffs = {} }, hostile = false,
+              outOfSight = false, samples = {} }
   for _, kind in ipairs(KINDS) do
-    local ok, c = pcall(CreateFrame, "AuraContainer", nil, f, "CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
+    local ok, c = pcall(CreateFrame, "AuraContainer", nil, b, "CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
     if not ok or not c then
       self.ctx:Log("WARN", "aura rows aren't available on this client: " .. tostring(c))
       self.ctx:Feedback("toast", { text = "Unit Frames: auras unavailable", sub = "See /ks diag", kind = "warning", priority = "low" })
@@ -206,22 +306,17 @@ function P:BuildAuras(def, f)
     a[kind] = c
   end
 
-  -- Samples for the mover, so the rows can be placed with nothing targeted.
-  a.samples = CreateFrame("Frame", nil, f)
-  a.samples:SetAllPoints()
-  a.samples:Hide()
-  a.samples.list = {}
+  -- Samples for the mover, one holder per row, so the rows can be set up with nothing targeted. An attached row's
+  -- holder sits outside the frame's mover box, so it takes the click that opens the frame's Auras tab itself.
+  local W = self.ctx:UI()
   for _, kind in ipairs(KINDS) do
-    for _, path in ipairs(SAMPLES[kind]) do
-      local s = a.samples:CreateTexture(nil, "ARTWORK")
-      s:SetTexture(path)
-      s:SetTexCoord(CROP, 1 - CROP, CROP, 1 - CROP)
-      s.kind = kind
-      s.edge = a.samples:CreateTexture(nil, "BACKGROUND")
-      s.edge:SetPoint("TOPLEFT", s, "TOPLEFT", -1, 1)
-      s.edge:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", 1, -1)
-      a.samples.list[#a.samples.list + 1] = s
-    end
+    local h = CreateFrame("Button", nil, b)
+    h:Hide()
+    h:RegisterForClicks("LeftButtonUp")
+    h:SetScript("OnClick", function() if P.moverOn then P:OpenFrameSettings(def.id, "auras") end end)
+    W.Tip(h, def.title .. (kind == "buffs" and " buffs" or " debuffs"), "Click for this frame's aura settings.")
+    h.icons = {}
+    a.samples[kind] = h
   end
 
   self.auras[def.id] = a
@@ -247,18 +342,24 @@ function P:AuraReport(id)
   if not a then
     return ("auras %s: not built (unsupported=%s, on=%s)"):format(id, tostring(self.aurasUnsupported), tostring(self:AurasOn(id)))
   end
-  local f = a.panel
+  local L = a.layout or {}
+  local f = self.ctx:PanelFrame(Model.AuraPanelId(id))
   local parts = {
-    ("auras %s: on=%s unit=%s exists=%s hostile=%s oos=%s budget=%s/%s"):format(id, tostring(self:AurasOn(id)), a.unit,
-      show(UnitExists(a.unit)), tostring(a.hostile), tostring(a.outOfSight), tostring(a.count.buffs), tostring(a.count.debuffs)),
+    ("auras %s: on=%s unit=%s exists=%s hostile=%s oos=%s"):format(id, tostring(self:AurasOn(id)), a.unit,
+      show(UnitExists(a.unit)), tostring(a.hostile), tostring(a.outOfSight)),
     ("panel shown=%s visible=%s alpha=%s size=%sx%s left=%s bottom=%s"):format(ask(f, "IsShown"), ask(f, "IsVisible"),
       ask(f, "GetAlpha"), ask(f, "GetWidth"), ask(f, "GetHeight"), ask(f, "GetLeft"), ask(f, "GetBottom")),
   }
   for _, kind in ipairs(KINDS) do
-    local c = a[kind]
-    parts[#parts + 1] = ("%s shown=%s visible=%s scale=%s mine=%s other=%s"):format(kind, ask(c, "IsShown"), ask(c, "IsVisible"),
-      ask(c, "GetScale"), ask(c, "GetAuraGroupFrameCount", "mine"), ask(c, "GetAuraGroupFrameCount", "other"))
+    local c, K = a[kind], L[kind] or {}
+    parts[#parts + 1] = ("%s %s/%s budget=%s shown=%s visible=%s scale=%s mine=%s other=%s"):format(kind, tostring(K.shown),
+      tostring(K.place), tostring(K.count), ask(c, "IsShown"), ask(c, "IsVisible"), ask(c, "GetScale"),
+      ask(c, "GetAuraGroupFrameCount", "mine"), ask(c, "GetAuraGroupFrameCount", "other"))
   end
+  -- The time left: what is asked for, and which number format the client took (long: minutes and hours).
+  parts[#parts + 1] = ("time shown=%s format=%s curve=%s"):format(tostring(self:Opt(a.def, "auraTimeShown")),
+    timeFormatter(true) and "long" or (timeFormatter(false) and "seconds" or "none"),
+    tostring(C_CurveUtil ~= nil and C_CurveUtil.CreateColorCurve ~= nil))
   if a.initError then parts[#parts + 1] = "icon setup error: " .. a.initError end
   return table.concat(parts, " | ")
 end
@@ -271,73 +372,214 @@ function P:AuraDiagnose(id)
   self.ctx:After(1, function() P.ctx:Log("INFO", P:AuraReport(id)) end)
 end
 
+-- Whether a frame shows auras: the frame and its aura toggle on, and buffs or debuffs shown.
 function P:AurasOn(id)
+  local key, def = AURA_KEY[id], Model.BY_ID[id]
+  if not key or not def then return false end
   local ctx = self.ctx
-  local key = AURA_KEY[id]
-  return key ~= nil and ctx:Get(P.SHOW_KEY[id]) and ctx:Get(key) and ctx:Get("auraFilter") ~= "off" or false
+  if not (ctx:Get(P.SHOW_KEY[id]) and ctx:Get(key)) then return false end
+  return self:Opt(def, "auraBuffs") ~= "off" or self:Opt(def, "auraDebuffs") ~= "off"
 end
 
--- Size, flow, filters and placement of a frame's rows. Out of combat (it rescales the containers).
+-- Whether a frame's aura panel is needed: a row shown in it.
+function P:AuraPanelWanted(def)
+  if not self:AurasOn(def.id) then return false end
+  for _, kind in ipairs(KINDS) do
+    local keys = KIND_KEYS[kind]
+    if self:Opt(def, keys.shown) ~= "off" and self:Opt(def, keys.place) == "panel" then return true end
+  end
+  return false
+end
+
+-- Room to leave between the frame and an attached row: the target's combo pips over its top edge, and a cast
+-- bar riding above or below the frame (Cast.lua: PlaceCast sets where).
+function P:AuraClearance(def)
+  local top, bottom, side = (def.combo and self:Opt(def, "comboPoints")) and 14 or 6, 4, 4
+  local cb, key = self.casts[def.id], CAST_KEY[def.id]
+  if cb and key and self.ctx:Get(key) and (cb.attached == "above" or cb.attached == "below") then
+    local h = self:Opt(def, "castH") + self:LookOf(def).castPad
+    if cb.attached == "above" then top = top + h + 4 else bottom = bottom + h + 3 end
+  end
+  return top, bottom, side
+end
+
+-- Where and how big each row is, from the frame's settings: { buffs = row, debuffs = row, frameW, frameH, top,
+-- bottom, side }. A row: shown (an AURA_SHOWN value), size, scale, gap (between icons, on screen), place, up,
+-- fromLeft, corner, host (the frame's unit button, or the aura panel; nil when it isn't there), perRow, rows,
+-- count (each group's budget) and width (its full length, on screen).
+function P:AuraLayout(a)
+  local def, b = a.def, a.button
+  local panel = self.ctx:PanelFrame(Model.AuraPanelId(def.id))
+  local fw, fh = b:GetWidth(), b:GetHeight()
+  if not (fw and fw > 0 and fh and fh > 0) then fw, fh = def.default.w, def.default.h end
+  local grow, fill = self:Opt(def, "auraGrow"), self:Opt(def, "auraFill")
+  local layout = { frameW = fw, frameH = fh }
+  layout.top, layout.bottom, layout.side = self:AuraClearance(def)
+  for _, kind in ipairs(KINDS) do
+    local keys = KIND_KEYS[kind]
+    local L = { shown = self:Opt(def, keys.shown), size = self:Opt(def, keys.size), place = self:Opt(def, keys.place) }
+    L.scale = L.size / AURA
+    L.gap = GAP * L.scale
+    -- place: the cell picked on the grid; side: the frame's side it stands for, and for a corner where it starts.
+    local from
+    L.side, from = Model.AuraSpot(L.place)
+    L.up, L.fromLeft = Model.AuraGrowth(L.side, grow, fill, from)
+    L.corner = Model.AuraCorner(L.up, L.fromLeft)
+    -- In its own panel the row is laid out the same way; the panel takes its size from the rows (P:AuraPanelSize).
+    if L.place == "panel" then L.host = panel else L.host = b end
+    layout[kind] = L
+  end
+  -- The two kinds at the two corners of one edge share that line: each takes half of it when its icons per row
+  -- are left to fit.
+  local B, D = layout.buffs, layout.debuffs
+  local shared = B.shown ~= "off" and D.shown ~= "off" and B.side == D.side and B.place ~= D.place
+    and (B.side == "above" or B.side == "below")
+  for _, kind in ipairs(KINDS) do
+    local L, keys = layout[kind], KIND_KEYS[kind]
+    L.perRow = Model.AuraPerRow(self:Opt(def, keys.perRow), L.side, fw, L.size, L.gap, shared)
+    L.rows = self:Opt(def, keys.rows)
+    L.width = Model.AuraLineSize(L.perRow, L.size, L.gap)
+    L.count = L.perRow * L.rows
+  end
+  return layout
+end
+
+-- A frame's own aura panel -------------------------------------------------------------------------------------
+-- The rows shown in the panel, as Model.AuraPanelSize and Model.AuraPanelFit take them.
+local function panelRows(layout)
+  local out = {}
+  for _, kind in ipairs(KINDS) do
+    local L = layout[kind]
+    if L.place == "panel" and L.shown ~= "off" then
+      out[kind] = { perRow = L.perRow, rows = L.rows, size = L.size, gap = L.gap }
+    end
+  end
+  return out
+end
+
+-- The panel's size: its rows' (the panel's size function). nil before the rows are built.
+function P:AuraPanelSize(def)
+  local a = self.auras[def.id]
+  if not a then return end
+  local rows = panelRows(self:AuraLayout(a))
+  if not (rows.buffs or rows.debuffs) then return end
+  return Model.AuraPanelSize(rows.buffs, rows.debuffs)
+end
+
+-- The panel's corner was dragged in the mover and let go: the icons per row and rows that fit the new size become
+-- this frame's own settings (another frame's rows stay as they are), and the panel then takes their exact size.
+function P:AuraPanelSized(def, w, h)
+  local a = self.auras[def.id]
+  if not a then return end
+  local rows = panelRows(self:AuraLayout(a))
+  local fit = Model.AuraPanelFit(w, h, rows.buffs, rows.debuffs)
+  local scope = Model.ScopeOf(def)
+  for _, kind in ipairs(KINDS) do
+    local now, new, keys = rows[kind], fit[kind], KIND_KEYS[kind]
+    if now and new then
+      if new.perRow ~= now.perRow then self.ctx:Set(Model.OwnKey(scope, keys.perRow), new.perRow) end
+      if new.rows ~= now.rows then self.ctx:Set(Model.OwnKey(scope, keys.rows), new.rows) end
+    end
+  end
+end
+
+-- The rows again after a change of their settings or of the frame's size. With a panel of their own the panel
+-- takes its new size first, and its resize handler sets the rows up (UnitFrames.lua); else they are set up here.
+-- Out of combat.
+function P:ReconfigureAuras(a)
+  if not a then return end
+  local def = a.def
+  local aid = Model.AuraPanelId(def.id)
+  if self.made[aid] and self:AuraPanelWanted(def) then
+    self.ctx:RefitPanel(aid)
+  else
+    self:ConfigureAuras(a)
+  end
+end
+
+-- Places each kind's row by the frame's layout: rows (the containers, or the mover's sample holders) by kind;
+-- scaled: the rows are scaled to their icon size (the containers), so their offsets are in their own units.
+-- First the row next to the frame or in the panel's corner (debuffs first on enemies), and a second row on the
+-- same side follows it. A kind that is off is left where it is.
+local function placeRows(a, rows, scaled, hostile)
+  local layout = a.layout
+  local first, second = "buffs", "debuffs"
+  if hostile then first, second = second, first end
+  local last = {}
+  for _, kind in ipairs({ first, second }) do
+    local L, row = layout[kind], rows[kind]
+    if L.host and L.shown ~= "off" then
+      local s = scaled and L.scale or 1
+      row:ClearAllPoints()
+      local prev = last[L.place]
+      if prev then
+        local point, rel = Model.AuraStack(L.up, L.fromLeft)
+        local gap = scaled and GAP or L.gap
+        row:SetPoint(point, prev, rel, 0, L.up and gap or -gap)
+      elseif L.place == "panel" then
+        row:SetPoint(L.corner, L.host, L.corner, 0, 0)
+      else
+        local point, x, y = Model.AuraAttach(L.side, layout.frameW, layout.frameH, { up = L.up, fromLeft = L.fromLeft,
+          width = L.width, top = layout.top, bottom = layout.bottom, side = layout.side })
+        row:SetPoint(point, L.host, "TOPLEFT", x / s, y / s)
+      end
+      last[L.place] = row
+    end
+  end
+end
+
+-- Size, flow, filters and placement of a frame's rows. Out of combat (it rescales and moves the containers). In the
+-- mover the containers rest and the samples show what the settings give.
 function P:ConfigureAuras(a)
   if not a then return end
-  local ctx = self.ctx
-  local on = self:AurasOn(a.def.id) and not a.preview
-  local w, h = a.panel:GetWidth(), a.panel:GetHeight()
-  local size = ctx:Get("auraSize")
-  local scale = size / AURA
-  if not (w and w > 0 and h and h > 0) then -- not placed yet: the default size until the panel reports its own
-    local d = Model.AuraDefault(a.def.id)
-    w, h = d.w, d.h
-  end
-  a.count = Model.AuraGrid(w, h, size, GAP * scale)
-  local up = ctx:Get("auraGrow") ~= "down"
+  local def = a.def
+  local on = self:AurasOn(def.id)
+  a.preview = (self.moverOn and on) or nil
+  a.layout = self:AuraLayout(a)
+  local look = self:Opt(def, "look")
+  local function read(key) return P:Opt(def, key) end
   local Flow = AnchorUtil and AnchorUtil.FlowDirection
   for _, kind in ipairs(KINDS) do
-    local c = a[kind]
-    c:SetEnabled(on)
-    if on then
-      c:SetScale(scale)
+    local c, L = a[kind], a.layout[kind]
+    local shown = on and not a.preview and L.shown ~= "off" and L.host ~= nil
+    c:SetEnabled(shown)
+    if L.host then c:SetParent(L.host) end
+    c:SetShown(shown)
+    if shown then
+      c:SetScale(L.scale)
       if AnchorUtil and AnchorUtil.FlowLayoutAxis then c:SetFlowLayoutAxis(AnchorUtil.FlowLayoutAxis.Horizontal) end
-      c:SetFlowLayoutAnchorPoint(up and "BOTTOMLEFT" or "TOPLEFT")
-      if Flow then c:SetFlowLayoutGrowthDirection(Flow.Right, up and Flow.Up or Flow.Down) end
-      c:SetFlowLayoutMaximumLineSize(w / scale)
+      c:SetFlowLayoutAnchorPoint(L.corner)
+      if Flow then c:SetFlowLayoutGrowthDirection(L.fromLeft and Flow.Right or Flow.Left, L.up and Flow.Up or Flow.Down) end
+      c:SetFlowLayoutMaximumLineSize(L.width / L.scale + LINE_SLACK)
     end
     for group, style in pairs(a.style[kind]) do
-      local big = group == "mine" and ctx:Get("auraBigMine")
-      style.size = big and math.floor(AURA * Model.AURA_BIG + 0.5) or AURA
-      style.swipe = ctx:Get("auraSwipe")
-      style.countdown = ctx:Get("auraCountdown")
-      style.edge = { Model.AuraEdge(self:Opt(a.def, "look")) }
+      iconStyle(style, read, group == "mine" and read("auraBigMine"), look)
     end
   end
   self:AuraFilters(a)
   self:ArrangeAuras(a)
   self:RestyleAuras(a)
-  if a.preview then self:FillAuraSamples(a) end
+  if a.preview then
+    self:FillAuraSamples(a)
+  else
+    for _, kind in ipairs(KINDS) do a.samples[kind]:Hide() end
+  end
 end
 
 function P:AuraFilters(a)
-  local mode = self.ctx:Get("auraFilter")
   for _, kind in ipairs(KINDS) do
-    local c = a[kind]
-    for group, g in pairs(Model.AuraFilters(kind, mode, a.hostile, a.outOfSight, a.count[kind] or 0)) do
+    local c, L = a[kind], a.layout[kind]
+    local mode = L.host and L.shown or "off"
+    for group, g in pairs(Model.AuraFilters(kind, mode, a.hostile, a.outOfSight, L.count)) do
       c:SetAuraGroupFilterString(group, g.filter)
       c:SetAuraGroupMaxFrameCount(group, g.count)
     end
   end
 end
 
--- The first row sits on the panel's edge the rows grow away from; the second follows it. An empty row has no
--- size, so the other simply takes its place.
+-- An empty row has no size, so the row after it on the same side simply takes its place.
 function P:ArrangeAuras(a)
-  local up = self.ctx:Get("auraGrow") ~= "down"
-  local first, second = a.buffs, a.debuffs
-  if a.hostile then first, second = second, first end
-  local point = up and "BOTTOMLEFT" or "TOPLEFT"
-  first:ClearAllPoints()
-  first:SetPoint(point, a.panel, point, 0, 0)
-  second:ClearAllPoints()
-  second:SetPoint(point, first, up and "TOPLEFT" or "BOTTOMLEFT", 0, up and GAP or -GAP)
+  placeRows(a, a, true, a.hostile)
 end
 
 -- Icons are off limits while auras are secret: a restyle waits for the restriction to end.
@@ -408,53 +650,106 @@ function P:AuraSight(id)
 end
 
 -- Mover samples ---------------------------------------------------------------------------------------------
-function P:FillAuraSamples(a)
-  local ctx, Theme = self.ctx, self.ctx:Theme()
-  local size = ctx:Get("auraSize")
-  local w = a.panel:GetWidth() or 0
-  local perLine = math.max(1, math.floor((w + GAP) / (size + GAP)))
-  local up = ctx:Get("auraGrow") ~= "down"
-  local dr, dg, db = Theme:C("danger")
-  local i = 0
-  local lastKind
-  for _, s in ipairs(a.samples.list) do
-    if lastKind and s.kind ~= lastKind then i = math.ceil(i / perLine) * perLine end -- debuffs start a new line
-    lastKind = s.kind
-    local col, line = i % perLine, math.floor(i / perLine)
-    local x, y = col * (size + GAP), line * (size + GAP)
-    s:ClearAllPoints()
-    s:SetSize(size - 2, size - 2)
-    if up then s:SetPoint("BOTTOMLEFT", a.panel, "BOTTOMLEFT", x + 1, y + 1)
-    else s:SetPoint("TOPLEFT", a.panel, "TOPLEFT", x + 1, -(y + 1)) end
-    if s.kind == "debuffs" then s.edge:SetColorTexture(dr, dg, db, 1) else s.edge:SetColorTexture(Model.AuraEdge(self:Opt(a.def, "look"))) end
-    local fits = line < (a.count and a.count.lines or 2)
-    s:SetShown(fits)
-    s.edge:SetShown(fits)
-    i = i + 1
-  end
+-- One sample icon of a row's holder: an edge, the icon, a stack count and time left.
+local function sampleIcon(holder, i)
+  local s = holder.icons[i]
+  if s then return s end
+  s = CreateFrame("Frame", nil, holder)
+  s.edge = s:CreateTexture(nil, "BACKGROUND")
+  s.edge:SetAllPoints()
+  s.tex = s:CreateTexture(nil, "ARTWORK")
+  s.tex:SetPoint("TOPLEFT", 1, -1)
+  s.tex:SetPoint("BOTTOMRIGHT", -1, 1)
+  s.tex:SetTexCoord(CROP, 1 - CROP, CROP, 1 - CROP)
+  s.count = s:CreateFontString(nil, "OVERLAY")
+  s.countdown = s:CreateFontString(nil, "OVERLAY")
+  s.countdown:SetPoint("TOP", 0, -2)
+  holder.icons[i] = s
+  return s
 end
 
-function P:AuraPreview(on)
-  for id, a in pairs(self.auras) do
-    if on and self:AurasOn(id) then
-      a.preview = true
-      for _, kind in ipairs(KINDS) do a[kind]:SetEnabled(false) end
-      self:FillAuraSamples(a)
-      a.samples:Show()
-    elseif a.preview then
-      a.preview = nil
-      a.samples:Hide()
-      self:ConfigureAuras(a)
-      self:AuraUnit(id)
+-- What the rows will look like with the settings: as many icons as each row holds (your own first, bigger when
+-- set), in its size, place, direction and rows, with stack counts and time left on some of them.
+function P:FillAuraSamples(a)
+  local def, layout = a.def, a.layout
+  local Theme = self.ctx:Theme()
+  local npath, flags = numberFont(Theme)
+  local function read(key) return P:Opt(def, key) end
+  local bigBy = read("auraBigMine") and read("auraBigBy") or 0
+  local stacks, from = read("auraStacks"), timeFrom(Model.AuraTimeFrom(read("auraTimeShown")))
+  local long = from and from > 60 and P:AuraTimeLong()
+  local path = K:FontPath(read("auraTextFont")) or npath
+  local textStyle = read("auraTextStyle")
+  if textStyle == "keystone" then textStyle = nil end
+  local at = Model.AuraTextPoint(read("auraTimePlace"), "t")
+  local corner = Model.AuraTextPoint(read("auraStackPlace"), "br")
+  local er, eg, eb, ea = Model.AuraEdge(read("look"))
+  local vr, vg, vb = K.HexToRGB(read("auraTimeColor"))
+  local wr, wg, wb = Theme:Hud("poor")
+  local warn = read("auraTimeWarn")
+  for _, kind in ipairs(KINDS) do
+    local L, holder = layout[kind], a.samples[kind]
+    if L.host and L.shown ~= "off" then
+      holder:SetParent(L.host)
+      -- In its own panel the panel's mover box takes the clicks (and the drags).
+      holder:EnableMouse(L.place ~= "panel")
+      local sizes = {}
+      for i = 1, math.min(L.count, Model.AURA_SAMPLES_MAX) do sizes[i] = L.size end
+      sizes[1] = math.floor(L.size * (1 + bigBy / 100) + 0.5)
+      local list, w, h = Model.AuraFlow(sizes, L.width, L.gap, L.rows)
+      holder:SetSize(math.max(1, w), math.max(1, h))
+      local sx, sy = L.fromLeft and 1 or -1, L.up and 1 or -1
+      local types = L.shown == "dispel" and SAMPLE_REMOVABLE or SAMPLE_TYPES
+      local icons = SAMPLES[kind]
+      for i, p in ipairs(list) do
+        local s = sampleIcon(holder, i)
+        s:ClearAllPoints()
+        s:SetPoint(L.corner, holder, L.corner, sx * p.x, sy * p.y)
+        s:SetSize(p.size, p.size)
+        s.tex:SetTexture(icons[(i - 1) % #icons + 1])
+        if kind == "debuffs" then s.edge:SetColorTexture(dispelColor(types[(i - 1) % #types + 1]))
+        else s.edge:SetColorTexture(er, eg, eb, ea) end
+        local scale = p.size / AURA
+        Theme:SetFont(s.count, path, Model.AuraTextSize(Model.AURA_STACK_TEXT, read("auraStackSize"), scale), flags, textStyle)
+        s.count:ClearAllPoints()
+        s.count:SetPoint(corner.point, corner.x, corner.y)
+        s.count:SetJustifyH(corner.justify)
+        s.count:SetText(stacks and i % 3 == 2 and tostring(i % 4 + 2) or "")
+        Theme:SetFont(s.countdown, path, Model.AuraTextSize(Model.AURA_TIME_TEXT, read("auraTimeSize"), scale), flags, textStyle)
+        s.countdown:ClearAllPoints()
+        s.countdown:SetPoint(at.point, at.x, at.y)
+        s.countdown:SetJustifyH(at.justify)
+        local left = Model.AuraTimeSample(i, from)
+        if warn and left and left < Model.AURA_TIME_WARN then s.countdown:SetTextColor(wr, wg, wb)
+        else s.countdown:SetTextColor(vr, vg, vb) end
+        s.countdown:SetText(left and Model.AuraTimeText(left, long) or "")
+        s:Show()
+      end
+      for i = #list + 1, #holder.icons do holder.icons[i]:Hide() end
+      holder:Show()
+    else
+      holder:Hide()
     end
+  end
+  placeRows(a, a.samples, false, false)
+end
+
+-- The mover turned on or off (P.moverOn): the rows show their samples or go back to the units.
+function P:AuraPreview()
+  for id, a in pairs(self.auras) do
+    local was = a.preview
+    self:ConfigureAuras(a)
+    if was and not a.preview then self:AuraUnit(id) end
   end
 end
 
 function P:AurasOff()
   for _, a in pairs(self.auras) do
     a.preview = nil
-    a.samples:Hide()
-    for _, kind in ipairs(KINDS) do a[kind]:SetEnabled(false) end
+    for _, kind in ipairs(KINDS) do
+      a.samples[kind]:Hide()
+      a[kind]:SetEnabled(false)
+    end
   end
   for _, a in pairs(self.partyAuras) do
     a.preview = nil
@@ -470,9 +765,16 @@ end
 -- once it lays out auras and nothing else can be anchored to its end.
 local PARTY_GROUPS = { "dispel", "other" }
 
+-- The party follows the debuff settings for all frames: what they show, their size, stack count and time left.
 function P:PartyDebuffsOn()
   local ctx = self.ctx
-  return ctx:Get("showParty") and ctx:Get("auraParty") and ctx:Get("auraFilter") ~= "off" or false
+  return ctx:Get("showParty") and ctx:Get("auraParty") and ctx:Get("auraDebuffs") ~= "off" or false
+end
+
+-- Only the debuffs you can remove: the party's own setting, or Debuffs shown for all frames.
+function P:PartyOnlyDispel()
+  local ctx = self.ctx
+  return ctx:Get("auraPartyDispel") or ctx:Get("auraDebuffs") == "dispel"
 end
 
 local function partyAurasFail(err)
@@ -543,7 +845,7 @@ function P:ConfigurePartyDebuffs(a)
   if not a then return end
   local ctx, b, clip, c = self.ctx, a.button, a.panel, a.debuffs
   local on = self:PartyDebuffsOn() and b.enabled and not a.preview
-  local size = ctx:Get("auraSize")
+  local size = ctx:Get("auraDebuffSize")
   local scale = size / AURA
   local width = Model.PartyDebuffWidth(Model.PARTY_DEBUFFS, size, GAP * scale)
   clip:ClearAllPoints()
@@ -561,19 +863,15 @@ function P:ConfigurePartyDebuffs(a)
     if Flow then c:SetFlowLayoutGrowthDirection(Flow.Right, Flow.Down) end
     c:SetFlowLayoutMaximumLineSize(width / scale)
   end
-  for _, style in pairs(a.style.debuffs) do
-    style.size = AURA
-    style.swipe = ctx:Get("auraSwipe")
-    style.countdown = ctx:Get("auraCountdown")
-    style.edge = { Model.AuraEdge(self:Opt(a.def, "look")) }
-  end
+  local function read(key) return ctx:Get(key) end
+  for _, style in pairs(a.style.debuffs) do iconStyle(style, read, false, self:Opt(a.def, "look")) end
   self:PartyDebuffFilters(a)
   self:RestyleAuras(a)
   if a.preview then self:FillPartyDebuffSamples(a) end
 end
 
 function P:PartyDebuffFilters(a)
-  local groups = Model.PartyDebuffFilters(self.ctx:Get("auraPartyDispel"), a.outOfSight, a.count.debuffs)
+  local groups = Model.PartyDebuffFilters(self:PartyOnlyDispel(), a.outOfSight, a.count.debuffs)
   for group, g in pairs(groups) do
     a.debuffs:SetAuraGroupFilterString(group, g.filter)
     a.debuffs:SetAuraGroupMaxFrameCount(group, g.count)
@@ -610,8 +908,8 @@ end
 function P:FillPartyDebuffSamples(a)
   local ctx = self.ctx
   local m = self:TestMember(a.button)
-  local only = ctx:Get("auraPartyDispel")
-  local size = ctx:Get("auraSize")
+  local only = self:PartyOnlyDispel()
+  local size = ctx:Get("auraDebuffSize")
   for _, s in ipairs(a.samples.list) do
     s:Hide()
     s.edge:Hide()
@@ -626,12 +924,8 @@ function P:FillPartyDebuffSamples(a)
       s:ClearAllPoints()
       s:SetSize(size - 2, size - 2)
       s:SetPoint("TOPLEFT", a.panel, "TOPLEFT", (i - 1) * (size + GAP) + 1, -1)
-      local c = DebuffTypeColor and DebuffTypeColor[d.type]
-      if c then s.edge:SetColorTexture(c.r, c.g, c.b, 1)
-      else
-        local f = Model.DISPEL_COLORS[d.type] or Model.DISPEL_COLORS.none
-        s.edge:SetColorTexture(f[1], f[2], f[3], 1)
-      end
+      local r, g, bl = dispelColor(d.type)
+      s.edge:SetColorTexture(r, g, bl, 1)
       s:Show()
       s.edge:Show()
     end
