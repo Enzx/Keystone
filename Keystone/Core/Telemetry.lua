@@ -152,5 +152,18 @@ function Telemetry:Report(extra)
     local l = self.db.logs[i]
     if l then add(("  %s %s %s: %s"):format(date("%H:%M:%S", l.t), l.level, l.source, l.msg)) end
   end
+  -- This session's information lines (plugins' status notes), the latest ones.
+  local info = {}
+  for _, l in ipairs(self.logs or {}) do
+    if l.level == "INFO" then info[#info + 1] = l end
+  end
+  if #info > 0 then
+    add("")
+    add("this session:")
+    for i = math.max(1, #info - 25), #info do
+      local l = info[i]
+      add(("  %s %s: %s"):format(date("%H:%M:%S", l.t), l.source, l.msg))
+    end
+  end
   return table.concat(L, "\n")
 end

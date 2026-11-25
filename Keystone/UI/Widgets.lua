@@ -17,8 +17,9 @@ end
 
 -- Text -------------------------------------------------------------------------------------------
 function W.ApplyFont(fs, role)
-  local path, size, flags = Theme:Font(role or fs._role or "body")
-  fs:SetFont(path, size, flags)
+  role = role or fs._role or "body"
+  local path, size, flags = Theme:Font(role)
+  if role == "overlay" then Theme:SetFont(fs, path, size, flags) else fs:SetFont(path, size, flags) end
 end
 
 function W.Text(parent, role, color, layer)
@@ -163,6 +164,16 @@ function W.Tip(frame, title, text)
   frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
+-- A panel shown inside another one (the XP bar on the status bar) draws no frame, shadow or background.
+function W.SetEmbedded(f, on)
+  on = on and true or false
+  if f._ksEmbedded == on then return end
+  f._ksEmbedded = on
+  Theme:Restyle(f)
+  if f.shadow then Theme:Restyle(f.shadow) end
+  if f.art then Theme:Restyle(f.art) end
+end
+
 -- Panel -------------------------------------------------------------------------------------------
 -- opts: name, title, width, height, strata, closable, movable, onMoved(frame), onClose, kind ("panel" | "toast"),
 --       bare (a frameless holder for an element with its own art, like the XP bar: no frame on textured themes)
@@ -194,11 +205,12 @@ function W.Panel(parent, opts)
   -- Bare panels hold an element that draws its own art (the XP bar): on textured themes they draw no
   -- frame at all (dialog or tooltip art can't fit them, and the element brings its own); flat themes
   -- keep their 1 px frame.
+  -- Embedded panels (W.SetEmbedded) sit inside another panel, which draws the frame.
   local function frameless()
-    return opts.bare and not Theme:FrameStyle(kind).pixel
+    return f._ksEmbedded or (opts.bare and not Theme:FrameStyle(kind).pixel)
   end
   local function window()
-    if f._nineBroken or opts.bare then return nil end
+    if f._nineBroken or opts.bare or f._ksEmbedded then return nil end
     local layout, geom = Theme:PanelLayout(kind, titled)
     return geom, layout
   end
@@ -254,7 +266,7 @@ function W.Panel(parent, opts)
       tex:SetPoint("TOPLEFT", l, -t)
       tex:SetPoint("BOTTOMRIGHT", -r, b)
     end
-    local spec = kind == "panel" and not opts.bare and Theme:PanelArt()
+    local spec = kind == "panel" and not opts.bare and not f._ksEmbedded and Theme:PanelArt()
     local shown = spec and Media:ApplyArt(o, spec) or false
     if shown then
       o:SetVertexColor(1, 1, 1)
@@ -988,16 +1000,19 @@ W.BAR_ART = {
   prediction = "UI-HUD-ExperienceBar-Fill-Prediction",
   divider = "ui-hud-experiencebar-divider",
 }
--- WoW: Forever's bar (as Bartender4 measures it): 17 px tall, 20 segments, 3 x 10 px dividers. The solid
+-- WoW: Forever's bar (as Bartender4 measures it): 17 px tall, 3 x 10 px dividers (20 segments there). The solid
 -- fill sits in the dark track between the rails (about a fifth of the height each) and 3 px in from the
 -- pointed ends; everything scales with the bar's height.
-local BAR_ART_HEIGHT, BAR_SEGMENTS, BAR_END_INSET, BAR_RAIL = 17, 20, 3, 0.2
+local BAR_ART_HEIGHT, BAR_END_INSET, BAR_RAIL = 17, 3, 0.2
 local DIVIDER_W, DIVIDER_H = 3, 10
 
 function W.StatusBar(parent)
   local holder = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   W.Backdrop(holder, "surface0", "borderSubtle", nil, "bar")
   local bar = CreateFrame("StatusBar", nil, holder)
+  -- A texture from the start: the gloss and the spark anchor to the fill, and a bar without one has no fill to
+  -- anchor to (the anchor then lands on the screen: a gloss over half of it, seen in-game 2026-11-25).
+  bar:SetStatusBarTexture(WHITE)
   bar:SetMinMaxValues(0, 1)
   bar:SetValue(0)
   local artBg = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -1007,43 +1022,89 @@ function W.StatusBar(parent)
   over:SetAllPoints()
   local artFrame = over:CreateTexture(nil, "OVERLAY")
   artFrame:SetAllPoints()
-  local dividers = {}
-  -- Places the fill and the segment dividers for the bar's current size (Blizzard look only).
-  local function layoutArt()
-    if not holder.blizzardOn then return end
+  -- Segment dividers (holder:SetSegments): Blizzard's divider art in the Blizzard look; elsewhere an
+  -- "engraving" (dark line, light edge), subtle on the empty track and visible on colored fills.
+  holder.segments = 0
+  local artDividers, lines = {}, {}
+  local function layoutDividers()
     local w, h = holder:GetWidth(), holder:GetHeight()
     if not w or w <= 0 or not h or h <= 0 then return end
-    local rail = math.floor(h * BAR_RAIL + 0.5)
-    bar:ClearAllPoints()
-    bar:SetPoint("TOPLEFT", BAR_END_INSET, -rail)
-    bar:SetPoint("BOTTOMRIGHT", -BAR_END_INSET, rail)
-    local showDividers = hasAtlas(W.BAR_ART.divider)
+    local n = holder.segments or 0
+    local blizzard = holder.blizzardOn and hasAtlas(W.BAR_ART.divider)
     local scale = h / BAR_ART_HEIGHT
-    for i = 1, BAR_SEGMENTS - 1 do
-      local d = dividers[i]
-      if not d and showDividers then
+    for i = 1, math.max(n - 1, #artDividers, #lines) do
+      local on = i < n
+      local d = artDividers[i]
+      if blizzard and on and not d then
         d = over:CreateTexture(nil, "OVERLAY", nil, 1)
         d:SetAtlas(W.BAR_ART.divider)
-        dividers[i] = d
+        artDividers[i] = d
       end
       if d then
+        d:SetShown(blizzard and on)
         d:SetSize(math.max(1, DIVIDER_W * scale), math.max(1, DIVIDER_H * scale))
         d:ClearAllPoints()
-        d:SetPoint("CENTER", holder, "LEFT", w * i / BAR_SEGMENTS, 0)
-        d:SetShown(showDividers)
+        d:SetPoint("CENTER", holder, "LEFT", w * i / n, 0)
+      end
+      local l = lines[i]
+      if not blizzard and on and not l then
+        l = { dark = over:CreateTexture(nil, "OVERLAY"), light = over:CreateTexture(nil, "OVERLAY") }
+        l.dark:SetColorTexture(0, 0, 0, 0.55)
+        l.light:SetColorTexture(1, 1, 1, 0.12)
+        lines[i] = l
+      end
+      if l then
+        local x = bar:GetWidth() * i / math.max(n, 1)
+        for k, tex in pairs({ l.dark, l.light }) do
+          tex:SetShown(not blizzard and on)
+          tex:SetWidth(1)
+          tex:ClearAllPoints()
+          tex:SetPoint("TOP", bar, "TOPLEFT", x + (k - 1), 0)
+          tex:SetPoint("BOTTOM", bar, "BOTTOMLEFT", x + (k - 1), 0)
+        end
       end
     end
   end
+  -- Places the fill for the bar's current size (Blizzard look: inside the track, between the rails).
+  local function layoutArt()
+    if holder.blizzardOn then
+      local w, h = holder:GetWidth(), holder:GetHeight()
+      if w and w > 0 and h and h > 0 then
+        local rail = math.floor(h * BAR_RAIL + 0.5)
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", BAR_END_INSET, -rail)
+        bar:SetPoint("BOTTOMRIGHT", -BAR_END_INSET, rail)
+      end
+    end
+    layoutDividers()
+  end
   holder:HookScript("OnSizeChanged", layoutArt)
+  function holder:SetSegments(n)
+    self.segments = n or 0
+    layoutDividers()
+  end
   local gloss = bar:CreateTexture(nil, "OVERLAY")
-  gloss:SetPoint("TOPLEFT", bar:GetStatusBarTexture(), "TOPLEFT")
-  gloss:SetPoint("BOTTOMRIGHT", bar:GetStatusBarTexture(), "RIGHT")
   gloss:SetColorTexture(1, 1, 1, 0.08)
   local spark = bar:CreateTexture(nil, "OVERLAY")
   spark:SetColorTexture(1, 1, 1, 0.55)
   spark:SetWidth(2)
-  spark:SetPoint("TOP", bar:GetStatusBarTexture(), "TOPRIGHT")
-  spark:SetPoint("BOTTOM", bar:GetStatusBarTexture(), "BOTTOMRIGHT")
+  -- Gloss (the fill's top half) and spark (its right end) follow the fill; anchored again whenever the bar's
+  -- texture changes, in case the client hands out a new fill texture.
+  local function anchorToFill()
+    local fill = bar:GetStatusBarTexture()
+    gloss:ClearAllPoints()
+    spark:ClearAllPoints()
+    if not fill then
+      gloss:Hide()
+      spark:Hide()
+      return
+    end
+    gloss:SetPoint("TOPLEFT", fill, "TOPLEFT")
+    gloss:SetPoint("BOTTOMRIGHT", fill, "RIGHT")
+    spark:SetPoint("TOP", fill, "TOPRIGHT")
+    spark:SetPoint("BOTTOM", fill, "BOTTOMRIGHT")
+  end
+  anchorToFill()
   holder.bar, holder.spark = bar, spark
 
   -- True when bars wear Blizzard's art now (theme asks for it and the client has it).
@@ -1056,7 +1117,6 @@ function W.StatusBar(parent)
     local blizzard = o:BlizzardLook()
     o.blizzardOn = blizzard
     o._ksNoBackdrop = blizzard
-    for _, d in pairs(dividers) do d:SetShown(blizzard) end
     if o._ksStyle then backdropColors(o) end
     artBg:SetShown(blizzard)
     artFrame:SetShown(blizzard)
@@ -1075,7 +1135,12 @@ function W.StatusBar(parent)
       bar:SetPoint("TOPLEFT", i, -i)
       bar:SetPoint("BOTTOMRIGHT", -i, i)
       bar:SetStatusBarTexture(Theme:Texture("statusbar"))
+      layoutDividers()
     end
+    anchorToFill()
+    local hasFill = bar:GetStatusBarTexture() ~= nil
+    gloss:SetShown(not blizzard and hasFill)
+    spark:SetShown(hasFill)
     if o.colorToken then bar:SetStatusBarColor(Theme:C(o.colorToken)) elseif o.color then bar:SetStatusBarColor(unpack(o.color)) end
   end)
   holder.colorToken = "accent"

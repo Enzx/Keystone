@@ -12,6 +12,7 @@ Libs\LibSharedMedia-3.0\lib.xml
 Libs\LibDeflate\LibDeflate.lua
 
 Core\Util.lua
+Core\Format.lua
 Core\Compat.lua
 Core\Semver.lua
 Core\Manifest.lua
@@ -23,6 +24,7 @@ Core\Guard.lua
 Core\Bus.lua
 Core\Jobs.lua
 Core\Context.lua
+Core\Presets.lua
 Core\Lifecycle.lua
 Core\API.lua
 Core\Share.lua
@@ -32,6 +34,7 @@ Compat\KnownConflicts.lua
 
 UI\Anim.lua
 UI\Theme.lua
+UI\Tooltip.lua
 UI\Media.lua
 UI\Widgets.lua
 UI\Feedback.lua

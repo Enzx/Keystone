@@ -9,14 +9,18 @@ local function hasToken(v)
   return false, "needs at least one of %H %M %S %I %p"
 end
 
+-- Sections follow the design language: Look, Content.
 P.options = {
+  K.Options.Header("Look"),
+  { key = "color", type = "color", label = "Color", theme = "color.textMuted", hint = "follows the theme until you pick one" },
+  { key = "brackets", type = "toggle", label = "Brackets", default = true, hint = "[14:32]; not used by a custom format" },
+
+  K.Options.Header("Content"),
   { key = "format", type = "select", label = "Format", default = "%H:%M",
     values = { { value = "%H:%M", text = "14:32" }, { value = "%H:%M:%S", text = "14:32:07" },
-               { value = "%I:%M %p", text = "02:32 PM" }, { value = "custom", text = "Custom..." } } },
+               { value = "%I:%M %p", text = "02:32 PM" }, { value = "custom", text = "Custom" } } },
   { key = "custom", type = "text", label = "Custom format", default = "[%H:%M]", mono = true, validate = hasToken,
-    hint = "used when Format is Custom" },
-  { key = "brackets", type = "toggle", label = "Brackets", default = true },
-  { key = "color", type = "color", label = "Color", theme = "color.textMuted" },
+    hint = "used when the format is custom; %H hour, %M minute, %S second, %I 12-hour, %p AM/PM" },
 }
 
 function P:Compile(ctx)

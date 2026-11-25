@@ -47,3 +47,21 @@ KeystoneSpec("Docking: anchor chains and cycles", function(T, ns)
   T.ok(A(layout, "a", "a"), "itself")
   T.ok(A({ x = { rel = "y" }, y = { rel = "x" } }, "x", "z"), "a loop counts as anchored")
 end)
+
+KeystoneSpec("Full-width panels go to the nearer screen edge", function(T, ns)
+  local L = ns.Layout
+  T.eq(L.SpanEdge(700, 1000), "TOP")
+  T.eq(L.SpanEdge(500, 1000), "TOP", "the middle counts as the top")
+  T.eq(L.SpanEdge(120, 1000), "BOTTOM")
+end)
+
+KeystoneSpec("Docking: default docks count, so a panel never docks to one hanging from it", function(T, ns)
+  local L = ns.Layout
+  local defaults = { ["unit.target.cast"] = { rel = "unit.target" }, ["unit.pet"] = { rel = "unit.player" } }
+  local layout = L.WithDefaults({ ["unit.pet"] = { rel = "UIParent" } }, defaults)
+  T.eq(layout["unit.target.cast"].rel, "unit.target", "unplaced panels keep their default dock")
+  T.eq(layout["unit.pet"].rel, "UIParent", "a saved position wins over the default")
+  T.ok(L.Loops(layout, "unit.target", "unit.target.cast"), "the target can't dock to its own cast bar")
+  T.ok(not L.Loops(layout, "unit.player", "unit.pet"), "the pet was moved away: docking to it is fine")
+  T.ok(not L.Loops(layout, "unit.target", "UIParent"))
+end)

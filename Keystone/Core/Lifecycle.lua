@@ -229,6 +229,7 @@ function L:EnableNode(id)
       if not migrated then Telemetry:Log("ERROR", id, "Migration failed, defaults used, old data in _backup: " .. tostring(err)) end
       ctx.db = data
       ctx.char = Storage:CharData(id, plugin.charDefaults)
+      ctx.global = Storage:GlobalData(id, plugin.globalDefaults)
       if plugin.OnInitialize then
         local ok = Guard:Try(ctx, "OnInitialize", plugin.OnInitialize, plugin, ctx)
         if not ok then ctx:Teardown() return self:MarkFailed(id, "OnInitialize raised an error") end

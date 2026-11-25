@@ -17,6 +17,12 @@ Theme.themes["Modern Dark"] = {
     accent = "5B8CFF", success = "3DDC97", warning = "FFB547", danger = "FF5C6A", info = "5CC8FF",
     shadow = "000000", title = "E7E9EE",
   },
+  -- Tooltip text (docs/DESIGN-LANGUAGE.md §3). Tooltips draw on the game's dark tooltip whatever the theme,
+  -- so these stay readable there; light themes inherit them from Blizzard.
+  hud = {
+    title = "FFFFFF", value = "FFFFFF", label = "A3A9B5", hint = "8C92A0",
+    good = "3DDC97", fair = "FFB547", poor = "FF5C6A", info = "5CC8FF",
+  },
   -- Frame styles by kind (panel, toast, control, small, bar). bg/border are LibSharedMedia names.
   -- pixel: 1 physical pixel edge. tintBg/tintBorder = false shows a texture's own colors (art) instead of
   -- multiplying it with the color tokens.
@@ -68,6 +74,10 @@ Theme.themes["Blizzard"] = {
     borderSubtle = "5C4D33", borderStrong = "8C7853",
     text = "FFFFFF", text2 = "E8DCC0", textMuted = "A09378", textInverse = "1A1205", title = "FFD100",
     accent = "FFD100", success = "1EFF00", warning = "FF8000", danger = "FF2020", info = "71D5FF",
+  },
+  hud = {
+    title = "FFFFFF", value = "FFFFFF", label = "FFD100", hint = "9D9D9D",
+    good = "1EFF00", fair = "FFD24D", poor = "FF4040", info = "71D5FF",
   },
   font = {
     title = { face = FRIZ, size = 14 },
@@ -234,6 +244,20 @@ function Theme:Hex(token)
   return lookup(self:Name(), "color", token) or "FF00FF"
 end
 
+-- Tooltip text colors by role (title, value, label, hint, good, fair, poor, info); colorblind-safe when asked.
+local HUD_COLORBLIND = { good = COLORBLIND.success, fair = COLORBLIND.warning, poor = COLORBLIND.danger }
+Theme.HUD_ROLES = { "title", "value", "label", "hint", "good", "fair", "poor", "info" }
+
+function Theme:HudHex(role)
+  if self:UI().colorblind and HUD_COLORBLIND[role] then return HUD_COLORBLIND[role] end
+  return lookup(self:Name(), "hud", role) or lookup("Modern Dark", "hud", role) or "FFFFFF"
+end
+
+function Theme:Hud(role)
+  local r, g, b = Util.HexToRGB(self:HudHex(role))
+  return r, g, b
+end
+
 -- r, g, b, a for a color token. alpha: number, or "panel" for the user's panel opacity.
 function Theme:C(token, alpha)
   if token == "accentMuted" then
@@ -262,6 +286,40 @@ function Theme:Font(role)
   local scale = self:UI().fontScale or 1
   local size = math.max(9, math.floor(f.size * scale + 0.5))
   return ns.Media:FontPath(faceFor(self, role, f), role == "number"), size, f.flags or ""
+end
+
+-- Text styles for text drawn over the game (frames, bars, timers): the outline the game draws and whether a drop
+-- shadow goes with it. The Appearance setting (ui.textStyle) applies to all of Keystone's elements; nil keeps the
+-- theme's own (each role's flags). An element may override it with a style of its own.
+Theme.TEXT_STYLES = {
+  none = { flags = "", shadow = false },
+  outline = { flags = "OUTLINE", shadow = false },
+  thick = { flags = "THICKOUTLINE", shadow = false },
+  shadow = { flags = "", shadow = true },
+  outlineShadow = { flags = "OUTLINE", shadow = true },
+}
+Theme.TEXT_STYLE_LIST = {
+  { value = "none", text = "None" }, { value = "outline", text = "Outline" }, { value = "thick", text = "Thick outline" },
+  { value = "shadow", text = "Drop shadow" }, { value = "outlineShadow", text = "Outline and shadow" },
+}
+
+-- The style in effect: the element's own (style), else the Appearance setting; nil: the theme's own flags.
+function Theme:TextStyle(style)
+  local st = style and self.TEXT_STYLES[style]
+  if st then return st end
+  return self.TEXT_STYLES[self:UI().textStyle or ""]
+end
+
+-- Sets a font string's font in the text style in effect. flags: the role's own, used when no style is chosen.
+function Theme:SetFont(fs, path, size, flags, style)
+  local st = self:TextStyle(style)
+  fs:SetFont(path, size, st and st.flags or flags or "")
+  if st and st.shadow then
+    fs:SetShadowOffset(1, -1)
+    fs:SetShadowColor(0, 0, 0, 0.9)
+  elseif st then
+    fs:SetShadowOffset(0, 0)
+  end
 end
 
 -- LibSharedMedia name and size of a role's font, for skinning addons that pick fonts by name.
@@ -490,6 +548,11 @@ function Theme:Style(obj, fn)
   list[#list + 1] = fn
   fn(obj)
   return obj
+end
+
+-- Runs an object's style functions again (after a flag they read changed).
+function Theme:Restyle(obj)
+  for _, fn in ipairs(self.styled[obj] or {}) do fn(obj) end
 end
 
 function Theme:Bind(ctx, frame, fn)

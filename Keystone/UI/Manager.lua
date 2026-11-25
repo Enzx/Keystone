@@ -891,7 +891,7 @@ local ADVANCED_DEFAULT_ALPHA = 0.94
 -- How many advanced settings differ from their defaults (shown on the collapsed header).
 function Manager.AdvancedChanges(ui)
   local n = 0
-  for _, key in ipairs({ "controls", "window", "panelBackground", "panelBorder", "statusbar", "font" }) do
+  for _, key in ipairs({ "controls", "window", "panelBackground", "panelBorder", "statusbar", "font", "textStyle" }) do
     if ui[key] ~= nil and ui[key] ~= "" then n = n + 1 end
   end
   if ui.panelArt ~= nil then n = n + 1 end
@@ -1109,9 +1109,18 @@ function Manager:CreateAppearancePage()
     r.control:SetWidth(240)
     mediaRows[def.key] = r
   end
+  -- Text over the game: outline, shadow or both, for every element (unit frames can override it).
+  local textStyleRow = a.row("Text style", function(parent)
+    return W.Dropdown(parent, function()
+      local items = { { value = "", text = "Theme default" } }
+      for _, it in ipairs(Theme.TEXT_STYLE_LIST) do items[#items + 1] = it end
+      return items
+    end, function(v) Theme:SetUI("textStyle", v ~= "" and v or nil) page.Refresh() end)
+  end)
+  textStyleRow.control:SetWidth(240)
   local resetAdvanced = W.Button(adv, "Reset advanced to theme", "ghost", function()
     local saved = {}
-    for _, key in ipairs({ "controls", "window", "panelArt", "panelBackground", "panelBorder", "statusbar", "font", "alpha" }) do
+    for _, key in ipairs({ "controls", "window", "panelArt", "panelBackground", "panelBorder", "statusbar", "font", "alpha", "textStyle" }) do
       saved[key] = ui()[key]
       ui()[key] = nil
     end
@@ -1158,6 +1167,7 @@ function Manager:CreateAppearancePage()
     end
     alphaRow.control:SetValueSilent(ui().alpha or ADVANCED_DEFAULT_ALPHA)
     for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
+    textStyleRow.control:SetValue(ui().textStyle or "")
   end
   return page
 end

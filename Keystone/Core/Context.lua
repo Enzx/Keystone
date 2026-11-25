@@ -155,7 +155,21 @@ function Context:Panel(id, spec) return ns.Layout:CreatePanel(self, id, spec) en
 function Context:Themed(frame, fn) return ns.Theme:Bind(self, frame, fn) end
 function Context:SetPanelVisibility(id, visibility, fade) return ns.Layout:SetVisibility(id, visibility, fade) end
 function Context:WakePanel(id) ns.Layout:Wake(id) end
+function Context:SetPanelHidden(id, hidden) ns.Layout:SetHidden(id, hidden) end
+function Context:SetPanelDefault(id, default) ns.Layout:SetDefault(id, default) end
+function Context:RefitPanel(id) ns.Layout:Refit(id) end
+function Context:SetPanelSpan(id, edge) ns.Layout:SetSpan(id, edge) end
+function Context:EmbedPanel(id, host) return ns.Layout:Embed(id, host) end
+function Context:ReleasePanel(id) ns.Layout:Release(id) end
 function Context:Feedback(kind, opts) return ns.Feedback:Fire(kind, opts or {}, self) end
+-- A tooltip builder for owner (UI/Tooltip.lua). Drawn only when the plugin's "showTooltip" setting is on (or
+-- it has none), or while Shift is held.
+function Context:Tooltip(owner, opts)
+  opts = opts or {}
+  if opts.suppressed == nil then opts.suppressed = self:Get("showTooltip") == false end
+  return ns.Tooltip:New(owner, opts)
+end
+function Context:HideTooltip(owner) ns.Tooltip.Hide(owner) end
 
 -- Teardown (called by Lifecycle on disable) ------------------------------------------------
 function Context:Teardown()

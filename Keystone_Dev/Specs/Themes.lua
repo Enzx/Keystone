@@ -264,3 +264,36 @@ KeystoneSpec("Themes: bars wear Blizzard's bar art on the classic themes", funct
   end
   T.eq(ns.Widgets.BAR_ART.frame, "UI-HUD-ExperienceBar-Frame")
 end)
+
+KeystoneSpec("Themes: text style for text over the game", function(T, ns)
+  local Theme = ns.Theme
+  -- A font string stand-in that records what was set.
+  local function fs()
+    local f = { shadow = "untouched" }
+    function f:SetFont(path, size, flags) self.flags = flags return true end
+    function f:SetShadowOffset(x, y) self.shadow = x .. "," .. y end
+    function f:SetShadowColor() end
+    return f
+  end
+  withUI(ns, {}, function()
+    T.eq(Theme:TextStyle(nil), nil, "no style chosen: the theme's own")
+    local f = fs()
+    Theme:SetFont(f, "p", 12, "OUTLINE")
+    T.eq(f.flags, "OUTLINE", "the role's flags")
+    T.eq(f.shadow, "untouched", "and its shadow as it was")
+    Theme:SetFont(f, "p", 12, "OUTLINE", "shadow")
+    T.eq(f.flags, "", "an element's own style wins")
+    T.eq(f.shadow, "1,-1")
+  end)
+  withUI(ns, { textStyle = "thick" }, function()
+    local f = fs()
+    Theme:SetFont(f, "p", 12, "OUTLINE")
+    T.eq(f.flags, "THICKOUTLINE", "the Appearance setting for every element")
+    T.eq(f.shadow, "0,0")
+    Theme:SetFont(f, "p", 12, "OUTLINE", "outlineShadow")
+    T.eq(f.flags, "OUTLINE", "overridden by the element")
+    T.eq(f.shadow, "1,-1")
+    Theme:SetFont(f, "p", 12, "OUTLINE", "keystone")
+    T.eq(f.flags, "THICKOUTLINE", "an unknown style: the Appearance setting")
+  end)
+end)

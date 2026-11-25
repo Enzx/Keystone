@@ -160,7 +160,7 @@ function Feedback:Delta(anchor, amount, suffix)
   local f = deltaFrame()
   local up = amount > 0
   local token = up and "success" or "danger"
-  f.text:SetText((up and "+" or "-") .. Util.FormatNumber(math.abs(amount)) .. (suffix or ""))
+  f.text:SetText((up and "+" or ns.Format.MINUS) .. ns.Format.Number(math.abs(amount)) .. (suffix or ""))
   W.SetTextColor(f.text, token)
   local r, g, b = Theme:C(token)
   f:SetBackdrop({ bgFile = Media.WHITE, edgeFile = Media.WHITE, edgeSize = 1, insets = { left = 1, right = 1, top = 1, bottom = 1 } })

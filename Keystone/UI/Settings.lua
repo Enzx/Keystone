@@ -7,7 +7,11 @@ ns.Settings = Settings
 
 -- Option fields: key, type, label, hint, default, theme, scope (profile|character|global),
 -- min/max/step (range), values (select: list of strings, {value,text} or function), mediatype (media),
--- validate(value) -> ok, message, requiresReload, children (group), func (execute), disabled(ctx)
+-- validate(value) -> ok, message, requiresReload, children (group), func (execute), disabled(ctx),
+-- hidden (stored and checked like any other, but not on the plugin's page; shown by the plugin itself),
+-- widget = "spots" (select: a 3x3 grid of places around a frame instead of a dropdown),
+-- inherit() -> value (unset, the option takes this value from elsewhere, e.g. the setting for all frames;
+-- inheritLabel says from where)
 local function walk(options, fn)
   for _, opt in ipairs(options or {}) do
     if opt.type == "group" then walk(opt.children, fn) elseif opt.key then fn(opt) end
@@ -19,10 +23,19 @@ function Settings:Options(pluginId)
   return plugin and plugin.options or nil
 end
 
+-- Options by key, built once per options table (plugins with generated options have hundreds); rebuilt if the
+-- table grows.
+local index = setmetatable({}, { __mode = "k" })
 function Settings:Find(pluginId, key)
-  local found
-  walk(self:Options(pluginId), function(opt) if opt.key == key then found = opt end end)
-  return found
+  local options = self:Options(pluginId)
+  if not options then return nil end
+  local map = index[options]
+  if not map or map[options] ~= #options then
+    map = { [options] = #options }
+    walk(options, function(opt) map[opt.key] = opt end)
+    index[options] = map
+  end
+  return map[key]
 end
 
 function Settings:Store(pluginId, opt)
@@ -30,6 +43,10 @@ function Settings:Store(pluginId, opt)
 end
 
 function Settings:Default(opt)
+  if opt.inherit then
+    local ok, v = pcall(opt.inherit)
+    if ok and v ~= nil then return v end
+  end
   if opt.theme then
     local v = Theme:TokenValue(opt.theme)
     if v ~= nil then return v end
@@ -106,7 +123,8 @@ function Settings:Set(pluginId, key, value)
   if not ok then return false, v end
   local store = self:Store(pluginId, opt)
   local before = self:Get(pluginId, key)
-  if v ~= nil and v == self:Default(opt) and opt.type ~= "toggle" then v = nil end
+  -- The default (or what it would inherit) is stored as nothing; toggles keep an explicit choice unless they inherit.
+  if v ~= nil and v == self:Default(opt) and (opt.type ~= "toggle" or opt.inherit) then v = nil end
   store[key] = v
   local after = self:Get(pluginId, key)
   if opt.requiresReload and before ~= after then self.pendingReload[pluginId .. "." .. key] = true end

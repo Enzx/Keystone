@@ -6,6 +6,9 @@
 !/Keystone/
 !/Keystone_*/
 
+# Docs stay local (design notes, plans, TODO)
+/Keystone/docs/
+
 # Local/editor noise
 *.bak
 .DS_Store

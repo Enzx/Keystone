@@ -66,6 +66,11 @@ local function makeRow(page, opt, pluginId, y)
       c:SetValueSilent(v)
       val:SetText(fmt:format(v))
     end
+  elseif t == "select" and opt.widget == "spots" then
+    c = OptionsGen.Spots(row, opt, function(v) set(v) end)
+    c:SetPoint("TOPLEFT", CONTROL_X, 0)
+    row.controlH = c:GetHeight()
+    function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) end
   elseif t == "select" or t == "media" then
     c = W.Dropdown(row, function() return Settings:Values(opt) end, function(v) set(v) end)
     c:SetPoint("TOPLEFT", CONTROL_X, 0)
@@ -110,11 +115,11 @@ local function makeRow(page, opt, pluginId, y)
     label:SetWidth(x - 10)
     c:ClearAllPoints()
     c:SetPoint("TOPLEFT", x, controlY)
-    if t == "select" or t == "media" or t == "text" or t == "range" then
+    if (t == "select" and opt.widget ~= "spots") or t == "media" or t == "text" or t == "range" then
       c:SetWidth(math.max(80, math.min(baseWidth, width - x - (t == "range" and 50 or 8))))
     end
     note:ClearAllPoints()
-    note:SetPoint("TOPLEFT", x, -(rowH + 3))
+    note:SetPoint("TOPLEFT", x, -((self.controlH or rowH) + 3))
     self.noteMax = math.max(60, width - x - 60)
     err:SetWidth(math.max(60, width - x - 8))
     if self.noteText then
@@ -131,7 +136,7 @@ local function makeRow(page, opt, pluginId, y)
       text = "Reload required to apply"
       W.SetTextColor(note, "warning")
     elseif inherited then
-      text = opt.theme and ("inherited from theme (" .. opt.theme .. ")") or "default"
+      text = opt.inheritLabel or (opt.theme and ("inherited from theme (" .. opt.theme .. ")")) or "default"
       W.SetTextColor(note, "textMuted")
     else
       text = "custom value"
@@ -145,31 +150,56 @@ local function makeRow(page, opt, pluginId, y)
     reset:SetShown(not inherited)
   end
 
-  local h = rowH + 18
+  local h = math.max(rowH, row.controlH or 0) + 18
   if opt.scope == "character" or opt.scope == "global" then h = math.max(h, rowH + 18) end
   row:SetHeight(h)
   return row, h + 8
 end
 
--- Build (once) and return the option page for a plugin, parented to `parent`.
-function OptionsGen:Page(parent, pluginId)
-  local page = self.pages[pluginId]
-  if page then
-    page:SetParent(parent)
-    page:ClearAllPoints()
-    page:SetPoint("TOPLEFT")
-    page:SetPoint("RIGHT")
-    page:Refresh()
-    return page
+-- Places around a frame as a 3x3 grid (the middle: the frame's own place). values: the option's, keyed tl, t, tr,
+-- l, default, r, bl, b, br.
+local SPOT_GRID = { "tl", "t", "tr", "l", "default", "r", "bl", "b", "br" }
+function OptionsGen.Spots(parent, opt, onPick)
+  local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+  W.Backdrop(f, "surface1", "borderStrong")
+  local bw, bh, gap, pad = 16, 9, 2, 3
+  f:SetSize(pad * 2 + bw * 3 + gap * 2, pad * 2 + bh * 3 + gap * 2)
+  local text = {}
+  for _, v in ipairs(Settings:Values(opt)) do text[v.value] = v.text end
+  f.cells = {}
+  for i, value in ipairs(SPOT_GRID) do
+    local b = CreateFrame("Button", nil, f)
+    b:SetSize(bw, bh)
+    b:SetPoint("TOPLEFT", pad + ((i - 1) % 3) * (bw + gap), -(pad + math.floor((i - 1) / 3) * (bh + gap)))
+    b.fill = W.Fill(b, value == "default" and "surface2" or "surface3")
+    b.fill:SetAllPoints()
+    b.value = value
+    b:SetScript("OnClick", function() f:SetValue(value) onPick(value) end)
+    W.Tip(b, text[value] or value)
+    f.cells[#f.cells + 1] = b
   end
-  page = CreateFrame("Frame", nil, parent)
+  function f:SetValue(v)
+    self.value = v
+    for _, b in ipairs(self.cells) do
+      W.SetFill(b.fill, b.value == v and "accent" or (b.value == "default" and "surface2" or "surface3"))
+    end
+  end
+  return f
+end
+
+-- An option page: rows for options (headers become section labels, hidden options are left out unless the
+-- list is the plugin's own choice, see List). Refreshes itself when the plugin's settings change.
+local function buildPage(parent, pluginId, options, showHidden)
+  local page = CreateFrame("Frame", nil, parent)
   page:SetPoint("TOPLEFT")
   page:SetPoint("RIGHT")
   page.rows = {}
   local y = 0
-  local function build(options)
-    for _, opt in ipairs(options or {}) do
-      if opt.type == "group" or opt.type == "header" then
+  local function build(list)
+    for _, opt in ipairs(list or {}) do
+      if opt.hidden and not showHidden then
+        -- shown by the plugin where it belongs (a frame's own settings)
+      elseif opt.type == "group" or opt.type == "header" then
         local lbl = W.Section(page, opt.label or "")
         lbl:SetPoint("TOPLEFT", 0, -(y + 6))
         lbl:SetPoint("RIGHT", page, "RIGHT", -8, 0)
@@ -183,7 +213,7 @@ function OptionsGen:Page(parent, pluginId)
       end
     end
   end
-  build(Settings:Options(pluginId))
+  build(options)
   page:SetHeight(math.max(1, y))
   function page:Fit()
     local w = self:GetWidth()
@@ -198,6 +228,33 @@ function OptionsGen:Page(parent, pluginId)
     if id == pluginId and page:IsVisible() then page:Refresh() end
   end)
   page:Refresh()
+  return page
+end
+
+-- A page for a list of the plugin's options chosen by the plugin (hidden ones included): its settings for one
+-- element, say. The caller keeps and reuses it.
+function OptionsGen:List(parent, pluginId, options)
+  return buildPage(parent, pluginId, options, true)
+end
+
+-- Build (once) and return the option page for a plugin, parented to `parent`.
+-- Pages are cached per plugin and share one holder: only the requested one may stay shown, or two
+-- plugins' settings draw on top of each other.
+function OptionsGen:Page(parent, pluginId)
+  for id, other in pairs(self.pages) do
+    if id ~= pluginId and other:GetParent() == parent then other:Hide() end
+  end
+  local page = self.pages[pluginId]
+  if page then
+    page:SetParent(parent)
+    page:Show()
+    page:ClearAllPoints()
+    page:SetPoint("TOPLEFT")
+    page:SetPoint("RIGHT")
+    page:Refresh()
+    return page
+  end
+  page = buildPage(parent, pluginId, Settings:Options(pluginId), false)
   self.pages[pluginId] = page
   return page
 end

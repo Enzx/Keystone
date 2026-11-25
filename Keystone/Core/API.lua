@@ -35,6 +35,14 @@ end
 
 function K:IsActive(id) return ns.Lifecycle.active[id] == true end
 
+--- Shared formats (Core/Format.lua), option presets (Core/Presets.lua) and tooltip helpers (UI/Tooltip.lua):
+--- the design language's shared parts (docs/DESIGN-LANGUAGE.md).
+K.Format = ns.Format
+K.Options = ns.Presets
+
+--- A tooltip builder for addons that are not plugins (plugins use ctx:Tooltip).
+function K:Tooltip(owner, opts) return ns.Tooltip:New(owner, opts) end
+
 --- Core-owned Feedback, for addons that are not plugins.
 function K:Feedback(kind, opts) return ns.Feedback:Fire(kind, opts or {}, nil) end
 

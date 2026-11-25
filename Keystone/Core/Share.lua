@@ -354,6 +354,7 @@ Share.SCHEMA = {
     panelArt = V.art(),
     window = V.enum({ "blizzard", "plain" }),
     controls = V.enum({ "blizzard", "keystone" }),
+    textStyle = V.enum({ "none", "outline", "thick", "shadow", "outlineShadow" }),
   }),
   layout = layout,
   layoutPresets = V.map(V.str(32), V.record({ layout = layout, saved = V.num(0, 2 ^ 40) }), 50),

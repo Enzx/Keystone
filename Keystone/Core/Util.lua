@@ -110,13 +110,8 @@ function Util.Hash(s)
   return strformat("%08x", h)
 end
 
-function Util.FormatNumber(n)
-  n = math.floor((tonumber(n) or 0) + 0.5)
-  local s = tostring(math.abs(n))
-  local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-  out = out:gsub("^,", "")
-  return (n < 0 and "-" or "") .. out
-end
+-- Kept for older callers; the shared format is Format.Number (Core/Format.lua).
+function Util.FormatNumber(n) return ns.Format.Number(tonumber(n) or 0) end
 
 -- Human-readable dump for diagnostics (bounded depth).
 function Util.Dump(v, indent, depth)

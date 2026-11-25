@@ -162,6 +162,14 @@ function Storage:CharData(id, defaults)
   return data[id]
 end
 
+-- Account-wide plugin data (every character and profile): facts about the account, like each character's gold.
+function Storage:GlobalData(id, defaults)
+  local data = self.db.global.data
+  data[id] = data[id] or {}
+  Util.MergeDefaults(data[id], defaults)
+  return data[id]
+end
+
 -- Option override stores by scope.
 function Storage:SettingsStore(id, scope)
   local root

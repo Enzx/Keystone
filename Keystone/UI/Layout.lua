@@ -61,6 +61,17 @@ end
 
 function Layout:Evaluate(p)
   if not p.frame or p.hidden or not p.rules then return end
+  if p.host then
+    -- Embedded: the host panel fades and hides; only "hide" rules (nothing to show) still apply.
+    local hide = false
+    for _, r in ipairs(p.rules) do
+      if #r.conds == 0 then hide = r.action == "hide" break end
+    end
+    p.frame:SetShown(not hide)
+    p.frame:SetAlpha(1)
+    p.alphaTarget = nil
+    return
+  end
   if self.moving then
     p.frame:Show()
     p.frame:SetAlpha(1)
@@ -74,11 +85,19 @@ function Layout:Evaluate(p)
     end
     if ok then action = r.action break end
   end
+  -- Secure panels (unit frames) can't be shown or hidden in combat: there "hide" fades them out instead,
+  -- and the next evaluation after combat (PLAYER_REGEN_ENABLED) hides them for real.
+  local locked = p.secure and InCombatLockdown()
   if action == "hide" then
-    if not p.secure then p.frame:Hide() end
+    if not locked then
+      p.frame:Hide()
+    elseif p.alphaTarget ~= 0 then
+      p.alphaTarget = 0
+      Anim:Tween(p.frame, p.frame:GetAlpha(), 0, Theme:Motion("normal"), function(v) p.frame:SetAlpha(v) end)
+    end
     return
   end
-  if not p.secure then p.frame:Show() end
+  if not locked then p.frame:Show() end
   local target = 1
   if action == "fade" and GetTime() - (p.lastWake or 0) > (p.fade.delay or 4) and not p.frame:IsMouseOver() then
     target = p.fade.idleAlpha or 0.3
@@ -136,12 +155,33 @@ function Layout:ApplyPosition(p)
   local f, spec = p.frame, p.spec
   local pos = Storage.profile.layout[p.id] or {}
   local def = spec.default or {}
-  local point = pos.point or def.point or "CENTER"
+  -- A saved dock that loops (saved before docking knew about default docks) would leave the panel nowhere:
+  -- drop it and go back to the default place.
+  if pos.rel and Layout.Loops(self:Effective(), p.id, pos.rel) then
+    Storage.profile.layout[p.id] = nil
+    pos = {}
+  end
   f:ClearAllPoints()
-  f:SetPoint(point, resolveRel(p.id, pos.rel or def.rel), pos.relPoint or def.relPoint or point, pos.x or def.x or 0, pos.y or def.y or 0)
-  local w, h = pos.w or def.w, pos.h or def.h
-  if w and h then f:SetSize(w, h) end
-  f:SetScale(pos.scale or 1)
+  if p.host then
+    f:SetScale(1)
+    f:SetAllPoints(p.host)
+  elseif p.span then
+    -- Full width along the top or bottom edge; only the height is the panel's own.
+    f:SetScale(pos.scale or 1)
+    f:SetPoint(p.span .. "LEFT", UIParent, p.span .. "LEFT", 0, 0)
+    f:SetPoint(p.span .. "RIGHT", UIParent, p.span .. "RIGHT", 0, 0)
+    f:SetHeight(pos.h or def.h or 24)
+  else
+    local point = pos.point or def.point or "CENTER"
+    f:SetPoint(point, resolveRel(p.id, pos.rel or def.rel), pos.relPoint or def.relPoint or point, pos.x or def.x or 0, pos.y or def.y or 0)
+    local w, h = pos.w or def.w, pos.h or def.h
+    if spec.size then
+      local ok, sw, sh = pcall(spec.size)
+      if ok and sw and sh then w, h = sw, sh end
+    end
+    if w and h then f:SetSize(w, h) end
+    f:SetScale(pos.scale or 1)
+  end
   if spec.onResize then ns.Guard:Try(p.ctx, "onResize", spec.onResize, f, f:GetWidth(), f:GetHeight()) end
 end
 
@@ -175,7 +215,10 @@ end
 -- Panels ------------------------------------------------------------------------------------------------------------
 -- spec: title, chrome (true = themed panel with title bar, "bare" = themed body without title, false = invisible),
 --       default = { point, rel, relPoint, x, y, w, h }, movable (default true), resizable, minSize, maxSize,
---       secure, visibility, fade = { idleAlpha, delay }, strata, build(frame, ctx), onResize(frame, w, h)
+--       secure, visibility, fade = { idleAlpha, delay }, strata, build(frame, ctx), onResize(frame, w, h),
+--       size() -> w, h (the owner decides the size, e.g. from its settings; nil: the saved or default size),
+--       onSized(w, h) (the mover's grip was let go: the owner turns the new size into its settings),
+--       onMoverClick() (left-click on the panel in mover mode: the owner opens its settings there)
 function Layout:CreatePanel(ctx, id, spec)
   local p = self.panels[id]
   if p then
@@ -217,7 +260,20 @@ function Layout:CreatePanel(ctx, id, spec)
     if otherId ~= id and pos and pos.rel == id then self:ApplyPosition(o) end
   end
   self:Evaluate(p)
+  -- Hooking OnEnter turns the mouse on for the frame on this client. An invisible panel (the notifications'
+  -- holder, a unit frame's slot) would then swallow clicks where nothing is drawn: targeting in the world through
+  -- an empty toast area failed. Keep the mouse as the panel had it; its children take the mouse themselves, and
+  -- the idle fade polls IsMouseOver instead.
+  local clicks = f.IsMouseClickEnabled and f:IsMouseClickEnabled()
+  local motion = f.IsMouseMotionEnabled and f:IsMouseMotionEnabled()
+  local mouse = f:IsMouseEnabled()
   f:HookScript("OnEnter", function() Layout:Wake(id) end)
+  if f.SetMouseClickEnabled and f.SetMouseMotionEnabled and clicks ~= nil then
+    f:SetMouseClickEnabled(clicks and true or false)
+    f:SetMouseMotionEnabled(motion and true or false)
+  elseif not mouse then
+    f:EnableMouse(false)
+  end
   return f
 end
 
@@ -242,8 +298,35 @@ function Layout:HideOwned(ctx)
   end
 end
 
+-- Takes one panel off the screen and out of the mover (a unit frame the user turned off), or brings it back.
+-- Secure panels change only out of combat; callers queue through ctx:Secure.
+function Layout:SetHidden(id, hidden)
+  local p = self.panels[id]
+  if not p then return end
+  p.hidden = hidden and true or false
+  if hidden then
+    if p.mover then p.mover:Hide() end
+    if not p.secure or not InCombatLockdown() then p.frame:Hide() end
+    return
+  end
+  p.alphaTarget = nil
+  if not p.secure or not InCombatLockdown() then p.frame:Show() end
+  self:ApplyPosition(p)
+  self:Evaluate(p)
+  if self.moving and not p.host and p.mover then
+    self:UpdateMoverLabel(p)
+    p.mover:Show()
+  end
+end
+
 function Layout:ResetPosition(id)
   Storage.profile.layout[id] = nil
+  local p = self.panels[id]
+  if p then self:ApplyPosition(p) end
+end
+
+-- The owner's size changed (spec.size): apply it.
+function Layout:Refit(id)
   local p = self.panels[id]
   if p then self:ApplyPosition(p) end
 end
@@ -251,6 +334,67 @@ end
 function Layout:ApplyAll()
   for _, p in pairs(self.panels) do self:ApplyPosition(p) end
   self:EvaluateAll()
+end
+
+-- Changes where a panel sits while the user hasn't placed it (no saved position).
+function Layout:SetDefault(id, default)
+  local p = self.panels[id]
+  if not p then return end
+  p.spec.default = default
+  if not Storage.profile.layout[id] then self:ApplyPosition(p) end
+end
+
+-- Full-width panels -------------------------------------------------------------------------------------------
+-- A spanning panel runs along the top or bottom edge of the screen. In the mover it moves between the two
+-- edges: dropped in the upper half it goes to the top. Pure, for the specs.
+function Layout.SpanEdge(centerY, screenHeight)
+  return centerY >= screenHeight / 2 and "TOP" or "BOTTOM"
+end
+
+-- edge: "TOP", "BOTTOM", or nil to go back to the saved position.
+function Layout:SetSpan(id, edge)
+  local p = self.panels[id]
+  if not p then return end
+  p.span = (edge == "TOP" or edge == "BOTTOM") and edge or nil
+  self:ApplyPosition(p)
+  self:UpdateMoverLabel(p)
+end
+
+-- Embedding ---------------------------------------------------------------------------------------------------------
+-- A panel can be shown inside a slot of another panel (the XP bar on the status bar). While embedded it
+-- fills the slot, follows the host's visibility and fade, draws no frame of its own and has no mover; its
+-- saved position is kept for when it is released.
+function Layout:Embed(id, host)
+  local p = self.panels[id]
+  if not p or not host then return false end
+  p.host = host
+  local f = p.frame
+  f:SetParent(host)
+  f:SetFrameStrata(host:GetFrameStrata())
+  f:SetFrameLevel(host:GetFrameLevel() + 2)
+  if p.mover then p.mover:Hide() end
+  Anim:Stop(f) -- an idle fade in progress would keep changing its alpha
+  W.SetEmbedded(f, true)
+  self:ApplyPosition(p)
+  self:Evaluate(p)
+  return true
+end
+
+function Layout:Release(id)
+  local p = self.panels[id]
+  if not p or not p.host then return end
+  p.host = nil
+  local f = p.frame
+  f:SetParent(UIParent)
+  f:SetFrameStrata(p.spec.strata or "MEDIUM")
+  W.SetEmbedded(f, false)
+  p.alphaTarget = nil
+  self:ApplyPosition(p)
+  self:Evaluate(p)
+  if self.moving and not p.hidden and p.mover then
+    self:UpdateMoverLabel(p)
+    p.mover:Show()
+  end
 end
 
 function Layout:RestoreLayout(layout)
@@ -322,6 +466,19 @@ function Layout.AnchoredTo(layout, target, id)
   return true -- too long a chain: treat as a cycle
 end
 
+-- Where each panel is anchored now: its saved position, or its default while the user hasn't placed it.
+function Layout.WithDefaults(saved, defaults)
+  local out = {}
+  for id, pos in pairs(defaults) do out[id] = pos end
+  for id, pos in pairs(saved) do out[id] = pos end
+  return out
+end
+
+-- True when docking `id` to `rel` would make a loop (rel already hangs from id, directly or through others).
+function Layout.Loops(layout, id, rel)
+  return rel ~= nil and rel ~= "UIParent" and Layout.AnchoredTo(layout, rel, id)
+end
+
 -- c: rect of the dragged panel; others: { id = rect }; scale: dragged panel's scale relative to UIParent.
 -- Returns a position record { point, rel, relPoint, x, y } plus `side` for the hint, or nil.
 function Layout.DockCandidate(c, others, scale, dist)
@@ -360,6 +517,12 @@ function Layout.DockCandidate(c, others, scale, dist)
 end
 
 -- Docking (in game) -------------------------------------------------------------------------------------------------
+function Layout:Effective()
+  local defaults = {}
+  for id, p in pairs(self.panels) do defaults[id] = p.spec.default end
+  return Layout.WithDefaults(Storage.profile.layout, defaults)
+end
+
 function Layout:Rect(frame)
   local l, r, t, b = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
   if not l then return nil end
@@ -369,12 +532,14 @@ end
 
 -- Where `p` would dock if dropped now (nil: nowhere, or Shift held).
 function Layout:FindDock(p)
-  if IsShiftKeyDown() then return nil end
+  if IsShiftKeyDown() or p.span then return nil end
   local rect, scale = self:Rect(p.frame)
   if not rect then return nil end
-  local layout, others = Storage.profile.layout, {}
+  -- Panels docked by default (a unit frame's cast bar, the pet frame) count as docked too: a panel must never
+  -- dock to one that already hangs from it.
+  local layout, others = self:Effective(), {}
   for id, o in pairs(self.panels) do
-    if id ~= p.id and not o.hidden and o.frame:IsShown() and not Layout.AnchoredTo(layout, id, p.id) then
+    if id ~= p.id and not o.hidden and not o.host and o.frame:IsShown() and not Layout.AnchoredTo(layout, id, p.id) then
       others[id] = self:Rect(o.frame)
     end
   end
@@ -401,7 +566,9 @@ function Layout:UpdateMoverLabel(p)
   local pos = Storage.profile.layout[p.id]
   local rel = pos and pos.rel ~= "UIParent" and pos.rel
   local parent = rel and self.panels[rel]
-  p.mover.idText:SetText(p.id .. (parent and ("  ·  docked to " .. (parent.spec.title or rel)) or ""))
+  local where = p.span and ("  ·  full width, " .. p.span:lower() .. " edge")
+    or (parent and ("  ·  docked to " .. (parent.spec.title or rel))) or ""
+  p.mover.idText:SetText(p.id .. where)
 end
 
 function Layout:ShowDockHint(cand)
@@ -433,7 +600,7 @@ function Layout:CreateMover(p)
   m:SetFrameLevel(f:GetFrameLevel() + 20)
   m:Hide()
   m:RegisterForDrag("LeftButton")
-  m:RegisterForClicks("RightButtonUp")
+  m:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   W.Backdrop(m, "accentMuted", "accent", nil, "flat")
   local name = W.Text(m, "body", "text")
   name:SetPoint("CENTER", 0, 5)
@@ -451,22 +618,40 @@ function Layout:CreateMover(p)
   end)
   m:SetScript("OnDragStop", function()
     f:StopMovingOrSizing()
+    Layout.dragEnd = GetTime()
     Layout.dragging = nil
     Layout.guideDriver:Hide()
     Layout.guideV:Hide()
     Layout.guideH:Hide()
     Layout.dockHint:Hide()
-    if not Layout:Dock(p) then
+    if p.span then
+      -- Full width: snap to the nearer edge and tell the owner (it keeps the edge as a setting).
+      local _, cy = f:GetCenter()
+      local scale = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
+      local edge = Layout.SpanEdge((cy or 0) * scale, UIParent:GetHeight())
+      p.span = edge
+      if p.spec.onSpanEdge then ns.Guard:Try(p.ctx, "onSpanEdge", p.spec.onSpanEdge, edge) end
+      Layout:ApplyPosition(p)
+      Layout:UpdateMoverLabel(p)
+    elseif not Layout:Dock(p) then
       Layout:SnapToCenter(p)
       Layout:SavePosition(p) -- also undocks: the position is saved relative to the screen again
       Layout:UpdateMoverLabel(p)
     end
   end)
-  m:SetScript("OnClick", function() -- right click: reset this panel
-    Layout:ResetPosition(p.id)
+  m:SetScript("OnClick", function(_, button)
+    if button == "LeftButton" then
+      -- A click (not the end of a drag) opens the owner's settings for this panel, when it has any.
+      if p.spec.onMoverClick and GetTime() - (Layout.dragEnd or 0) > 0.2 then
+        ns.Guard:Try(p.ctx, "onMoverClick", p.spec.onMoverClick)
+      end
+      return
+    end
+    Layout:ResetPosition(p.id) -- right click: reset this panel
     Layout:UpdateMoverLabel(p)
   end)
-  W.Tip(m, p.spec.title or p.id, "Drag to move; drop next to another panel's edge to dock it there. Arrow keys nudge 1 px (Shift: 10). Shift+drop: no snapping or docking. Right-click resets.")
+  W.Tip(m, p.spec.title or p.id, (p.spec.onMoverClick and "Click for its settings. " or "")
+    .. "Drag to move; drop next to another panel's edge to dock it there. Arrow keys nudge 1 px (Shift: 10). Shift+drop: no snapping or docking. Right-click resets.")
   if p.spec.resizable then
     local grip = CreateFrame("Button", nil, m)
     grip:SetSize(12, 12)
@@ -476,8 +661,15 @@ function Layout:CreateMover(p)
     grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", function()
       f:StopMovingOrSizing()
+      Layout.dragEnd = GetTime()
+      if p.spec.onSized then ns.Guard:Try(p.ctx, "onSized", p.spec.onSized, f:GetWidth(), f:GetHeight()) end
       local pos = Storage.profile.layout[p.id]
-      if pos and pos.rel and pos.rel ~= "UIParent" and Layout.panels[pos.rel] then
+      if p.span then -- full width: only the height is kept
+        pos = pos or {}
+        pos.h = f:GetHeight()
+        Storage.profile.layout[p.id] = pos
+        Layout:ApplyPosition(p)
+      elseif pos and pos.rel and pos.rel ~= "UIParent" and Layout.panels[pos.rel] then
         pos.w, pos.h = f:GetWidth(), f:GetHeight() -- docked: keep the dock, just store the new size
         Layout:ApplyPosition(p)
       else
@@ -612,7 +804,7 @@ function Layout:SetMoverMode(on, cancel)
     self.snapshot = Util.DeepCopy(Storage.profile.layout)
     self.moving = true
     for _, p in pairs(self.panels) do
-      if not p.hidden then
+      if not p.hidden and not p.host then
         p.frame:Show()
         p.frame:SetAlpha(1)
         p.alphaTarget = nil
