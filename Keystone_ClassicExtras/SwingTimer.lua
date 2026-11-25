@@ -18,7 +18,7 @@ local Swing = C.Swing
 local P = C.Plugin
 local K = LibStub("Keystone-1.0")
 
-local isSecret = issecretvalue or function() return false end
+local isSecret = K.IsSecret
 local PANEL = C.SWING_PANEL
 local DEFAULT = { point = "BOTTOM", x = 0, y = 214, w = 220, h = 16 } -- just above the player's cast bar
 local COLOR_KEY = { main = "mainColor", off = "offColor", ranged = "rangedColor" }
@@ -140,9 +140,11 @@ function P:SwingReadSpeeds()
   -- The off-hand speed is there only while dual wielding; a hidden one can't say, so the lane stays.
   self.gear.dual = s.off ~= nil or s.hidden.off
   self.gear.ranged = s.ranged ~= nil or s.hidden.ranged
-  self:SwingTrace("speed", ("speeds: main=%s off=%s ranged=%s"):format(
-    s.hidden.main and "hidden" or shown(s.main or "none"), s.hidden.off and "hidden" or shown(s.off or "none"),
-    s.hidden.ranged and "hidden" or shown(s.ranged or "none")))
+  if self:SwingTraceOpen("speed") then
+    self:SwingTrace("speed", ("speeds: main=%s off=%s ranged=%s"):format(
+      s.hidden.main and "hidden" or shown(s.main or "none"), s.hidden.off and "hidden" or shown(s.off or "none"),
+      s.hidden.ranged and "hidden" or shown(s.ranged or "none")))
+  end
   return old
 end
 
@@ -156,7 +158,8 @@ function P:SwingSpeedChanged()
     local new = self.speeds[hand]
     if new and new ~= old[hand] then Swing.Rescale(self.swingState, hand, new, now) end
   end
-  self:SwingLanes()
+  -- Haste procs fire these in bursts in combat: the bars are laid out again only when the lanes changed.
+  self:SwingLanes(true)
   self:SwingWake()
 end
 
@@ -316,9 +319,9 @@ end
 function P:SwingLook()
   local root = self.swingFrame
   if not root then return end
-  local ctx, Util = self.ctx, K:Internals().Util
+  local ctx = self.ctx
   for hand, b in pairs(root.bars) do
-    b.holder:SetColor(Util.HexToRGB(ctx:Get(COLOR_KEY[hand])))
+    b.holder:SetColor(K.HexToRGB(ctx:Get(COLOR_KEY[hand])))
   end
   self:SwingLayout()
 end
@@ -359,13 +362,16 @@ function P:SwingLayout()
   if self.swingPreview then self:SwingFillPreview() else self:SwingWake() end
 end
 
-function P:SwingLanes()
+-- onlyIfChanged: skip the layout when the lanes are the ones already laid out.
+function P:SwingLanes(onlyIfChanged)
   local ctx = self.ctx
   local auto = Swing.AutoHands(ctx:Get("swing"), self.class)
   local opts = { main = auto.main and ctx:Get("swingMain"), off = auto.off and ctx:Get("swingOff"),
     ranged = auto.ranged and ctx:Get("swingRanged") }
   -- The mover shows every lane your gear allows, even one the game can't feed, so the layout can be set up.
+  local before = self.swingLanes
   self.swingLanes = self.swingOn and Swing.Lanes(opts, self.gear, not self.swingPreview and self.swingOff or nil) or {}
+  if onlyIfChanged and Swing.SameLanes(before, self.swingLanes) then return end
   self:SwingLayout()
 end
 
@@ -453,7 +459,7 @@ function P:SwingApply()
       build = function(f) if not P.swingFrame then P:SwingBuild(f) end end,
       onResize = function() P:SwingLayout() end,
     })
-    ctx:SetPanelVisibility(PANEL, ctx:Get("visibility"))
+    ctx:ApplyPanelVisibility(PANEL)
   end
   if self.swingMade then ctx:SetPanelHidden(PANEL, not on) end
   if on and self.swingEvent == false then
@@ -560,7 +566,7 @@ function P:SwingSettingChanged(ctx, key)
     self:SwingOptsRead()
     self:SwingLayout()
   elseif key == "visibility" then
-    if self.swingMade then ctx:SetPanelVisibility(PANEL, ctx:Get("visibility")) end
+    if self.swingMade then ctx:ApplyPanelVisibility(PANEL) end
   else
     return false
   end

@@ -10,32 +10,45 @@ P.title = "Classic Extras"
 C.Plugin = P -- SwingTimer.lua adds the swing timer
 C.SWING_PANEL = "classic.swing"
 
+-- Everything below the Swing timer select matters only while the timer isn't off.
+local TIMER_ON = { key = "swing", isNot = "off", reason = "turn on the swing timer first" }
+
+-- Off when the toggle under key is off (an option's second condition, beside TIMER_ON).
+local function needs(key, label)
+  return function(ctx) return ctx ~= nil and not ctx:Get(key), "turn on " .. label .. " first" end
+end
+
 -- Sections follow the design language: the swing timer, Visibility, Advanced.
 P.options = {
   K.Options.Header("Swing timer"),
   { key = "swing", type = "select", label = "Swing timer", default = "auto",
     values = { { value = "auto", text = "Automatic" }, { value = "on", text = "On" }, { value = "off", text = "Off" } },
     hint = "automatic: on for warriors, rogues, hunters, paladins, shamans and druids, and the ranged bar for anyone with a wand or ranged weapon" },
-  { key = "swingMain", type = "toggle", label = "Main hand", default = true },
-  { key = "swingOff", type = "toggle", label = "Off hand", default = true, hint = "when you dual wield" },
-  { key = "swingRanged", type = "toggle", label = "Ranged", default = true, hint = "Auto Shot, wand Shoot, bows, guns and thrown" },
-  { key = "mainColor", type = "color", label = "Main hand color", theme = "color.accent" },
-  { key = "offColor", type = "color", label = "Off hand color", theme = "color.info" },
-  { key = "rangedColor", type = "color", label = "Ranged color", theme = "color.success" },
-  { key = "swingTime", type = "toggle", label = "Time left", default = true, hint = "seconds to the next swing on each bar" },
-  K.Options.FontSize({ default = 10, hint = "the swing timer's time left" }),
+  { key = "swingMain", type = "toggle", label = "Main hand", default = true, requires = TIMER_ON },
+  { key = "swingOff", type = "toggle", label = "Off hand", default = true, hint = "when you dual wield", requires = TIMER_ON },
+  { key = "swingRanged", type = "toggle", label = "Ranged", default = true, hint = "Auto Shot, wand Shoot, bows, guns and thrown",
+    requires = TIMER_ON },
+  { key = "mainColor", type = "color", label = "Main hand color", theme = "color.accent", requires = TIMER_ON,
+    disabled = needs("swingMain", "Main hand") },
+  { key = "offColor", type = "color", label = "Off hand color", theme = "color.info", requires = TIMER_ON,
+    disabled = needs("swingOff", "Off hand") },
+  { key = "rangedColor", type = "color", label = "Ranged color", theme = "color.success", requires = TIMER_ON,
+    disabled = needs("swingRanged", "Ranged") },
+  { key = "swingTime", type = "toggle", label = "Time left", default = true, hint = "seconds to the next swing on each bar",
+    requires = TIMER_ON },
+  K.Options.FontSize({ default = 10, hint = "the swing timer's time left", requires = TIMER_ON, disabled = needs("swingTime", "Time left") }),
 
   K.Options.Header("Visibility"),
-  K.Options.Visibility("show"), -- the swing timer's panel; its bars show only while you attack anyway
-  K.Options.ResetPosition(C.SWING_PANEL),
+  K.Options.Visibility("show", { requires = TIMER_ON }), -- the swing timer's panel; its bars show only while you attack anyway
+  K.Options.ResetPosition(C.SWING_PANEL, { requires = TIMER_ON }),
 
   K.Options.Header("Advanced"),
-  { key = "swingReady", type = "toggle", label = "Full bar when ready", default = true,
+  { key = "swingReady", type = "toggle", label = "Full bar when ready", default = true, requires = TIMER_ON,
     hint = "while auto attack is on and the next swing is ready (out of range, say)" },
-  { key = "parryHaste", type = "toggle", label = "Parry haste", default = true,
-    hint = "when you parry, your next main-hand swing comes sooner" },
-  { key = "nextSwing", type = "toggle", label = "Next-swing abilities", default = true,
-    hint = "Heroic Strike, Cleave, Raptor Strike, Maul count as the swing; Slam starts it over" },
+  { key = "parryHaste", type = "toggle", label = "Parry haste", default = true, requires = TIMER_ON,
+    disabled = needs("swingMain", "Main hand"), hint = "when you parry, your next main-hand swing comes sooner" },
+  { key = "nextSwing", type = "toggle", label = "Next-swing abilities", default = true, requires = TIMER_ON,
+    disabled = needs("swingMain", "Main hand"), hint = "Heroic Strike, Cleave, Raptor Strike, Maul count as the swing; Slam starts it over" },
 }
 
 -- Lifecycle -------------------------------------------------------------------------------------------------------

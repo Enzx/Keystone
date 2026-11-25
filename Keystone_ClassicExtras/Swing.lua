@@ -15,8 +15,6 @@ Swing.HANDS = { "main", "off", "ranged" }
 Swing.SAME = 0.3
 -- A next-swing ability that no swing event covered within this long counts as the swing itself.
 Swing.SETTLE = 0.4
-Swing.AUTO_SHOT = 75
-Swing.SHOOT = 5019
 -- Auto Shot, wand Shoot, and the bow, gun, crossbow and thrown shots of the other classes.
 Swing.RANGED_SPELLS = { [75] = true, [5019] = true, [2480] = true, [7918] = true, [7919] = true, [2764] = true, [3018] = true }
 -- Base ranks; other ranks are matched by name (the plugin looks the names up in the game's own language).
@@ -187,6 +185,15 @@ function Swing.Lanes(opts, gear, off)
   if opts.off and gear.dual and not off.off then lanes[#lanes + 1] = "off" end
   if opts.ranged and gear.ranged and not off.ranged then lanes[#lanes + 1] = "ranged" end
   return lanes
+end
+
+-- Whether two lane lists (from Swing.Lanes) are the same bars in the same order.
+function Swing.SameLanes(a, b)
+  if not a or not b or #a ~= #b then return false end
+  for i = 1, #a do
+    if a[i] ~= b[i] then return false end
+  end
+  return true
 end
 
 -- Whether the swing timer is on: "auto" means melee classes and hunters, and any class with a ranged weapon or
