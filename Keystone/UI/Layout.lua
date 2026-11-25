@@ -151,7 +151,32 @@ local function resolveRel(id, rel, depth)
   return p.frame
 end
 
+-- A secure panel (unit frames) can't be moved or resized in combat: the change waits for PLAYER_REGEN_ENABLED
+-- (Layout:FlushLocked). asked: the player made the change (Layout:ResetPosition), and is told once per fight that it
+-- will happen then; placements a plugin causes wait silently.
+function Layout:DeferLocked(p, asked)
+  p.pendingApply = true
+  if asked and not self.toldLocked then
+    self.toldLocked = true
+    ns.Feedback:Toast({ text = "Panel changes wait for combat to end", sub = "Unit frames can't move in combat", kind = "info", priority = "high" })
+  end
+end
+
+function Layout:FlushLocked()
+  self.toldLocked = nil
+  for id, p in pairs(self.panels) do
+    -- Hidden while locked (plugin disabled, frame turned off): the frame stayed up until now.
+    if p.hidden then p.frame:Hide() end
+    if p.pendingReset then Storage.profile.layout[id] = nil end
+    local apply = p.pendingApply or p.pendingReset
+    p.pendingApply, p.pendingReset = nil, nil
+    -- A hidden panel is placed again when it comes back (CreatePanel, SetHidden).
+    if apply and not p.hidden then self:ApplyPosition(p) end
+  end
+end
+
 function Layout:ApplyPosition(p)
+  if p.secure and InCombatLockdown() then self:DeferLocked(p) return end
   local f, spec = p.frame, p.spec
   local pos = Storage.profile.layout[p.id] or {}
   local def = spec.default or {}
@@ -224,7 +249,8 @@ function Layout:CreatePanel(ctx, id, spec)
   if p then
     p.ctx = ctx
     p.hidden = false
-    p.frame:Show()
+    -- In combat a secure panel is shown by the evaluation after combat (PLAYER_REGEN_ENABLED).
+    if not p.secure or not InCombatLockdown() then p.frame:Show() end
     self:ApplyPosition(p)
     self:Evaluate(p)
     return p.frame
@@ -250,6 +276,7 @@ function Layout:CreatePanel(ctx, id, spec)
   p = { id = id, frame = f, spec = spec, ctx = ctx, secure = spec.secure, fade = spec.fade or {}, lastWake = GetTime() }
   p.rules = Layout.ParseVisibility(spec.visibility) or { { conds = {}, action = "show" } }
   self.panels[id] = p
+  self:UpdatePoll()
   self.order[#self.order + 1] = id
   self:CreateMover(p)
   if spec.build then ns.Guard:Try(ctx, "build", spec.build, f, ctx) end
@@ -283,6 +310,7 @@ function Layout:SetVisibility(id, visibility, fade)
   local rules, err = Layout.ParseVisibility(visibility)
   if not rules then return false, err end
   p.rules = rules
+  self:UpdatePoll()
   if fade then p.fade = fade end
   p.alphaTarget = nil
   self:Evaluate(p)
@@ -319,10 +347,17 @@ function Layout:SetHidden(id, hidden)
   end
 end
 
+-- Returns false when the reset waits for combat to end (a secure panel keeps its place until then).
 function Layout:ResetPosition(id)
-  Storage.profile.layout[id] = nil
   local p = self.panels[id]
+  if p and p.secure and InCombatLockdown() then
+    p.pendingReset = true
+    self:DeferLocked(p, true)
+    return false
+  end
+  Storage.profile.layout[id] = nil
   if p then self:ApplyPosition(p) end
+  return true
 end
 
 -- The owner's size changed (spec.size): apply it.
@@ -737,14 +772,12 @@ function Layout:InitMover()
   grid:Hide()
   self.grid = grid
   local step = 32
-  local lines = {}
   for x = step, 4096, step do
     local t = grid:CreateTexture(nil, "BACKGROUND")
     t:SetColorTexture(1, 1, 1, x % (step * 4) == 0 and 0.08 or 0.04)
     t:SetWidth(1)
     t:SetPoint("TOP", grid, "TOPLEFT", x, 0)
     t:SetPoint("BOTTOM", grid, "BOTTOMLEFT", x, 0)
-    lines[#lines + 1] = t
   end
   for y = step, 2400, step do
     local t = grid:CreateTexture(nil, "BACKGROUND")
@@ -816,6 +849,10 @@ function Layout:SetMoverMode(on, cancel)
     self.hintBar:Show()
     self.keys:Show()
   else
+    -- Left in the middle of a drag (Esc, or combat starting): drop the panel where it is, as letting go
+    -- would. Hiding the mover doesn't end the drag, so the frame would keep following the cursor.
+    local dragged = self.dragging
+    if dragged then dragged.mover:GetScript("OnDragStop")(dragged.mover) end
     self.moving = false
     for _, p in pairs(self.panels) do p.mover:Hide() end
     self.grid:Hide()
@@ -848,13 +885,32 @@ function Layout:Init()
   for _, ev in ipairs(events) do
     Bus:RegisterEvent(nil, ev, function() Layout:EvaluateAll() end, { coalesce = 0.05 })
   end
-  -- Idle fade, mouseover and mounted need a light poll (4x per second, only panels whose rules use them).
-  C_Timer.NewTicker(0.25, function()
-    if Layout.moving then return end
-    for _, p in pairs(Layout.panels) do
-      if not p.hidden and Layout.IsDynamic(p.rules) then Layout:Evaluate(p) end
-    end
-  end)
+  Bus:RegisterEvent(nil, "PLAYER_REGEN_ENABLED", function() Layout:FlushLocked() end)
+  self.ready = true
+  self:UpdatePoll()
+end
+
+-- Idle fade, mouseover and mounted need a light poll (4x per second, only panels whose rules use them). The
+-- ticker runs only while some panel has such a rule.
+local function poll()
+  if Layout.moving then return end
+  for _, p in pairs(Layout.panels) do
+    if not p.hidden and Layout.IsDynamic(p.rules) then Layout:Evaluate(p) end
+  end
+end
+
+function Layout:UpdatePoll()
+  if not self.ready then return end
+  local need = false
+  for _, p in pairs(self.panels) do
+    if Layout.IsDynamic(p.rules) then need = true break end
+  end
+  if need and not self.poller then
+    self.poller = C_Timer.NewTicker(0.25, poll)
+  elseif not need and self.poller then
+    self.poller:Cancel()
+    self.poller = nil
+  end
 end
 
 function Layout.IsDynamic(rules)

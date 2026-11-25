@@ -25,11 +25,6 @@ function Semver.Compare(a, b)
   return 0
 end
 
-function Semver.ToString(v)
-  if not v then return "?" end
-  return v[1] .. "." .. v[2] .. "." .. v[3]
-end
-
 local function countParts(ver)
   local body = ver:match("^[vV]?([%d%.]+)") or ""
   local _, dots = body:gsub("%.", "")

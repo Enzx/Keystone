@@ -56,3 +56,16 @@ KeystoneSpec("XP stats: kills to level use the rested pool first", function(T, n
   T.eq(S.KillsToLevel(s, 0, 1000, 1000), 5, "enough rested XP: every kill doubled")
   T.eq(S.KillsToLevel(s, 0, 1000, 200), 8, "200 rested: 2 doubled kills, then 6 plain")
 end)
+
+KeystoneSpec("XP stats: a level-up seen before UnitLevel catches up counts once", function(T, ns)
+  local S = ns.XPStats
+  local old = { xp = 900, max = 1000, level = 10 }
+  local early = { xp = 50, max = 1000, level = 10 }
+  T.eq(S.Gain(old, early), 150, "XP fell at the same level: rest of the old level plus the new")
+  local more = { xp = 80, max = 1000, level = 10 }
+  T.eq(S.Gain(early, more), 30, "a gain before the level catches up")
+  local caught = { xp = 80, max = 1100, level = 11 }
+  T.eq(S.Gain(more, caught), 0, "the new level alone adds nothing")
+  T.eq(S.Gain(caught, { xp = 100, max = 1100, level = 11 }), 20, "after that, plain gains")
+  T.eq(S.Gain(caught, { xp = 50, max = 1200, level = 12 }), 1070, "the next level-up counts in full")
+end)

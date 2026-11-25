@@ -297,3 +297,18 @@ KeystoneSpec("Themes: text style for text over the game", function(T, ns)
     T.eq(f.flags, "THICKOUTLINE", "an unknown style: the Appearance setting")
   end)
 end)
+
+KeystoneSpec("Themes: a failing restyle is logged once and the others still run", function(T, ns)
+  local Theme, real = ns.Theme, ns.Telemetry
+  local logged = {}
+  ns.Telemetry = { Log = function(_, level, source, msg) logged[#logged + 1] = { level, source } end }
+  local widget = {}
+  local boom = function() error("boom") end
+  local first = Theme:TryRestyle(widget, boom, widget)
+  local again = Theme:TryRestyle(widget, boom, widget)
+  local got
+  local fine = Theme:TryRestyle({}, function(o) got = o end, 5)
+  ns.Telemetry = real
+  T.eq({ first, again, fine, got }, { false, false, true, 5 })
+  T.eq(logged, { { "WARN", "core" } }, "one warning for the widget, not one per restyle")
+end)

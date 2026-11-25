@@ -40,6 +40,29 @@ function K:IsActive(id) return ns.Lifecycle.active[id] == true end
 K.Format = ns.Format
 K.Options = ns.Presets
 
+--- A hex color ("5B8CFF", "#5B8CFF", or "5B8CFF80" with alpha) as r, g, b, a from 0 to 1; white when it isn't a
+--- string. For color settings, which are stored as hex.
+K.HexToRGB = ns.Util.HexToRGB
+
+--- Whether a value the game returned is "secret" (can't be compared, computed on or branched on), and whether all
+--- of several are readable: K.IsSecret(v) -> true/false, K.Readable(...) -> true when none is secret. The
+--- client's issecretvalue where it has one, a protected compare elsewhere. Ask before using a unit query's answer.
+K.IsSecret = ns.Util.IsSecret
+K.Readable = ns.Util.Readable
+
+--- The text styles the player can pick (outline, shadow, both...), as a new list of { value, text }: the values of
+--- a select option that chooses one. Theme:SetFont takes the value.
+function K:TextStyles()
+  local list = {}
+  for i, it in ipairs(ns.Theme.TEXT_STYLE_LIST) do list[i] = it end
+  return list
+end
+
+--- This character's key in the saved variables (Storage.CharKey): name-surname on WoW: Forever, name-realm
+--- elsewhere. For data a plugin keeps per character across the account (ctx.global); nil before the saved
+--- variables load.
+function K:CharKey() return ns.Storage.charKey end
+
 --- A tooltip builder for addons that are not plugins (plugins use ctx:Tooltip).
 function K:Tooltip(owner, opts) return ns.Tooltip:New(owner, opts) end
 

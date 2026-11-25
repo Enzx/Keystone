@@ -50,9 +50,23 @@ function Presets.IdleOpacity(over)
   return with({ key = "idleAlpha", type = "range", label = "Idle opacity", min = 0, max = 1, step = 0.05, default = 0.3 }, over)
 end
 
--- Resets the given panels to their default places.
+-- Resets the given panels to their default places. A table after the panel ids is the overrides, as for the
+-- other presets: K.Options.ResetPosition("a.bar", "a.info", { requires = "showBar" }).
 function Presets.ResetPosition(...)
   local ids = { ... }
-  return { key = "reset", type = "execute", label = "Position", buttonText = "Reset position",
-    func = function() for _, id in ipairs(ids) do ns.Layout:ResetPosition(id) end end }
+  local over = type(ids[#ids]) == "table" and table.remove(ids) or nil
+  return with({ key = "reset", type = "execute", label = "Position", buttonText = "Reset position",
+    func = function() for _, id in ipairs(ids) do ns.Layout:ResetPosition(id) end end }, over)
+end
+
+-- One toggle per item, for a group of "what it shows" switches: key prefix .. item.id, label item.label, on by
+-- default when on(item) is true. over is merged into every toggle (a shared requires, say). Returns a new list,
+-- for a group's children:
+--   { type = "group", label = "Shows", children = K.Options.ItemToggles(ITEMS, "show_", function(it) return it.on end) }
+function Presets.ItemToggles(items, prefix, on, over)
+  local list = {}
+  for _, item in ipairs(items) do
+    list[#list + 1] = with({ key = prefix .. item.id, type = "toggle", label = item.label, default = on(item) == true }, over)
+  end
+  return list
 end

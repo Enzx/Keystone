@@ -112,4 +112,132 @@ KeystoneSpec("Design: option presets", function(T, ns)
   T.ok(not v.validate("[nonsense] show"), "invalid rule")
   T.eq(O.Tooltip().key, "showTooltip")
   T.eq(O.ResetPosition("a", "b").type, "execute")
+  local r = O.ResetPosition("a", "b", { requires = "x" })
+  T.eq({ r.key, r.requires }, { "reset", "x" }, "a table after the ids is the overrides")
+  local items = { { id = "Gold", label = "Gold", on = true }, { id = "Bags", label = "Bags" } }
+  local list = O.ItemToggles(items, "show_", function(it) return it.on end, { requires = "shown" })
+  T.eq(list, {
+    { key = "show_Gold", type = "toggle", label = "Gold", default = true, requires = "shown" },
+    { key = "show_Bags", type = "toggle", label = "Bags", default = false, requires = "shown" },
+  }, "one toggle per item, off unless on() says true")
+  T.eq(O.ItemToggles(items, "bar", function() return nil end)[1], { key = "barGold", type = "toggle", label = "Gold", default = false })
+end)
+
+KeystoneSpec("Design: colored text and secret values", function(T, ns)
+  T.eq(ns.Format.Color("FF8800", "Zone"), "|cffFF8800Zone|r")
+  T.eq(ns.Format.Delta(5, "00ff00"), ns.Format.Color("00ff00", "+5"), "deltas color the same way")
+  local U = ns.Util
+  -- Offline (and for every plain value in game) nothing is secret; the client's own values can't be made here.
+  for _, v in ipairs({ 0, -1.5, "", "text", true, false, {} }) do T.ok(not U.IsSecret(v), "plain " .. type(v)) end
+  T.ok(not U.IsSecret(nil), "nil is not secret")
+  T.ok(U.Readable(), "nothing to read: readable")
+  T.ok(U.Readable(1, "a", nil, false), "nil and false among them are readable")
+end)
+
+-- The settings page's logic. In-game it is loaded already; offline the runner loads neither UI/Settings.lua nor
+-- UI/OptionsGen.lua, so they are loaded here into a scratch table that reads everything else from ns (ns itself
+-- is left as it was for the specs after these).
+local function settingsCode(ns)
+  if ns.Settings and ns.OptionsGen then return ns.Settings, ns.OptionsGen end
+  local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone_Dev.Specs.DesignLanguage%.lua$") or ""
+  local scratch = setmetatable({}, { __index = ns })
+  for _, f in ipairs({ "Keystone/UI/Settings.lua", "Keystone/UI/OptionsGen.lua" }) do
+    assert(loadfile(root .. f))("Keystone", scratch)
+  end
+  return scratch.Settings, scratch.OptionsGen
+end
+
+KeystoneSpec("Design: dependent options", function(T, ns)
+  local D = settingsCode(ns).Disabled
+  local options = {
+    lowHealth = { key = "lowHealth", type = "toggle", label = "Low health color" },
+    healthColor = { key = "healthColor", type = "select", label = "Health color" },
+  }
+  local values = { lowHealth = false, healthColor = "class" }
+  T.eq({ D({ key = "plain" }, values, options) }, { false }, "no requires, no disabled: on")
+  T.eq({ D({ requires = "lowHealth" }, values, options) }, { true, "turn on Low health color first" })
+  T.eq({ D({ requires = "healthColor" }, values, options) }, { false }, "any truthy value allows it")
+  T.eq({ D({ requires = { key = "healthColor", is = "custom" } }, values, options) }, { true }, "no reason unless given")
+  T.eq({ D({ requires = { key = "healthColor", is = "custom", reason = "for the custom color" } }, values, options) },
+    { true, "for the custom color" })
+  T.eq({ D({ requires = { key = "healthColor", isNot = "class" } }, values, options) }, { true })
+  T.eq({ D({ requires = { key = "lowHealth", is = false } }, values, options) }, { false }, "is = false matches off")
+  values.lowHealth, values.healthColor = true, "custom"
+  T.eq({ D({ requires = "lowHealth" }, values, options) }, { false })
+  T.eq({ D({ requires = { key = "healthColor", is = "custom" } }, values, options) }, { false })
+  T.eq({ D({ requires = { key = "healthColor", isNot = "class" } }, values, options) }, { false })
+
+  local ctx = { off = true }
+  T.eq({ D({ disabled = function(c) return c.off, "not in combat" end }, values, options, ctx) }, { true, "not in combat" })
+  T.eq({ D({ disabled = function() return true, 5 end }, values, options) }, { true }, "a reason must be a string")
+  T.eq({ D({ disabled = function() return false, "ignored" end }, values, options) }, { false })
+  T.eq({ D({ requires = "lowHealth", disabled = function() return true end }, values, options) }, { true }, "both must allow it")
+  values.lowHealth = false
+  T.eq({ D({ requires = "lowHealth", disabled = function() return false end }, values, options) },
+    { true, "turn on Low health color first" })
+
+  local off, reason, problem = D({ disabled = function() error("boom") end }, values, options)
+  T.eq({ off, reason }, { false }, "an error counts as on")
+  T.ok(problem and problem:find("boom", 1, true), "and says what failed")
+  off, reason, problem = D({ requires = "nope" }, values, options)
+  T.eq({ off, reason }, { false }, "requires naming no option: on")
+  T.ok(problem and problem:find("nope", 1, true))
+  off, reason, problem = D({ requires = { is = 1 } }, values, options)
+  T.ok(off == false and problem ~= nil, "requires without a key: on")
+end)
+
+KeystoneSpec("Design: settings sections and groups", function(T, ns)
+  local _, OG = settingsCode(ns)
+  local opts = {
+    { key = "a", type = "toggle" },
+    { type = "header", label = "Look" },
+    { key = "b", type = "toggle" },
+    { type = "group", label = "On frames", children = {
+      { key = "c", type = "toggle" },
+      { key = "d", type = "toggle", hidden = true },
+    } },
+    { key = "e", type = "range" },
+    { type = "group", label = "Empty", children = { { key = "f", type = "toggle", hidden = true } } },
+    { type = "header", label = "Advanced" },
+    { key = "g", type = "text" },
+    { type = "execute", label = "Run" },
+    { type = "toggle", label = "no key: not a row" },
+  }
+  local function shape(plan)
+    local out = {}
+    for _, e in ipairs(plan) do
+      out[#out + 1] = table.concat({ e.kind, e.opt and (e.opt.key or e.opt.label) or e.label,
+        tostring(e.section), tostring(e.depth) }, ":")
+    end
+    return out
+  end
+  local plan = OG.Plan(opts, false)
+  T.eq(shape(plan), { "row:a:nil:0", "header:Look:nil:nil", "row:b:2:0", "group:On frames:2:0", "row:c:2:1",
+    "row:e:2:0", "header:Advanced:nil:nil", "row:g:7:0", "row:Run:7:0" }, "rows belong to the header above them")
+  T.eq(plan[4].last, 5, "a group ends after its last shown child")
+  local all = OG.Plan(opts, true)
+  T.eq(shape(all)[6], "row:d:2:1", "hidden options shown when the list asks for them")
+  T.eq({ all[4].last, all[8].kind, all[8].last }, { 6, "group", 9 })
+  T.eq(shape(OG.Plan({ { key = "x", type = "toggle" }, { type = "group", label = "G", children = {
+    { type = "group", label = "H", children = { { key = "y", type = "toggle" } } } } } }, true)),
+    { "row:x:nil:0", "group:G:nil:0", "group:H:nil:1", "row:y:nil:2" }, "no headers: no sections")
+
+  local changed = { a = true, b = true, c = true, g = true }
+  T.eq(OG.SectionChanges(plan, 2, changed), 2, "rows before the first header count for no section")
+  T.eq(OG.SectionChanges(plan, 7, changed), 1, "an execute row has no value")
+  T.eq(OG.SectionChanges(plan, 7, {}), 0)
+
+  T.ok(OG.SectionOpen("Look", nil), "sections start open")
+  T.ok(not OG.SectionOpen("Advanced", nil), "Advanced starts collapsed")
+  T.ok(OG.SectionOpen("Advanced", { Advanced = true }))
+  T.ok(not OG.SectionOpen("Look", { Look = false }))
+  local stored = {}
+  OG.RememberSection(stored, "Look", false)
+  T.eq(stored, { Look = false })
+  OG.RememberSection(stored, "Look", true)
+  T.eq(stored, {}, "back to the default: nothing kept")
+  OG.RememberSection(stored, "Advanced", true)
+  T.eq(stored, { Advanced = true })
+  OG.RememberSection(stored, "Advanced", false)
+  T.eq(stored, {})
 end)

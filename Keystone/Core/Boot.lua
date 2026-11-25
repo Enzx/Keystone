@@ -42,9 +42,14 @@ Bus:RegisterEvent(nil, "PLAYER_LOGIN", function()
   Telemetry:Mark("login (loading screen)")
   -- Media packs (Keystone_Media) load after the core: restyle once so their fonts apply.
   ns.Theme:Changed()
-  local ok, err = pcall(Lifecycle.Boot, Lifecycle)
+  -- The stack is taken in the handler, while the failing frames still exist.
+  local stack
+  local ok, err = xpcall(function() return Lifecycle:Boot() end, function(e)
+    stack = debugstack and debugstack(2) or ""
+    return e
+  end)
   if not ok then
-    Telemetry:Error("core", "boot failed: " .. tostring(err), debugstack and debugstack() or "")
+    Telemetry:Error("core", "boot failed: " .. tostring(err), stack or "")
     Lifecycle.safeMode = true
     pcall(Lifecycle.Rebuild, Lifecycle)
     ns.Feedback:Toast({ text = "Keystone booted in safe mode", sub = "Boot error - see /ks diag", kind = "error", priority = "critical", ttl = 10 })

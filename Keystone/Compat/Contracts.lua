@@ -18,11 +18,12 @@ R:DefineContract("quest.db", {
   description = "Quest database and quest update events (Questie).",
 })
 
--- Something that displays experience; shared so several displays can coexist.
+-- Something that displays experience; shared so several displays can coexist. Embed(host)/Release/Placed/Visible
+-- let a host like the status bar carry it; Snapshot returns the readings (XP/h, time to level) or nil.
 R:DefineContract("xp.display", {
   major = 1,
   exclusive = false,
-  methods = { "Wake" },
+  methods = { "Wake", "Embed", "Release", "Placed", "Visible", "Snapshot" },
   description = "An experience bar or display.",
 })
 

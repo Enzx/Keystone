@@ -6,6 +6,11 @@ ns.Widgets = W
 
 local WHITE = Media.WHITE
 local math_max = math.max
+-- Every control a page draws answers SetEnabled(on). Buttons (Keystone's and Blizzard's, the toggle, the
+-- dropdown, the color swatch) have it from the game; sliders and edit boxes add it below. Keystone's controls
+-- show the disabled state at this opacity; Blizzard's draw their own disabled art where they have it.
+local DISABLED_ALPHA = 0.4
+W.DISABLED_ALPHA = DISABLED_ALPHA
 
 -- Pixel snapping ------------------------------------------------------------------------------
 function W.Px(frame, n)
@@ -490,7 +495,7 @@ function W.Button(parent, text, kind, onClick, keystoneOnly)
     end
     if self.selected then bg, border = "accentMuted", "accent" end
     W.Backdrop(self, bg, border, alpha)
-    self:SetAlpha(enabled and 1 or 0.4)
+    self:SetAlpha(enabled and 1 or DISABLED_ALPHA)
     self.label:ClearAllPoints()
     self.label:SetPoint("CENTER", 0, (self.pressed and enabled) and -1 or 0)
     if self.kind == "primary" and not self.selected then
@@ -549,8 +554,13 @@ function W.Button(parent, text, kind, onClick, keystoneOnly)
     if ns.Theme:UI().sound and ns.Theme:Intensity() == "expressive" then Media:Play("click") end
     if onClick then onClick(self, button) end
   end)
+  -- The height follows the theme's row metric unless the caller sets one (close button, small Reset, segment
+  -- tabs): that height is kept through restyles.
+  local rawSetHeight, rawSetSize = b.SetHeight, b.SetSize
+  function b:SetHeight(h) self.fixedHeight = h rawSetHeight(self, h) end
+  function b:SetSize(w, h) self.fixedHeight = h rawSetSize(self, w, h) end
   Theme:Style(b, function(o)
-    o:SetHeight(Theme:M("row"))
+    rawSetHeight(o, o.fixedHeight or Theme:M("row"))
     o:Refresh()
   end)
   b:SetLabel(text)
@@ -589,7 +599,7 @@ function W.Toggle(parent, onChange)
     W.SetFill(knob, on and "textInverse" or "text2")
     knob:ClearAllPoints()
     if on then knob:SetPoint("RIGHT", -3, 0) else knob:SetPoint("LEFT", 3, 0) end
-    self:SetAlpha(self:IsEnabled() and 1 or 0.4)
+    self:SetAlpha(self:IsEnabled() and 1 or DISABLED_ALPHA)
   end
   function t:SetChecked(v) self.checked = v and true or false self:Refresh() end
   function t:GetChecked() return self.checked end
@@ -604,6 +614,12 @@ function W.Toggle(parent, onChange)
 end
 
 -- Slider ------------------------------------------------------------------------------------------------
+-- A disabled slider doesn't drag; the minimal atlases have no disabled art, so both families dim.
+local function sliderSetEnabled(self, on)
+  if on then self:Enable() else self:Disable() end
+  self:SetAlpha(on and 1 or DISABLED_ALPHA)
+end
+
 -- The options window's minimal slider: OptionsSliderTemplate without its labels and frame, redrawn with the
 -- Minimal_SliderBar atlases (as Questie's options do on this client).
 local function nativeSlider(parent, minV, maxV, step, onChange)
@@ -644,6 +660,7 @@ local function nativeSlider(parent, minV, maxV, step, onChange)
     self:SetValue(v)
     self.silent = false
   end
+  s.SetEnabled = sliderSetEnabled
   return s
 end
 
@@ -693,11 +710,12 @@ function W.Slider(parent, minV, maxV, step, onChange)
     self.silent = false
     updateFill()
   end
+  s.SetEnabled = sliderSetEnabled
   return s
 end
 
 -- EditBox -------------------------------------------------------------------------------------------------
--- opts: mono, onCommit(text), onChange(text)
+-- opts: mono, onCommit(text), onChange(text), commitOnEnter (only Enter commits; clicking away doesn't)
 function W.EditBox(parent, opts)
   opts = opts or {}
   local e = native() and tryCreate("EditBox", parent, "InputBoxTemplate")
@@ -731,9 +749,12 @@ function W.EditBox(parent, opts)
   e:SetScript("OnEditFocusGained", function(self) self.before = self:GetText() self:Refresh() end)
   e:SetScript("OnEditFocusLost", function(self)
     self:Refresh()
-    if opts.onCommit and self:GetText() ~= self.before then opts.onCommit(self:GetText(), self) end
+    if opts.onCommit and not opts.commitOnEnter and self:GetText() ~= self.before then opts.onCommit(self:GetText(), self) end
   end)
-  e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  e:SetScript("OnEnterPressed", function(self)
+    if opts.onCommit and opts.commitOnEnter and self:GetText() ~= self.before then opts.onCommit(self:GetText(), self) end
+    self:ClearFocus()
+  end)
   e:SetScript("OnEscapePressed", function(self)
     if self.before then self:SetText(self.before) end
     self:ClearFocus()
@@ -741,6 +762,16 @@ function W.EditBox(parent, opts)
   e:SetScript("OnTextChanged", function(self, user)
     if user and opts.onChange then opts.onChange(self:GetText(), self) end
   end)
+  -- Disabled: no focus by click or keyboard (losing focus first commits what was typed, as clicking away does).
+  function e:SetEnabled(on)
+    on = on and true or false
+    if not on and self:HasFocus() then self:ClearFocus() end
+    if self.Enable then
+      if on then self:Enable() else self:Disable() end
+    end
+    self:EnableMouse(on)
+    self:SetAlpha(on and 1 or DISABLED_ALPHA)
+  end
   return e
 end
 
@@ -753,6 +784,9 @@ function W.ColorSwatch(parent, getHex, setHex)
   sw:SetPoint("BOTTOMRIGHT", -1, 1)
   W.Backdrop(b, "surface3", "borderStrong", nil, "small")
   function b:Refresh() sw:SetColorTexture(Util.HexToRGB(getHex() or "FFFFFF")) end
+  -- SetEnabled is the button's own; the swatch shows it by dimming.
+  b:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
+  b:SetScript("OnDisable", function(self) self:SetAlpha(DISABLED_ALPHA) end)
   b:SetScript("OnClick", function()
     local r, g, bb = Util.HexToRGB(getHex() or "FFFFFF")
     Compat.OpenColorPicker(r, g, bb,

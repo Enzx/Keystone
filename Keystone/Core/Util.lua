@@ -3,8 +3,8 @@ local _, ns = ...
 local Util = {}
 ns.Util = Util
 
-local type, pairs, ipairs, next, tostring, tonumber = type, pairs, ipairs, next, tostring, tonumber
-local sort, concat = table.sort, table.concat
+local type, pairs, tostring, tonumber = type, pairs, tostring, tonumber
+local sort = table.sort
 local strgsub, strgmatch, strformat, strbyte = string.gsub, string.gmatch, string.format, string.byte
 
 function Util.Trim(s)
@@ -100,6 +100,26 @@ function Util.IsHex(s)
   return type(s) == "string" and s:match("^#?%x%x%x%x%x%x$") ~= nil
 end
 
+-- Values the client hands back "secret" (unit data on WoW: Forever) raise as soon as Lua compares, computes on or
+-- branches on them. IsSecret(v) is true for such a value: the client's own issecretvalue where it has one, else a
+-- protected compare (a client without the function has no secrets, so nothing fails it). Readable(...) is true
+-- when none of its arguments is secret (none at all counts as readable). Ask before using a value the game gave;
+-- a secret one may still go to a widget (SetText, SetValue, SetStatusBarColor) as it is.
+local clientIsSecret = issecretvalue
+local function selfEqual(v) return v == v end
+
+function Util.IsSecret(v)
+  if clientIsSecret then return clientIsSecret(v) and true or false end
+  return not pcall(selfEqual, v)
+end
+
+function Util.Readable(...)
+  for i = 1, select("#", ...) do
+    if Util.IsSecret((select(i, ...))) then return false end
+  end
+  return true
+end
+
 -- Stable 32-bit string hash (djb2 variant), for de-duplicating errors.
 function Util.Hash(s)
   local h = 5381
@@ -112,20 +132,3 @@ end
 
 -- Kept for older callers; the shared format is Format.Number (Core/Format.lua).
 function Util.FormatNumber(n) return ns.Format.Number(tonumber(n) or 0) end
-
--- Human-readable dump for diagnostics (bounded depth).
-function Util.Dump(v, indent, depth)
-  indent, depth = indent or "", depth or 0
-  if type(v) ~= "table" then
-    if type(v) == "string" then return strformat("%q", v) end
-    return tostring(v)
-  end
-  if depth > 4 then return "{...}" end
-  if next(v) == nil then return "{}" end
-  local lines = { "{" }
-  for _, k in ipairs(Util.SortedKeys(v)) do
-    lines[#lines + 1] = indent .. "  " .. tostring(k) .. " = " .. Util.Dump(v[k], indent .. "  ", depth + 1) .. ","
-  end
-  lines[#lines + 1] = indent .. "}"
-  return concat(lines, "\n")
-end

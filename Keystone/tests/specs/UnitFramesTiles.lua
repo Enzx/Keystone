@@ -185,3 +185,62 @@ KeystoneSpec("Unit frames: color rules", function(T, ns)
   r = M.EvalPoints(grad, 2)
   near(r, 0.2, "clamped")
 end)
+
+KeystoneSpec("Unit frames: per-frame facts from the option declarations", function(T, ns)
+  local M = ns.UnitModel
+  local options = {
+    { type = "header", label = "Look" },
+    { key = "look", type = "select", own = true, tab = { look = "gallery" } },
+    { key = "portrait", type = "select", own = true, tab = { look = 1 }, frames = { "big" } },
+    { key = "trail", type = "toggle", restyle = true },
+    { key = "quiet", type = "toggle", own = true, restyle = false, tab = { text = 1 } },
+    { type = "group", label = "Party", children = {
+      { key = "partySpacing", type = "range", tab = { layout = 2 }, frames = { "party" } },
+      { key = "sideColumn", type = "toggle", own = true, tab = { layout = 1 }, frames = { "big", "party" } },
+    } },
+    { key = "combatIcon", type = "toggle", own = true, tab = { icons = 1 }, frames = { "player" } },
+    { key = "comboPoints", type = "toggle", own = true, tab = { icons = 2 }, frames = { "combo" } },
+    -- Style.lua's copies carry their base's fields: hidden, so never counted twice.
+    { key = "player.portrait", type = "select", hidden = true, own = true, tab = { look = 1 } },
+  }
+  local facts = M.OptionFacts({ options, M.SIZE_OPTS })
+  T.eq(table.concat(facts.own, " "), "look portrait quiet sideColumn combatIcon comboPoints", "declaration order, hidden left out")
+  T.eq(facts.restyle.trail, true, "marked restyle")
+  T.eq(facts.restyle.portrait, true, "an own option restyles without saying")
+  T.eq(facts.restyle.quiet, nil, "restyle = false opts out")
+  T.eq(facts.restyle.partySpacing, nil)
+  T.eq(facts.restyle.castH, true, "every size restyles")
+
+  local function tabs(scope)
+    local out = {}
+    for _, t in ipairs(M.FrameTabs({ options, M.SIZE_OPTS }, M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope)) do
+      out[#out + 1] = t.key .. ":" .. table.concat(t.keys, ",")
+    end
+    return table.concat(out, " ")
+  end
+  T.eq(tabs("player"), "look:portrait layout:sideColumn size:width,hpH,ppH,nameSize,valueSize,iconSize,castH "
+    .. "icons:combatIcon cast:castH text:quiet", "the gallery is no row; the cast bar's height on two tabs")
+  T.eq(tabs("target"), "look:portrait layout:sideColumn size:width,hpH,ppH,nameSize,valueSize,iconSize,castH "
+    .. "icons:comboPoints cast:castH text:quiet", "a flag of the frame (combo)")
+  T.eq(tabs("party"), "layout:sideColumn,partySpacing size:width,hpH,ppH,nameSize,valueSize,iconSize text:quiet",
+    "by place, not declaration order; empty tabs left out; no cast bar tab")
+  T.eq(tabs("pet"), "size:width,hpH,ppH,nameSize,valueSize,iconSize text:quiet", "small frames")
+  T.eq(M.ForFrame(nil, M.BY_ID.pet, "pet"), true, "no frames field: every frame")
+
+  local frames = {}
+  for _, scope in ipairs(M.SCOPES) do frames[#frames + 1] = { M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope } end
+  T.eq(#M.OptionProblems({ options, M.SIZE_OPTS }, frames), 0, "every own key in exactly one tab some frame has")
+  local broken = {
+    { key = "a", own = true },
+    { key = "b", own = true, tab = { look = 1, text = 1 } },
+    { key = "c", own = true, tab = { icons = 1 }, frames = { "nobody" } },
+    { key = "d", tab = { look = 1 } },
+    { key = "e", tab = { nope = 1 } },
+  }
+  local problems = table.concat(M.OptionProblems({ broken }, frames), "; ")
+  T.ok(problems:find("a: own, in 0 tabs", 1, true), "an own key in no tab")
+  T.ok(problems:find("b: own, in 2 tabs", 1, true), "an own key in two tabs")
+  T.ok(problems:find("c: own, but no frame lists it", 1, true), "an own key no frame shows")
+  T.ok(problems:find("share look#1", 1, true), "two keys at one place")
+  T.ok(problems:find("e: no tab nope", 1, true), "an unknown tab")
+end)

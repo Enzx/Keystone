@@ -5,6 +5,7 @@ local Theme = {
   themes = {},
   bindings = {},                                   -- { ctx, frame, fn } from ctx:Themed
   styled = setmetatable({}, { __mode = "k" }),     -- widget -> restyle fn (weak)
+  failed = setmetatable({}, { __mode = "k" }),     -- widget or binding -> true once its restyle failure is logged
 }
 ns.Theme = Theme
 
@@ -572,12 +573,22 @@ function Theme:CountBindings(ctx)
   return n
 end
 
+-- Runs one restyle step. A failure doesn't stop the others; the first one per widget or binding is logged.
+function Theme:TryRestyle(key, fn, ...)
+  local ok, err = pcall(fn, ...)
+  if not ok and not self.failed[key] then
+    self.failed[key] = true
+    if ns.Telemetry then ns.Telemetry:Log("WARN", "core", "restyle failed: " .. tostring(err)) end
+  end
+  return ok
+end
+
 function Theme:Changed()
   for obj, list in pairs(self.styled) do
-    for i = 1, #list do pcall(list[i], obj) end
+    for i = 1, #list do self:TryRestyle(obj, list[i], obj) end
   end
   for _, b in ipairs(self.bindings) do
-    if not b.ctx then pcall(b.fn, self, b.frame)
+    if not b.ctx then self:TryRestyle(b, b.fn, self, b.frame)
     elseif b.ctx.active then ns.Guard:Try(b.ctx, "theme", b.fn, self, b.frame) end
   end
   ns.Bus:Send("KS_THEME_CHANGED")

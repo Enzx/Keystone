@@ -58,11 +58,15 @@ function Format.Percent(v, decimals)
   return ("%d%%"):format(math.min(99, round(v)))
 end
 
+-- Text in a color: hex is six hex digits without "#" (Theme:Hex, a color setting), text a plain string. Returns
+-- "|cffRRGGBBtext|r", for a font string or a tooltip line; the one way plugins color part of a text.
+function Format.Color(hex, text) return "|cff" .. hex .. text .. "|r" end
+
 -- +1,240 / −20. good and poor: hex colors to wrap the text in (optional).
 function Format.Delta(n, good, poor)
   local text = (n < 0 and Format.MINUS or "+") .. Format.Number(abs(n))
   local hex = n < 0 and poor or (n > 0 and good) or nil
-  return hex and ("|cff" .. hex .. text .. "|r") or text
+  return hex and Format.Color(hex, text) or text
 end
 
 -- 45s, 12m, 1h 05m, 2d 3h.

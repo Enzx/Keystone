@@ -9,9 +9,7 @@ local Telemetry = {
 ns.Telemetry = Telemetry
 
 local LEVELS = { TRACE = 1, DEBUG = 2, INFO = 3, WARN = 4, ERROR = 5 }
-Telemetry.LEVELS = LEVELS
 local BUCKETS = { 0.05, 0.1, 0.3, 1, 5, 16, math.huge } -- ms upper bounds
-Telemetry.BUCKETS = BUCKETS
 local MAX_ERRORS, MAX_SESSIONS, MAX_PERSISTED_LOGS = 50, 10, 200
 
 function Telemetry:Init()
@@ -40,6 +38,8 @@ function Telemetry:Mark(phase)
 end
 
 function Telemetry:Log(level, source, msg)
+  -- Dropped before it enters the ring buffer, so it never evicts a real entry.
+  if level == "TRACE" and not (self.db and self.db.trace) then return end
   local entry = { t = time(), level = level, source = source or "core", msg = tostring(msg) }
   local logs = self.logs
   logs[#logs + 1] = entry
@@ -49,7 +49,6 @@ function Telemetry:Log(level, source, msg)
     p[#p + 1] = entry
     while #p > MAX_PERSISTED_LOGS do table.remove(p, 1) end
   end
-  if level == "TRACE" and not (self.db and self.db.trace) then logs[#logs] = nil end
 end
 
 function Telemetry:Error(source, msg, stack, inCombat)

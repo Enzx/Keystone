@@ -2,7 +2,8 @@
 local function sample()
   return {
     ui = { theme = "Graphite", accentMode = "custom", accent = "FF8800", density = "compact", intensity = "subtle",
-      alpha = 0.9, fontScale = 1.1, reducedMotion = true, sound = false, colorblind = false },
+      alpha = 0.9, fontScale = 1.1, reducedMotion = true, sound = false, colorblind = false,
+      sections = { ["xp.bar"] = { Look = false, Advanced = true } } },
     layout = { ["xp.bar"] = { point = "BOTTOM", rel = "UIParent", relPoint = "BOTTOM", x = 0, y = 48, w = 512, h = 10 } },
     layoutPresets = { Raid = { layout = { ["xp.bar"] = { point = "TOP", x = 0, y = -8 } }, saved = 1700000000 } },
     settings = { ["chat.timestamps"] = { format = "%H:%M", brackets = true } },
@@ -95,6 +96,21 @@ KeystoneSpec("Share: schema keeps good values and drops the rest", function(T, n
     "nested", "plugins.b", "plugins.run", "mystery" }) do
     T.ok(text:find(needle, 1, true), "warns about " .. needle)
   end
+end)
+
+KeystoneSpec("Share: settings page sections are checked", function(T, ns)
+  local parts, warnings = ns.Share.Sanitize({ appearance = { ui = { sections = {
+    ["xp.bar"] = { Look = false, Advanced = true, Info = "yes" },
+    ["status.bar"] = "open",
+    ["bad|id"] = { Look = true },
+    ["chat.timestamps"] = { ["a|cffff0000b"] = true },
+  } } } })
+  T.eq(parts.appearance.ui, { sections = { ["xp.bar"] = { Look = false, Advanced = true }, ["chat.timestamps"] = {} } })
+  local text = table.concat(warnings, "\n")
+  for _, needle in ipairs({ "sections.xp.bar.Info", "sections.status.bar", "bad|id", "chat.timestamps.a|cffff0000b" }) do
+    T.ok(text:find(needle, 1, true), "warns about " .. needle)
+  end
+  T.ok(not text:find("unknown field", 1, true), "sections is a known field")
 end)
 
 KeystoneSpec("Share: Read returns present parts and clean meta", function(T, ns)

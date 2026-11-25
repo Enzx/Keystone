@@ -121,7 +121,14 @@ end
 
 function Context:Ticker(seconds, fn, iterations)
   local ctx = self
-  local ticker = C_Timer.NewTicker(seconds, function()
+  local ticker
+  local left = iterations
+  ticker = C_Timer.NewTicker(seconds, function()
+    -- A finite ticker is done after its last call: forget it like a fired After.
+    if left then
+      left = left - 1
+      if left <= 0 then ctx.timers[ticker] = nil end
+    end
     if ctx.active then Guard:Call(ctx, "ticker", fn) end
   end, iterations)
   self.timers[ticker] = true
@@ -142,6 +149,26 @@ function Context:Secure(fn) return Guard:Secure(self, fn) end
 -- Settings, storage, logging ---------------------------------------------------------
 function Context:Get(key) return ns.Settings:Get(self.id, key) end
 function Context:Set(key, value) return ns.Settings:Set(self.id, key, value) end
+
+-- What is stored for one of this plugin's settings (profile scope), with no default filled in: nil means the
+-- player never set it, or reset it. For settings that mean something else when unset, like a frame's own size
+-- falling back to its kind's. Read-only: writes go through ctx:Set.
+function Context:GetStored(key) return ns.Storage:SettingsStore(self.id, "profile")[key] end
+
+-- A copy of this plugin's stored settings (profile scope), key -> value; with prefix, only the keys starting with
+-- it. To count, list or snapshot what the player has set; changing the copy changes nothing.
+function Context:CopyStored(prefix)
+  local out = {}
+  for k, v in pairs(ns.Storage:SettingsStore(self.id, "profile")) do
+    if not prefix or (type(k) == "string" and k:sub(1, #prefix) == prefix) then out[k] = v end
+  end
+  return out
+end
+
+-- Moves stored settings to their new keys after a rename (Storage.MoveKeys). Call it at the top of OnEnable,
+-- before the settings are read. Moves are raw, like the old values were written: nothing is checked or announced.
+function Context:MoveStored(moves) ns.Storage.MoveKeys(ns.Storage:SettingsStore(self.id, "profile"), moves) end
+
 function Context:Log(level, ...)
   local parts = {}
   for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
@@ -154,6 +181,18 @@ function Context:Theme() return ns.Theme end
 function Context:Panel(id, spec) return ns.Layout:CreatePanel(self, id, spec) end
 function Context:Themed(frame, fn) return ns.Theme:Bind(self, frame, fn) end
 function Context:SetPanelVisibility(id, visibility, fade) return ns.Layout:SetVisibility(id, visibility, fade) end
+-- Gives a panel the visibility rules and idle fade in this plugin's settings: the rule text under opts.visibility
+-- and the idle opacity under opts.idleAlpha (keys; default "visibility" and "idleAlpha", the K.Options.Visibility
+-- and K.Options.IdleOpacity presets' keys), fading after 4 seconds. opts.rules, when given, is used in place of
+-- the stored rule text (a panel the plugin hides or shows for a reason of its own). A plugin with no idle opacity
+-- setting leaves the panel's fade as it is. Call it on enable and whenever either setting changes; returns what
+-- ctx:SetPanelVisibility returns.
+function Context:ApplyPanelVisibility(id, opts)
+  opts = opts or {}
+  local idle = self:Get(opts.idleAlpha or "idleAlpha")
+  local fade = idle ~= nil and { idleAlpha = idle, delay = 4 } or nil
+  return self:SetPanelVisibility(id, opts.rules or self:Get(opts.visibility or "visibility"), fade)
+end
 function Context:WakePanel(id) ns.Layout:Wake(id) end
 function Context:SetPanelHidden(id, hidden) ns.Layout:SetHidden(id, hidden) end
 function Context:SetPanelDefault(id, default) ns.Layout:SetDefault(id, default) end
@@ -161,6 +200,35 @@ function Context:RefitPanel(id) ns.Layout:Refit(id) end
 function Context:SetPanelSpan(id, edge) ns.Layout:SetSpan(id, edge) end
 function Context:EmbedPanel(id, host) return ns.Layout:Embed(id, host) end
 function Context:ReleasePanel(id) ns.Layout:Release(id) end
+-- The frame of a panel this plugin made with ctx:Panel; nil if it isn't made yet or is another plugin's.
+function Context:PanelFrame(id)
+  local p = ns.Layout.panels[id]
+  return p and p.ctx == self and p.frame or nil
+end
+-- Whether Keystone's mover is on (the player is placing panels).
+function Context:InMoverMode() return ns.Layout.moving end
+-- Turns the mover on, as the settings window's button does; in combat the player is told it has to wait.
+function Context:OpenMover()
+  if not ns.Layout.moving then ns.Layout:SetMoverMode(true) end
+end
+-- Opens Keystone's settings window on this plugin's page, or turns the open window to it.
+function Context:OpenSettings()
+  local M = ns.Manager
+  M.selected = self.id
+  M:Create()
+  if not M.frame:IsShown() then M:Toggle("plugins") else M:ShowTab("plugins") end
+end
+-- A page of this plugin's options with these keys, in this order (hidden ones included, unknown keys skipped),
+-- drawn in parent: the settings for one element, in the plugin's own frame. Returns the same page object the
+-- settings window uses (Show, Hide, Refresh, GetHeight); the caller keeps and reuses it.
+function Context:OptionList(parent, keys)
+  local opts = {}
+  for _, key in ipairs(keys) do
+    local o = ns.Settings:Find(self.id, key)
+    if o then opts[#opts + 1] = o end
+  end
+  return ns.OptionsGen:List(parent, self.id, opts)
+end
 function Context:Feedback(kind, opts) return ns.Feedback:Fire(kind, opts or {}, self) end
 -- A tooltip builder for owner (UI/Tooltip.lua). Drawn only when the plugin's "showTooltip" setting is on (or
 -- it has none), or while Shift is held.

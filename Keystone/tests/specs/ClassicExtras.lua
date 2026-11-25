@@ -112,3 +112,12 @@ KeystoneSpec("Classic extras: which swing bars show", function(T, ns)
   T.eq(S.AutoHands("auto", "WARRIOR").main, true)
   T.eq(S.AutoHands("on", "PRIEST").main, true, "On shows every bar")
 end)
+
+KeystoneSpec("Classic extras: a speed change relays the bars only when the lanes changed", function(T, ns)
+  local S = ns.Swing
+  T.eq(S.SameLanes({ "main", "off" }, { "main", "off" }), true)
+  T.eq(S.SameLanes({}, {}), true, "no bars before or after")
+  T.eq(S.SameLanes({ "main", "off" }, { "main" }), false, "the off hand went")
+  T.eq(S.SameLanes({ "main", "ranged" }, { "main", "off" }), false)
+  T.eq(S.SameLanes(nil, { "main" }), false, "nothing laid out yet")
+end)

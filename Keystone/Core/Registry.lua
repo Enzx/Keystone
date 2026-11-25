@@ -10,7 +10,7 @@ local Registry = {
 }
 ns.Registry = Registry
 
-local type, ipairs, pairs, setmetatable = type, ipairs, pairs, setmetatable
+local type, ipairs, setmetatable = type, ipairs, setmetatable
 
 function Registry:DefineContract(name, def)
   assert(type(name) == "string" and name ~= "", "contract name required")
@@ -87,10 +87,6 @@ function Registry:RemoveProvider(cap, id)
   if p.primary == id then p.primary = next(p.byId) end
   if not p.primary then self.providers[cap] = nil end
   self.gen = self.gen + 1
-end
-
-function Registry:RemoveAllProvidersFor(id)
-  for cap in pairs(self.providers) do self:RemoveProvider(cap, id) end
 end
 
 function Registry:GetImpl(cap)

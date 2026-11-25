@@ -16,7 +16,6 @@ local L = {
   failed = {},        -- id -> reason (load/init failures this session)
   faulted = {},       -- id -> reason (error budget exceeded this session)
   virtual = {},       -- id -> node (dev/test plugins without an addon folder)
-  booted = false,
   safeMode = false,
 }
 ns.Lifecycle = L
@@ -172,6 +171,24 @@ function L:MarkFailed(id, reason)
   return false
 end
 
+-- First line of the error Guard just recorded, so the failure reason (and /ks explain) says what broke.
+local function lastErrorLine()
+  local err = Guard.lastError
+  return (err and err.msg or "?"):match("[^\n]*")
+end
+
+-- OnDisable (plugin) or deactivate (adapter), protected. ctx.disabling tells Guard:Secure that work queued
+-- from here is cleanup to keep through teardown.
+local function runOnDisable(ctx)
+  ctx.disabling = true
+  if ctx.plugin and ctx.plugin.OnDisable then
+    Guard:Try(ctx, "OnDisable", ctx.plugin.OnDisable, ctx.plugin, ctx)
+  elseif ctx.def and ctx.def.deactivate then
+    Guard:Try(ctx, "deactivate", ctx.def.deactivate, ctx)
+  end
+  ctx.disabling = nil
+end
+
 function L:EnableNode(id)
   local node = self.nodeById[id]
   if not node or self.active[id] then return true end
@@ -190,7 +207,7 @@ function L:EnableNode(id)
     local impls = {}
     if def.activate then
       local ok, res = Guard:Try(ctx, "activate", def.activate, ctx)
-      if not ok then ctx:Teardown() return self:MarkFailed(id, "activate() raised an error") end
+      if not ok then ctx:Teardown() return self:MarkFailed(id, "activate() raised an error: " .. lastErrorLine()) end
       impls = res or {}
     end
     for _, p in ipairs(node.provides or {}) do
@@ -232,14 +249,20 @@ function L:EnableNode(id)
       ctx.global = Storage:GlobalData(id, plugin.globalDefaults)
       if plugin.OnInitialize then
         local ok = Guard:Try(ctx, "OnInitialize", plugin.OnInitialize, plugin, ctx)
-        if not ok then ctx:Teardown() return self:MarkFailed(id, "OnInitialize raised an error") end
+        if not ok then ctx:Teardown() return self:MarkFailed(id, "OnInitialize raised an error: " .. lastErrorLine()) end
       end
       ctx.initialized = true
     end
     ctx.active = true
     if plugin.OnEnable then
       local ok = Guard:Try(ctx, "OnEnable", plugin.OnEnable, plugin, ctx)
-      if not ok then ctx:Teardown() return self:MarkFailed(id, "OnEnable raised an error") end
+      if not ok then
+        -- Registrations made on capabilities before the throw are not ctx-owned; OnDisable undoes them.
+        local reason = "OnEnable raised an error: " .. lastErrorLine()
+        runOnDisable(ctx)
+        ctx:Teardown()
+        return self:MarkFailed(id, reason)
+      end
     end
   end
   self.active[id] = true
@@ -258,11 +281,7 @@ function L:DisableNode(id, why)
       self:DisableNode(otherId, "dependency " .. id .. " stopped")
     end
   end
-  if ctx.plugin and ctx.plugin.OnDisable then
-    Guard:Try(ctx, "OnDisable", ctx.plugin.OnDisable, ctx.plugin, ctx)
-  elseif ctx.def and ctx.def.deactivate then
-    Guard:Try(ctx, "deactivate", ctx.def.deactivate, ctx)
-  end
+  runOnDisable(ctx)
   -- The target addon keeps running without its adapter: hand its settings back.
   if ctx.def and ctx.def.skin then ns.Skins:Revert(ctx, ctx.def.skin) end
   ctx:Teardown()
@@ -281,8 +300,17 @@ function L:Apply()
       self:DisableNode(id, "plan changed")
     end
   end
+  -- A node whose provider failed (or was skipped) in this pass waits: MarkFailed asks for another pass,
+  -- which re-resolves without the failed provider, instead of the dependent failing and staying failed.
+  local skipped = {}
   for _, id in ipairs(plan.order) do
-    if not self.active[id] then self:EnableNode(id) end
+    if not self.active[id] then
+      local blocked = false
+      for _, dep in ipairs(plan.deps[id] or {}) do
+        if skipped[dep] then blocked = true break end
+      end
+      if blocked or not self:EnableNode(id) then skipped[id] = true end
+    end
   end
   for cap, entry in pairs(plan.providers) do Registry:SetPrimary(cap, entry.primary) end
   self.activeOrder = {}
@@ -440,7 +468,6 @@ function L:Boot()
   Telemetry:Mark("adapter bundles")
   self:Rebuild()
   Telemetry:Mark("resolve + enable")
-  self.booted = true
   -- Re-resolve when an adapter's target addon loads later (load-on-demand third-party addons).
   local targets = {}
   for _, def in pairs(Registry.adapters) do if def.target then targets[def.target] = true end end

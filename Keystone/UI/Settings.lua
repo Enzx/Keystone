@@ -7,11 +7,20 @@ ns.Settings = Settings
 
 -- Option fields: key, type, label, hint, default, theme, scope (profile|character|global),
 -- min/max/step (range), values (select: list of strings, {value,text} or function), mediatype (media),
--- validate(value) -> ok, message, requiresReload, children (group), func (execute), disabled(ctx),
+-- validate(value) -> ok, message, requiresReload, children (group), func (execute),
 -- hidden (stored and checked like any other, but not on the plugin's page; shown by the plugin itself),
 -- widget = "spots" (select: a 3x3 grid of places around a frame instead of a dropdown),
 -- inherit() -> value (unset, the option takes this value from elsewhere, e.g. the setting for all frames;
--- inheritLabel says from where)
+-- inheritLabel says from where).
+-- An option that only matters while another one allows it is drawn muted on the page and its control doesn't
+-- respond; its stored value is kept. Either field, or both (then both must allow it):
+--   requires = "otherKey"                          on while that setting is on (truthy); the page then says
+--                                                  "turn on <its label> first" when the other one is a toggle
+--   requires = { key = "otherKey", is = value }    on while that setting equals value
+--   requires = { key = "otherKey", isNot = value } on while it differs from value
+--     (a table may add reason = "..." for the page to show in place of the hint while it is off)
+--   disabled(ctx) -> off, reason                   off when it returns true; a reason string replaces the hint.
+--                                                  Called protected: an error counts as on, and is logged once.
 local function walk(options, fn)
   for _, opt in ipairs(options or {}) do
     if opt.type == "group" then walk(opt.children, fn) elseif opt.key then fn(opt) end
@@ -184,6 +193,57 @@ function Settings:SanitizeStored(pluginId)
       end
     end
   end
+end
+
+-- Whether an option is off because of another one (see the fields above). Pure: values maps a key to its current
+-- value (stored or inherited), options maps a key to its option, ctx goes to disabled(). Returns off, reason,
+-- and a message when the declaration is broken or disabled() failed (the option then counts as on).
+function Settings.Disabled(opt, values, options, ctx)
+  local req = opt.requires
+  if req ~= nil then
+    local key = type(req) == "table" and req.key or req
+    if type(key) ~= "string" or not options[key] then
+      return false, nil, "requires names no option (" .. tostring(key) .. ")"
+    end
+    local v, met, reason = values[key]
+    if type(req) == "string" then
+      met = v and true or false
+      local other = options[key]
+      if other.type == "toggle" then reason = "turn on " .. tostring(other.label or key) .. " first" end
+    else
+      if req.is ~= nil then met = v == req.is
+      elseif req.isNot ~= nil then met = v ~= req.isNot
+      else met = v and true or false end
+      reason = type(req.reason) == "string" and req.reason or nil
+    end
+    if not met then return true, reason end
+  end
+  if type(opt.disabled) == "function" then
+    local ok, off, reason = pcall(opt.disabled, ctx)
+    if not ok then return false, nil, "disabled() failed: " .. tostring(off) end
+    if off then return true, type(reason) == "string" and reason or nil end
+  end
+  return false
+end
+
+-- "plugin.key" of options whose requires/disabled is broken, so the warning is logged once.
+local warnedDisabled = {}
+
+-- Disabled for a plugin's option, with its current values and its ctx.
+function Settings:IsDisabled(pluginId, opt)
+  if opt.requires == nil and type(opt.disabled) ~= "function" then return false end
+  local values = setmetatable({}, { __index = function(_, k) return self:Get(pluginId, k) end })
+  local options = setmetatable({}, { __index = function(_, k) return self:Find(pluginId, k) end })
+  local plugin = Registry.plugins[pluginId]
+  local off, reason, problem = Settings.Disabled(opt, values, options, plugin and plugin.ctx)
+  if problem then
+    local wkey = pluginId .. "." .. tostring(opt.key or opt.label)
+    if not warnedDisabled[wkey] then
+      warnedDisabled[wkey] = true
+      ns.Telemetry:Log("WARN", pluginId, ("option %s: %s"):format(tostring(opt.key or opt.label), problem))
+    end
+  end
+  return off, reason
 end
 
 function Settings:NeedsReload(pluginId, key) return self.pendingReload[pluginId .. "." .. key] == true end

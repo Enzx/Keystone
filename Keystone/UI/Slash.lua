@@ -98,8 +98,8 @@ handlers.reset = function(path)
     Settings:Set(id, key, nil)
     out(id .. "." .. key .. " reset to inherited")
   elseif path and ns.Layout.panels[path] then
-    ns.Layout:ResetPosition(path)
-    out("panel " .. path .. " position reset")
+    local now = ns.Layout:ResetPosition(path)
+    out("panel " .. path .. (now and " position reset" or " position resets when combat ends"))
   else
     out("unknown setting or panel " .. tostring(path))
   end

@@ -16,11 +16,9 @@ local unpack = unpack
 
 local function fire(l, event, ...)
   if l.dead then return end
-  if l.owner then
-    Guard:Call(l.owner, event, l.fn, event, ...)
-  else
-    l.fn(event, ...)
-  end
+  -- Core listeners (no owner) are protected too: a throw would skip every later listener of the event.
+  -- Guard records it as a "core" error and counts no budget for it.
+  Guard:Call(l.owner, event, l.fn, event, ...)
 end
 
 local function coalesced(l, event, ...)
@@ -72,6 +70,18 @@ function Bus:RegisterEvent(owner, event, fn, opts)
 end
 
 function Bus:UnregisterEvent(owner, event, fn)
+  local frames = self.unitFrames[owner or self]
+  if frames then
+    for i = #frames, 1, -1 do
+      local f = frames[i]
+      if f.ksEvent == event and (fn == nil or f.ksFn == fn) then
+        f:UnregisterAllEvents()
+        f:SetScript("OnEvent", nil)
+        table.remove(frames, i)
+        self.pool[#self.pool + 1] = f
+      end
+    end
+  end
   local list = self.events[event]
   if not list then return end
   local new = copyWithout(list, function(l) return l.owner == owner and (fn == nil or l.fn == fn) end)
@@ -93,6 +103,7 @@ function Bus:RegisterUnitEvent(owner, event, units, fn)
     return false
   end
   f:SetScript("OnEvent", function(_, ev, ...) Guard:Call(owner, ev, fn, ev, ...) end)
+  f.ksEvent, f.ksFn = event, fn -- lets UnregisterEvent find this frame
   local key = owner or self
   self.unitFrames[key] = self.unitFrames[key] or {}
   table.insert(self.unitFrames[key], f)

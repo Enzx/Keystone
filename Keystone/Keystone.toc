@@ -43,6 +43,11 @@ UI\Settings.lua
 UI\Skins.lua
 UI\OptionsGen.lua
 UI\Manager.lua
+UI\ManagerPlugins.lua
+UI\ManagerThemes.lua
+UI\ManagerAppearance.lua
+UI\ManagerDiagnostics.lua
+UI\ManagerShare.lua
 UI\ArtBrowser.lua
 UI\Slash.lua
 

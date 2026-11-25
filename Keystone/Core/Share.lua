@@ -355,6 +355,8 @@ Share.SCHEMA = {
     window = V.enum({ "blizzard", "plain" }),
     controls = V.enum({ "blizzard", "keystone" }),
     textStyle = V.enum({ "none", "outline", "thick", "shadow", "outlineShadow" }),
+    -- Collapsed or opened sections of each plugin's settings page: plugin id -> section label -> true/false.
+    sections = V.map(id64, V.map(name64, V.bool(), 100), 200),
   }),
   layout = layout,
   layoutPresets = V.map(V.str(32), V.record({ layout = layout, saved = V.num(0, 2 ^ 40) }), 50),

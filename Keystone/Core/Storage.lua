@@ -60,6 +60,27 @@ function Storage.MigrateCharKey(chars, key, legacyKeys)
   end
 end
 
+-- Renamed settings: moves: old key -> new key, or old key -> function(value, stored) returning { newKey = value }
+-- for a setting that became others (stored(key) reads the store as it was before any move). An old key with a
+-- value moves to its new keys, each only if it has no value yet; the old key is cleared in every case. Running it
+-- again moves nothing. Pure, so the specs can cover it.
+function Storage.MoveKeys(store, moves)
+  local before = {}
+  for k, v in pairs(store) do before[k] = v end
+  local function stored(key) return before[key] end
+  for old, new in pairs(moves) do
+    local v = before[old]
+    if v ~= nil then
+      local to
+      if type(new) == "function" then to = new(v, stored) else to = { [new] = v } end
+      for key, value in pairs(to or {}) do
+        if store[key] == nil then store[key] = value end
+      end
+    end
+    store[old] = nil
+  end
+end
+
 local function currentCharKey()
   local name, surname = (UnitNameUnmodified or UnitName)("player")
   local unique = RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() or false
@@ -102,8 +123,12 @@ end
 
 -- Switch this character to another profile (created by copying the current one when new).
 -- Returns true when a reload is needed to apply it.
+-- Naming the profile in use undoes a switch chosen earlier but not yet applied by a reload (Cancel).
 function Storage:SetProfile(name, copyCurrent)
-  if name == self.profileName then return false end
+  if name == self.profileName then
+    self.char.profile = name
+    return false
+  end
   if not self.db.profiles[name] and copyCurrent then
     self.db.profiles[name] = Util.DeepCopy(self.profile)
   end
@@ -111,6 +136,8 @@ function Storage:SetProfile(name, copyCurrent)
   return true
 end
 
+-- Removes a profile; characters that used it go back to Default. Not the one in use, nor Default. No caller
+-- yet: the Appearance page has no control for it.
 function Storage:DeleteProfile(name)
   if name == self.profileName or name == "Default" then return false end
   self.db.profiles[name] = nil

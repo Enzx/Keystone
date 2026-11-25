@@ -36,6 +36,8 @@ end
 
 function Jobs:Step()
   self.sliceStart = debugprofilestop()
+  -- Round robin: the job resumed first gets the most of the budget, so a different job goes first each frame.
+  if #self.list > 1 then self.list[#self.list + 1] = table.remove(self.list, 1) end
   local i = 1
   while i <= #self.list and debugprofilestop() - self.sliceStart < self.budget do
     local job = self.list[i]

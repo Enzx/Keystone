@@ -65,15 +65,6 @@ do
   end
 end
 
-Compat.After = C_Timer.After
-Compat.NewTimer = C_Timer.NewTimer
-Compat.NewTicker = C_Timer.NewTicker
-Compat.ProfileStop = debugprofilestop
-
-function Compat.InCombat()
-  return InCombatLockdown() or false
-end
-
 -- Register a canvas frame in the game's Settings / Interface Options. Returns a handle.
 function Compat.RegisterSettingsCanvas(frame, name)
   if Settings and Settings.RegisterCanvasLayoutCategory then

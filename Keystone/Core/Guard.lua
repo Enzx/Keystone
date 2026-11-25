@@ -50,8 +50,11 @@ end
 function Guard:Fail(owner, label, err)
   local id = ownerId(owner)
   local msg = (label and (label .. ": ") or "") .. (err and err.msg or "?")
+  self.lastError = err -- read by Lifecycle right after a failed Try, to say why a plugin failed
   Telemetry:Error(id, msg, err and err.stack, InCombatLockdown())
-  if BugGrabber and geterrorhandler then
+  -- Before Telemetry:Init nothing records it, so the game's error handler is the only place it shows. The host's
+  -- own errors (no owner) go there too: a bug in Keystone itself must reach the developer, not only telemetry.
+  if (BugGrabber or not Telemetry.db or not owner) and geterrorhandler then
     pcall(geterrorhandler(), "Keystone[" .. id .. "] " .. msg)
   end
   if not owner then return end
@@ -71,9 +74,11 @@ function Guard:Fail(owner, label, err)
 end
 
 -- Run now, or queue until combat ends. Returns true if it ran immediately.
+-- Work queued while the owner is disabling (owner.disabling, set by Lifecycle around OnDisable/deactivate)
+-- is cleanup: it is kept through teardown and runs when combat ends although the owner is no longer active.
 function Guard:Secure(owner, fn)
   if InCombatLockdown() then
-    self.queue[#self.queue + 1] = { owner = owner, fn = fn }
+    self.queue[#self.queue + 1] = { owner = owner, fn = fn, keep = owner and owner.disabling or nil }
     return false
   end
   self:Try(owner, "secure", fn)
@@ -85,7 +90,7 @@ function Guard:FlushQueue()
   local q = self.queue
   self.queue = {}
   for _, item in ipairs(q) do
-    if not item.owner or item.owner.active ~= false then
+    if item.keep or not item.owner or item.owner.active ~= false then
       self:Try(item.owner, "secure (deferred)", item.fn)
     end
   end
@@ -93,6 +98,6 @@ end
 
 function Guard:DropQueued(owner)
   for i = #self.queue, 1, -1 do
-    if self.queue[i].owner == owner then table.remove(self.queue, i) end
+    if self.queue[i].owner == owner and not self.queue[i].keep then table.remove(self.queue, i) end
   end
 end

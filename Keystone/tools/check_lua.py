@@ -7,7 +7,9 @@ Tokenizes Lua (comments, long strings, quoted strings, numbers, names) and check
   * 'then' after if/elseif and 'do' after while/for
 It is not a full parser; it catches the mistakes that break a whole file in-game.
 
-Usage: python check_lua.py <file or dir> [...]
+Usage: python check_lua.py [file or dir ...]
+With no arguments it checks the suite: every Keystone*/ folder next to the Keystone folder this script is in
+(Libs folders are skipped). A path that does not exist, or a run that finds no Lua files, fails.
 """
 import os
 import re
@@ -164,10 +166,22 @@ def files(paths):
             yield p
 
 
+def suite_dirs():
+    addons = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    return [os.path.join(addons, d) for d in sorted(os.listdir(addons))
+            if d.startswith("Keystone") and os.path.isdir(os.path.join(addons, d))]
+
+
 def main(argv):
+    paths = argv[1:] or suite_dirs()
+    missing = [p for p in paths if not os.path.exists(p)]
+    if missing:
+        for p in missing:
+            print(f"{p}: no such file or directory")
+        return 2
     bad = 0
     count = 0
-    for path in files(argv[1:]):
+    for path in files(paths):
         count += 1
         with open(path, encoding="utf-8") as fh:
             src = fh.read()
@@ -176,6 +190,9 @@ def main(argv):
         except SyntaxError as e:
             bad += 1
             print(f"{path}: {e.msg if hasattr(e, 'msg') else e}")
+    if count == 0:
+        print("no Lua files found in: " + ", ".join(paths))
+        return 2
     print(f"checked {count} files, {bad} with errors")
     return 1 if bad else 0
 
