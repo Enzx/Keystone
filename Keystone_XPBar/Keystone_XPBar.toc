@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - XP Bar
-## Notes: Experience bar with coalesced gain badges, rested overlay and idle fade.
+## Notes: Experience bar: quest and rested XP, XP/h, time and kills to level, info line, Blizzard look.
 ## Version: 0.1.0
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
@@ -10,4 +10,5 @@
 ## X-Keystone-Provides: xp.display@1
 ## X-Keystone-Category: Character
 
+Stats.lua
 XPBar.lua

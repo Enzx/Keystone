@@ -1,33 +1,127 @@
 -- Keystone plugin: XP bar.
+-- Features ported from XPForever (MIT, by Palanim), rebuilt the Keystone way: quest XP ahead of the fill,
+-- rested XP after it (own colors and opacity), segments, shaded fill, a glide with a level-up sequence, a
+-- flash on gains, the bar text (chosen items: on hover, always or never) with a percentage that makes room
+-- for it, the resting "Zzz" and a breathing golden glow, an info line (its own panel, docked above the bar),
+-- session statistics on an active clock (XP/h, time and kills to level), click actions, and hiding
+-- Blizzard's own XP bar. Keystone's own: gain badges, count-up, level-up toast, visibility rules, idle fade,
+-- and the Blizzard bar look on classic themes.
+local _, X = ...
+local Stats = X.Stats
 local K = LibStub("Keystone-1.0")
+local F = K.Format
 local P = K:NewPlugin("xp.bar")
 P.title = "XP Bar"
 
-local function validVisibility(v)
-  local Layout = K:Internals().Layout
-  return Layout.ValidateVisibility(v)
+local GLIDE, FLASH, TEXT_FADE = 0.4, 0.8, 0.15
+local TICK = 5
+local CLASSIFY_DELAY, QUEST_MATCH_WINDOW, TURNED_IN_MEMORY = 0.5, 2, 10
+local REST_GOLD = { 1.0, 0.82, 0.35 }
+local REST_ICON_ATLAS = "UI-HUD-UnitFrame-Player-Rest-Flipbook"
+
+-- Text items: shown on the bar (prefix "bar") and in the info line (prefix "info").
+local ITEMS = {
+  { id = "Level", label = "Level" },
+  { id = "XP", label = "XP" },
+  { id = "Remaining", label = "Remaining" },
+  { id = "Percent", label = "Percent" },
+  { id = "Quests", label = "Quests", color = "questColor" },
+  { id = "Rested", label = "Rested", color = "restedColor" },
+  { id = "Rate", label = "XP/h" },
+  { id = "Time", label = "Level in" },
+  { id = "Kills", label = "Kills" },
+  { id = "Session", label = "Session" },
+}
+local BAR_ON = { Level = true, XP = true, Remaining = true, Rate = true, Time = true }
+local INFO_ON = { Quests = true, Rested = true, Rate = true, Time = true, Kills = true }
+
+local function itemToggles(prefix, on)
+  local list = {}
+  for _, item in ipairs(ITEMS) do
+    list[#list + 1] = { key = prefix .. item.id, type = "toggle", label = item.label, default = on[item.id] == true }
+  end
+  return list
 end
 
+-- Sections follow the design language: Look, Content, the bar's own (Resting, Info line, Statistics, Feedback),
+-- Visibility.
 P.options = {
-  { type = "header", label = "Display" },
-  { key = "text", type = "select", label = "Text", default = "cur",
+  K.Options.Header("Look"),
+  K.Options.FontSize({ hint = "level, side text and the text on the bar" }),
+  { key = "color", type = "color", label = "XP color", theme = "color.accent" },
+  { key = "questColor", type = "color", label = "Quest color", default = "FFB32E" },
+  { key = "questAlpha", type = "range", label = "Quest opacity", min = 0.1, max = 1, step = 0.05, default = 0.45 },
+  { key = "restedColor", type = "color", label = "Rested color", default = "3894FF" },
+  { key = "restedAlpha", type = "range", label = "Rested opacity", min = 0.1, max = 1, step = 0.05, default = 0.3 },
+  { key = "showSegments", type = "toggle", label = "Segments", default = true, hint = "20 parts, like the default bar" },
+  { key = "shadedFill", type = "toggle", label = "Shaded fill", default = true },
+  { key = "animate", type = "toggle", label = "Animate changes", default = true, hint = "glide and flash on gains" },
+
+  K.Options.Header("Content"),
+  { key = "text", type = "select", label = "Side text", default = "cur",
     values = { { value = "cur", text = "Current / max" }, { value = "pct", text = "Percent" },
                { value = "left", text = "Remaining" }, { value = "none", text = "Hidden" } } },
   { key = "showLevel", type = "toggle", label = "Show level", default = true },
-  { key = "showRested", type = "toggle", label = "Show rested XP", default = true },
-  { key = "color", type = "color", label = "Bar color", theme = "color.accent" },
-  { type = "header", label = "Feedback" },
-  { key = "deltas", type = "toggle", label = "XP gain badges", default = true,
-    hint = "bursts within 0.5 s merge into one badge" },
+  { key = "showPercent", type = "toggle", label = "Percent on the bar", default = false },
+  { key = "showQuestXP", type = "toggle", label = "Quest XP", default = true, hint = "completed quests in your log" },
+  { key = "showRested", type = "toggle", label = "Rested XP", default = true },
+  { key = "barText", type = "select", label = "Bar text", default = "hover",
+    values = { { value = "hover", text = "On mouseover" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } } },
+  { type = "group", label = "Bar text shows", children = itemToggles("bar", BAR_ON) },
+
+  K.Options.Header("Resting"),
+  { key = "restIcon", type = "toggle", label = "Zzz while resting", default = true },
+  { key = "restGlow", type = "toggle", label = "Golden glow while resting", default = true },
+
+  K.Options.Header("Info line"),
+  { key = "infoEnabled", type = "toggle", label = "Show info line", default = true, hint = "left-click the bar to toggle" },
+  K.Options.FontSize({ key = "infoFontSize", min = 9 }),
+  { type = "group", label = "Info line shows", children = itemToggles("info", INFO_ON) },
+
+  K.Options.Header("Statistics"),
+  { key = "rateWindow", type = "select", label = "XP/h over", default = 600,
+    values = { { value = 300, text = "Last 5 minutes" }, { value = 600, text = "Last 10 minutes" },
+               { value = 1800, text = "Last 30 minutes" }, { value = 0, text = "Whole session" } },
+    hint = "active time only: idle time doesn't count" },
+  { key = "resetSession", type = "execute", label = "Session", buttonText = "Reset session",
+    func = function(ctx) P:ResetSession(ctx) end, hint = "or ctrl-click the bar" },
+
+  K.Options.Header("Feedback"),
+  { key = "deltas", type = "toggle", label = "XP gain badges", default = true, hint = "bursts within 0.5 s merge" },
   { key = "levelToast", type = "toggle", label = "Level-up toast", default = true },
-  { type = "header", label = "Visibility" },
+
+  K.Options.Header("Visibility"),
+  K.Options.Tooltip(),
+  { key = "hideBlizzard", type = "toggle", label = "Hide Blizzard's XP bar", default = true },
   { key = "hideAtMax", type = "toggle", label = "Hide at max level", default = true },
-  { key = "visibility", type = "text", label = "Rules", default = "[combat] show; [mod:alt] show; fade", width = 300,
-    validate = validVisibility, hint = "combat, group, raid, instance, resting, mounted, target, mod:alt, mouseover" },
-  { key = "idleAlpha", type = "range", label = "Idle opacity", min = 0, max = 1, step = 0.05, default = 0.3 },
-  { key = "reset", type = "execute", label = "Position", buttonText = "Reset position",
-    func = function() K:Internals().Layout:ResetPosition("xp.bar") end },
+  K.Options.Visibility("[combat] show; [mod:alt] show; fade"),
+  K.Options.IdleOpacity(),
+  K.Options.ResetPosition("xp.bar", "xp.info"),
 }
+
+-- Settings renamed for the design language: old key -> new key (moved once, on enable).
+local RENAMED = { textSize = "fontSize", infoSize = "infoFontSize" }
+
+function P:MigrateSettings()
+  local store = K:Internals().Storage:SettingsStore("xp.bar", "profile")
+  for old, new in pairs(RENAMED) do
+    if store[old] ~= nil then
+      if store[new] == nil then store[new] = store[old] end
+      store[old] = nil
+    end
+  end
+end
+
+-- Helpers -------------------------------------------------------------------------------------------------------
+local fmt, duration = F.Number, F.Duration
+local function pct(v) return F.Percent(v, 1) end
+
+local function hexToRGB(hex)
+  hex = (hex or "5B8CFF"):gsub("#", "")
+  return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+end
+
+local function hasAtlas(name) return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) ~= nil end
 
 local function atMaxLevel()
   if IsPlayerAtEffectiveMaxLevel then return IsPlayerAtEffectiveMaxLevel() end
@@ -36,16 +130,148 @@ local function atMaxLevel()
   return UnitLevel("player") >= maxLevel
 end
 
-local function hexToRGB(hex)
-  hex = (hex or "5B8CFF"):gsub("#", "")
-  return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+local function xpDisabled() return IsXPUserDisabled and IsXPUserDisabled() or false end
+
+-- Stretches a texture over [from, to] (fractions) of the fill area; atlases are cropped, not squashed.
+local function span(tex, area, from, to)
+  local w = area:GetWidth()
+  from, to = math.max(0, math.min(from, 1)), math.max(0, math.min(to, 1))
+  if to <= from or not w or w <= 0 then tex:Hide() return end
+  tex:ClearAllPoints()
+  tex:SetPoint("TOPLEFT", area, "TOPLEFT", from * w, 0)
+  tex:SetPoint("BOTTOMLEFT", area, "BOTTOMLEFT", from * w, 0)
+  tex:SetWidth(math.max(1, (to - from) * w))
+  local info = tex.atlasInfo
+  if info then
+    local l, r = info.leftTexCoord, info.rightTexCoord
+    tex:SetTexCoord(l + (r - l) * from, l + (r - l) * to, info.topTexCoord, info.bottomTexCoord)
+  end
+  tex:Show()
 end
 
-local function fmt(n)
-  local s = tostring(math.floor(n + 0.5))
-  return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+local function useColor(tex, r, g, b, a)
+  tex.atlasInfo = nil
+  tex:SetColorTexture(r, g, b, a)
 end
 
+local function useAtlas(tex, atlas)
+  local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
+  if not info then return false end
+  tex:SetAtlas(atlas)
+  tex:SetVertexColor(1, 1, 1, 1)
+  tex.atlasInfo = info
+  return true
+end
+
+-- Session statistics ---------------------------------------------------------------------------------------
+function P:Reading() return { xp = UnitXP("player"), max = math.max(1, UnitXPMax("player")), level = UnitLevel("player") } end
+
+function P:StartSession(ctx, fresh)
+  if fresh or not Stats.Valid(ctx.char.session) then ctx.char.session = Stats.NewSession(time()) end
+  self.session = ctx.char.session
+  self.clock = Stats.NewClock(GetTime())
+end
+
+function P:ResetSession(ctx)
+  ctx = ctx or self.ctx
+  self:StartSession(ctx, true)
+  self:RefreshTexts()
+  ctx:Feedback("toast", { text = "XP session reset", kind = "info", priority = "low" })
+end
+
+function P:TickClock(busy)
+  if self.session then Stats.Tick(self.session, self.clock, GetTime(), busy or self.moving or UnitAffectingCombat("player")) end
+end
+
+-- Completed quests in the log and their XP (turned-in quests can linger in the log for a moment).
+function P:ScanQuests()
+  local total, count = 0, 0
+  local log = C_QuestLog
+  if log and log.GetNumQuestLogEntries and log.GetInfo and log.IsComplete and GetQuestLogRewardXP then
+    for i = 1, log.GetNumQuestLogEntries() do
+      local info = log.GetInfo(i)
+      local id = info and not info.isHeader and info.questID
+      if id and not self.turnedIn[id] and log.IsComplete(id) then
+        total = total + (GetQuestLogRewardXP(id) or 0)
+        count = count + 1
+      end
+    end
+  end
+  self.questXP, self.questCount = total, count
+end
+
+-- A gain is held back briefly: a quest turn-in arriving meanwhile is taken out; the rest may be a kill.
+function P:OnGain(ctx, gain, max, restedBefore)
+  self:TickClock(true)
+  Stats.Record(self.session, gain)
+  ctx:After(CLASSIFY_DELAY, function()
+    local questPart = math.min(gain, self.recentQuestXP)
+    self.recentQuestXP = self.recentQuestXP - questPart
+    local kill = Stats.KillXP(gain, questPart, restedBefore, max)
+    if kill then Stats.AddKill(self.session, kill) end
+    self:RefreshTexts()
+  end)
+end
+
+function P:OnQuestTurnedIn(ctx, questID, xpReward)
+  if questID then
+    self.turnedIn[questID] = true
+    ctx:After(TURNED_IN_MEMORY, function() self.turnedIn[questID] = nil end)
+  end
+  xpReward = xpReward or 0
+  self.recentQuestXP = self.recentQuestXP + xpReward
+  -- Unmatched quest XP is dropped after a moment, so later kills aren't swallowed.
+  ctx:After(QUEST_MATCH_WINDOW, function() self.recentQuestXP = math.max(0, self.recentQuestXP - xpReward) end)
+  self:ScanQuests()
+  self:Refresh(ctx)
+end
+
+-- Current values of every text item.
+function P:Snapshot()
+  local r = self.reading or self:Reading()
+  local window = self.ctx:Get("rateWindow")
+  local rested = GetXPExhaustion() or 0
+  local rate = self.session and Stats.Rate(self.session, window)
+  return {
+    xp = r.xp, max = r.max, level = r.level, rested = rested,
+    questXP = self.questXP or 0, questCount = self.questCount or 0,
+    rate = rate, ttl = self.session and Stats.TimeToLevel(self.session, window, r.xp, r.max),
+    kills = self.session and Stats.KillsToLevel(self.session, r.xp, r.max, rested),
+    gained = self.session and self.session.gained or 0, active = self.session and self.session.active or 0,
+  }
+end
+
+function P:ItemValue(id, s)
+  if id == "Level" then return tostring(s.level)
+  elseif id == "XP" then return fmt(s.xp) .. " / " .. fmt(s.max)
+  elseif id == "Remaining" then return fmt(s.max - s.xp)
+  elseif id == "Percent" then return pct(s.xp / s.max * 100)
+  elseif id == "Quests" then return s.questXP > 0 and ("+" .. fmt(s.questXP)) or nil
+  elseif id == "Rested" then return s.rested > 0 and ("+" .. fmt(s.rested)) or nil
+  elseif id == "Rate" then return s.rate and F.Short(s.rate * 3600) or F.MISSING
+  elseif id == "Time" then return s.ttl and F.Approx(duration(s.ttl)) or F.MISSING
+  elseif id == "Kills" then return s.kills and F.Approx(fmt(s.kills)) or F.MISSING
+  elseif id == "Session" then return "+" .. fmt(s.gained) end
+end
+
+-- One line of the enabled items: labels in the title color, values in text color or their fill color.
+function P:BuildText(prefix, s)
+  local Theme = self.ctx:Theme()
+  local labelHex, valueHex = Theme:Hex("title"), Theme:Hex("text")
+  local parts = {}
+  for _, item in ipairs(ITEMS) do
+    if self.ctx:Get(prefix .. item.id) then
+      local v = self:ItemValue(item.id, s)
+      if v then
+        local vh = item.color and self.ctx:Get(item.color) or valueHex
+        parts[#parts + 1] = ("|cff%s%s|r |cff%s%s|r"):format(labelHex, item.label, vh, v)
+      end
+    end
+  end
+  return table.concat(parts, "  |cff808080·|r  ")
+end
+
+-- Building ---------------------------------------------------------------------------------------------------
 function P:Build(f, ctx)
   local W = ctx:UI()
   self.frame = f
@@ -53,13 +279,199 @@ function P:Build(f, ctx)
   self.num = W.Text(f, "number", "text")
   self.num:SetJustifyH("RIGHT")
   self.bar = W.StatusBar(f)
-  local rested = self.bar.bar:CreateTexture(nil, "ARTWORK", nil, 1)
-  rested:SetPoint("TOPLEFT", self.bar.bar:GetStatusBarTexture(), "TOPRIGHT")
-  rested:SetPoint("BOTTOMLEFT", self.bar.bar:GetStatusBarTexture(), "BOTTOMRIGHT")
-  self.rested = rested
+  local area = self.bar.bar -- the fill area (StatusBar frame)
+
+  self.questFill = area:CreateTexture(nil, "ARTWORK", nil, 1)
+  self.restedFill = area:CreateTexture(nil, "ARTWORK", nil, 2)
+  self.shade = area:CreateTexture(nil, "ARTWORK", nil, 3)
+  self.shade:SetTexture("Interface\\Buttons\\WHITE8X8")
+  self.shade:SetPoint("TOPLEFT", area:GetStatusBarTexture(), "TOPLEFT")
+  self.shade:SetPoint("BOTTOMRIGHT", area:GetStatusBarTexture(), "BOTTOMRIGHT")
+  if CreateColor then self.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0.45), CreateColor(0, 0, 0, 0)) end
+
+  -- Flash: the newly gained section lights up and fades.
+  local flashFrame = CreateFrame("Frame", nil, area)
+  flashFrame:SetAllPoints()
+  flashFrame:Hide()
+  self.flashTex = flashFrame:CreateTexture(nil, "OVERLAY")
+  local flash = flashFrame:CreateAnimationGroup()
+  local fade = flash:CreateAnimation("Alpha")
+  fade:SetFromAlpha(0.9)
+  fade:SetToAlpha(0)
+  fade:SetDuration(FLASH)
+  fade:SetSmoothing("OUT")
+  flash:SetScript("OnFinished", function() flashFrame:Hide() end)
+  self.flashFrame, self.flashAnim = flashFrame, flash
+
+  -- Texts over the bar: the percentage and the "Zzz" make room for the bar text (opposite fades).
+  local over = CreateFrame("Frame", nil, self.bar)
+  over:SetAllPoints()
+  over:SetFrameLevel(self.bar:GetFrameLevel() + 6)
+  self.over = over
+  self.percent = W.Text(over, "overlay", "title")
+  self.percent:SetPoint("CENTER", 0, 0)
+  local texts = CreateFrame("Frame", nil, over)
+  texts:SetAllPoints()
+  texts:SetAlpha(0)
+  self.texts = texts
+  self.barText = W.Text(texts, "small", "text")
+  self.barText:SetPoint("LEFT", 6, 0)
+  self.barText:SetPoint("RIGHT", -6, 0)
+  self.barText:SetJustifyH("CENTER")
+
+  -- "Zzz" while resting (the portrait's own flipbook art), at the bar's right end.
+  local rest = CreateFrame("Frame", nil, over)
+  rest:SetSize(20, 20)
+  rest:SetPoint("RIGHT", -4, 1)
+  rest:Hide()
+  if hasAtlas(REST_ICON_ATLAS) then
+    local tex = rest:CreateTexture(nil, "ARTWORK")
+    tex:SetAtlas(REST_ICON_ATLAS)
+    tex:SetSize(22, 22)
+    tex:SetPoint("CENTER")
+    local anim = rest:CreateAnimationGroup()
+    anim:SetLooping("REPEAT")
+    local ok, book = pcall(anim.CreateAnimation, anim, "FlipBook")
+    if ok and book then
+      book:SetTarget(tex)
+      book:SetDuration(1.5)
+      book:SetFlipBookRows(7)
+      book:SetFlipBookColumns(6)
+      book:SetFlipBookFrames(42)
+      book:SetFlipBookFrameWidth(0)
+      book:SetFlipBookFrameHeight(0)
+      self.restAnim = anim
+    end
+  end
+  self.restIcon = rest
+
+  -- Golden glow while resting: Blizzard's frame art in gold (Blizzard look), else edges and a soft halo.
+  local glow = CreateFrame("Frame", nil, self.bar)
+  glow:SetAllPoints()
+  glow:SetFrameLevel(self.bar:GetFrameLevel() + 5)
+  glow:Hide()
+  glow.art = glow:CreateTexture(nil, "OVERLAY")
+  glow.art:SetAllPoints()
+  glow.art:SetBlendMode("ADD")
+  glow.pieces = {}
+  local r, g, b = REST_GOLD[1], REST_GOLD[2], REST_GOLD[3]
+  for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
+                       { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
+    local t = glow:CreateTexture(nil, "OVERLAY")
+    t:SetColorTexture(r, g, b, 1)
+    t:SetPoint(e[1])
+    t:SetPoint(e[2])
+    if e[3] then t:SetWidth(e[3]) end
+    if e[4] then t:SetHeight(e[4]) end
+    glow.pieces[#glow.pieces + 1] = t
+  end
+  if CreateColor then
+    for _, side in ipairs({ "TOP", "BOTTOM" }) do
+      local halo = glow:CreateTexture(nil, "BACKGROUND")
+      halo:SetTexture("Interface\\Buttons\\WHITE8X8")
+      halo:SetHeight(6)
+      if side == "TOP" then
+        halo:SetPoint("BOTTOMLEFT", glow, "TOPLEFT")
+        halo:SetPoint("BOTTOMRIGHT", glow, "TOPRIGHT")
+        halo:SetGradient("VERTICAL", CreateColor(r, g, b, 0.25), CreateColor(r, g, b, 0))
+      else
+        halo:SetPoint("TOPLEFT", glow, "BOTTOMLEFT")
+        halo:SetPoint("TOPRIGHT", glow, "BOTTOMRIGHT")
+        halo:SetGradient("VERTICAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, 0.25))
+      end
+      glow.pieces[#glow.pieces + 1] = halo
+    end
+  end
+  local breathe = glow:CreateAnimationGroup()
+  breathe:SetLooping("BOUNCE")
+  local a = breathe:CreateAnimation("Alpha")
+  a:SetFromAlpha(0.15)
+  a:SetToAlpha(0.45)
+  a:SetDuration(2)
+  a:SetSmoothing("IN_OUT")
+  self.glow, self.glowAnim = glow, breathe
+
+  -- Drives the glide; OnUpdate only while it runs.
+  self.animator = CreateFrame("Frame", nil, f)
+
   f:EnableMouse(true)
-  f:SetScript("OnEnter", function(frame) P:ShowTooltip(frame) end)
-  f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  f:SetScript("OnEnter", function(frame)
+    P.hovered = true
+    P:UpdateTextVisibility()
+    P:ShowTooltip(frame)
+  end)
+  f:SetScript("OnLeave", function(frame)
+    P.hovered = false
+    P:UpdateTextVisibility()
+    ctx:HideTooltip(frame)
+  end)
+  f:SetScript("OnMouseUp", function(_, button)
+    if button == "LeftButton" and IsControlKeyDown() then
+      P:ResetSession(ctx)
+    elseif button == "LeftButton" then
+      ctx:Set("infoEnabled", not ctx:Get("infoEnabled"))
+    elseif button == "RightButton" then
+      local M = K:Internals().Manager
+      M.selected = "xp.bar"
+      M:Create()
+      if not M.frame:IsShown() then M:Toggle("plugins") else M:ShowTab("plugins") end
+    end
+  end)
+  area:HookScript("OnSizeChanged", function() P:Draw(P.display or P:Target()) end)
+  f:HookScript("OnSizeChanged", function() P:Layout() end)
+end
+
+function P:BuildInfo(f, ctx)
+  local W = ctx:UI()
+  self.infoFrame = f
+  self.infoText = W.Text(f, "body", "text")
+  self.infoText:SetPoint("CENTER")
+end
+
+-- Look ---------------------------------------------------------------------------------------------------------
+function P:ApplyLook(ctx)
+  if not self.bar then return end
+  local blizzard = self.bar.BlizzardLook and self.bar:BlizzardLook()
+  self.blizzardLook = blizzard
+  self.bar:SetColor(hexToRGB(ctx:Get("color")))
+  self.bar:SetSegments(ctx:Get("showSegments") and 20 or 0)
+  self.shade:SetShown(ctx:Get("shadedFill") and not blizzard)
+
+  local qr, qg, qb = hexToRGB(ctx:Get("questColor"))
+  useColor(self.questFill, qr, qg, qb, ctx:Get("questAlpha"))
+  -- Rested: Blizzard's own prediction fill in the Blizzard look while the color is the default.
+  local art = ctx:UI().BAR_ART
+  local customRested = ctx:Get("restedColor") ~= "3894FF" or ctx:Get("restedAlpha") ~= 0.3
+  if not (blizzard and not customRested and art and useAtlas(self.restedFill, art.prediction)) then
+    local rr, rg, rb = hexToRGB(ctx:Get("restedColor"))
+    useColor(self.restedFill, rr, rg, rb, ctx:Get("restedAlpha"))
+  end
+  local xr, xg, xb = hexToRGB(ctx:Get("color"))
+  self.flashTex:SetColorTexture(xr + (1 - xr) * 0.5, xg + (1 - xg) * 0.5, xb + (1 - xb) * 0.5, 1)
+
+  -- Rest glow follows the look: the frame art in gold, or edges and halo.
+  local glowArt = blizzard and art and hasAtlas(art.frame)
+  if glowArt then
+    self.glow.art:SetAtlas(art.frame)
+    self.glow.art:SetVertexColor(REST_GOLD[1], REST_GOLD[2], REST_GOLD[3])
+  end
+  self.glow.art:SetShown(glowArt and true or false)
+  for _, piece in ipairs(self.glow.pieces) do piece:SetShown(not glowArt) end
+
+  -- Runs after the widgets' own theme styling, so the chosen sizes win over the theme's.
+  local Theme = ctx:Theme()
+  local size = ctx:Get("fontSize")
+  for _, t in ipairs({ { self.level, "body", 0 }, { self.num, "number", 0 }, { self.barText, "small", -1 }, { self.percent, "overlay", 0 } }) do
+    local path, _, flags = Theme:Font(t[2])
+    Theme:SetFont(t[1], path, math.max(8, size + t[3]), flags)
+  end
+  if self.infoText then
+    local path, _, flags = Theme:Font("body")
+    Theme:SetFont(self.infoText, path, ctx:Get("infoFontSize"), flags)
+  end
+  self:Layout()
+  self:Draw(self.display or self:Target())
+  self:UpdateResting()
 end
 
 function P:Layout()
@@ -75,117 +487,409 @@ function P:Layout()
   self.num:SetShown(showText)
   self.bar:ClearAllPoints()
   if showLevel then self.bar:SetPoint("LEFT", self.level, "RIGHT", 8, 0) else self.bar:SetPoint("LEFT", f, "LEFT", 8, 0) end
-  if showText then self.bar:SetPoint("RIGHT", f, "RIGHT", -136, 0) else self.bar:SetPoint("RIGHT", f, "RIGHT", -8, 0) end
-  self.bar:SetHeight(math.max(4, f:GetHeight() - 14))
+  -- Room for "123,456 / 234,567" at the chosen font size.
+  local sideWidth = math.max(136, math.floor(self.ctx:Get("fontSize") * 11 + 0.5))
+  if showText then self.bar:SetPoint("RIGHT", f, "RIGHT", -sideWidth, 0) else self.bar:SetPoint("RIGHT", f, "RIGHT", -8, 0) end
+  -- Embedded in the status bar the slot is short: the bar takes most of it.
+  self.bar:SetHeight(math.max(4, f:GetHeight() - (self.embedded and 6 or 14)))
 end
 
-function P:ApplyColor(ctx)
-  if not self.bar then return end
-  local r, g, b = hexToRGB(ctx:Get("color"))
-  self.bar:SetColor(r, g, b)
-  -- With the Blizzard bar look, rested XP uses Blizzard's own prediction fill, as the default bar does.
-  local art = ctx:UI().BAR_ART
-  if self.bar.BlizzardLook and self.bar:BlizzardLook() and art and C_Texture and C_Texture.GetAtlasInfo(art.prediction) then
-    self.rested:SetAtlas(art.prediction)
-    self.rested:SetVertexColor(1, 1, 1, 1)
-  else
-    local ir, ig, ib = ctx:Theme():C("info")
-    self.rested:SetColorTexture(ir, ig, ib, 0.35)
+-- Fills and the glide ----------------------------------------------------------------------------------------
+-- Target as fractions of the level: end of XP, of quest XP and of rested XP.
+function P:Target()
+  local r = self.reading or self:Reading()
+  local quest = self.ctx:Get("showQuestXP") and (self.questXP or 0) or 0
+  local rested = self.ctx:Get("showRested") and (GetXPExhaustion() or 0) or 0
+  return { xp = r.xp / r.max, quest = (r.xp + quest) / r.max, rested = (r.xp + quest + rested) / r.max, level = r.level }
+end
+
+function P:Draw(d)
+  if not self.bar or not d then return end
+  local area = self.bar.bar
+  area:SetValue(math.min(d.xp, 1))
+  span(self.questFill, area, d.xp, d.quest)
+  span(self.restedFill, area, d.quest, d.rested)
+end
+
+local function same(a, b)
+  return a.level == b.level and math.abs(a.xp - b.xp) < 1e-6 and math.abs(a.quest - b.quest) < 1e-6
+    and math.abs(a.rested - b.rested) < 1e-6
+end
+
+function P:Flash(from, to)
+  if to <= from or self.ctx:Theme():Intensity() == "off" then return end
+  self.flashFrame:Show()
+  span(self.flashTex, self.bar.bar, from, to)
+  self.flashAnim:Stop()
+  self.flashAnim:Play()
+end
+
+local RESET = {}
+function P:Play(steps)
+  self.steps, self.goal = steps, steps[#steps]
+  self:NextStep()
+end
+
+function P:NextStep()
+  local step = table.remove(self.steps, 1)
+  if not step then
+    self.animator:SetScript("OnUpdate", nil)
+    self.goal = nil
+    return
   end
+  if step == RESET then
+    self.display = { xp = 0, quest = 0, rested = 0, level = self.goal.level }
+    return self:NextStep()
+  end
+  local from, elapsed = { xp = self.display.xp, quest = self.display.quest, rested = self.display.rested }, 0
+  self.animator:SetScript("OnUpdate", function(_, dt)
+    elapsed = elapsed + dt
+    local t = math.min(elapsed / GLIDE, 1)
+    local k = 1 - (1 - t) ^ 3
+    for _, key in ipairs({ "xp", "quest", "rested" }) do
+      self.display[key] = from[key] + (step[key] - from[key]) * k
+    end
+    self.display.level = step.level
+    self:Draw(self.display)
+    if t >= 1 then self:NextStep() end
+  end)
 end
 
-function P:ApplyVisibility(ctx)
-  local rules = ctx:Get("visibility")
-  if ctx:Get("hideAtMax") and atMaxLevel() then rules = "hide" end
-  ctx:SetPanelVisibility("xp.bar", rules, { idleAlpha = ctx:Get("idleAlpha"), delay = 4 })
+function P:StopGlide()
+  if self.animator then self.animator:SetScript("OnUpdate", nil) end
+  self.steps, self.goal = nil, nil
 end
 
-function P:Text(cur, max)
+function P:Refresh(ctx)
+  ctx = ctx or self.ctx
+  if not self.bar then return end
+  local target = self:Target()
+  local d = self.display
+  local animate = ctx:Get("animate") and not ctx:Theme():ReducedMotion() and self.frame:IsVisible()
+  if not d or not animate then
+    self:StopGlide()
+    self.display = target
+    self:Draw(target)
+  elseif target.level > d.level then
+    -- Level-up: fill to the end, start over, glide to the new value.
+    self:Flash(d.xp, 1)
+    self:Play({ { xp = 1, quest = 1, rested = 1, level = d.level }, RESET, target })
+  elseif not same(target, self.goal or d) then
+    if target.xp > d.xp then self:Flash(d.xp, target.xp) end
+    self:Play({ target })
+  elseif not self.goal then
+    self:Draw(d)
+  end
+  self:RefreshTexts()
+end
+
+-- Texts ---------------------------------------------------------------------------------------------------------
+function P:SideText(cur, max)
   local mode = self.ctx:Get("text")
   if mode == "pct" then return ("%.1f%%"):format(cur / max * 100)
   elseif mode == "left" then return fmt(max - cur) .. " to go" end
   return fmt(cur) .. " / " .. fmt(max)
 end
 
+function P:RefreshTexts()
+  if not self.bar then return end
+  local s = self:Snapshot()
+  self.percent:SetText(pct(s.xp / s.max * 100))
+  self.percent:SetShown(self.ctx:Get("showPercent"))
+  self.barText:SetText(self:BuildText("bar", s))
+  if self.infoText then
+    local line = self:BuildText("info", s)
+    self.infoText:SetText(line)
+    self.infoFrame:SetSize(math.max(40, self.infoText:GetStringWidth() + 16), math.max(14, self.ctx:Get("infoFontSize") + 6))
+  end
+end
+
+-- Bar text on hover / always / never; the percentage and the Zzz fade the opposite way.
+function P:UpdateTextVisibility(instant)
+  if not self.texts then return end
+  local mode = self.ctx:Get("barText")
+  local hasItems = self:BuildText("bar", self:Snapshot()) ~= ""
+  local target = (hasItems and (mode == "always" or (mode == "hover" and self.hovered))) and 1 or 0
+  local function apply(a)
+    self.texts:SetAlpha(a)
+    self.percent:SetAlpha(1 - a)
+    self.restIcon:SetAlpha(1 - a)
+  end
+  if instant or self.ctx:Theme():ReducedMotion() then
+    self.texts:SetScript("OnUpdate", nil)
+    apply(target)
+    return
+  end
+  self.texts:SetScript("OnUpdate", function(frame, dt)
+    local a, step = frame:GetAlpha(), dt / TEXT_FADE
+    a = target > a and math.min(a + step, target) or math.max(a - step, target)
+    apply(a)
+    if a == target then frame:SetScript("OnUpdate", nil) end
+  end)
+end
+
+function P:UpdateResting()
+  if not self.restIcon then return end
+  local resting = IsResting()
+  local icon = resting and self.ctx:Get("restIcon")
+  local glow = resting and self.ctx:Get("restGlow")
+  self.restIcon:SetShown(icon)
+  if self.restAnim then if icon then self.restAnim:Play() else self.restAnim:Stop() end end
+  self.glow:SetShown(glow)
+  if glow and not self.ctx:Theme():ReducedMotion() then
+    self.glowAnim:Play()
+  else
+    self.glowAnim:Stop()
+    self.glow:SetAlpha(0.3)
+  end
+end
+
+-- Hiding Blizzard's XP bar ------------------------------------------------------------------------------
+-- Its alpha is held at 0 (the game sets it back at runtime); its container stays, so the action bar
+-- layout doesn't shift. Undone when the option or the plugin is turned off.
+function P:BlizzardBars()
+  local list = {}
+  if StatusTrackingBarManager and StatusTrackingBarInfo and StatusTrackingBarInfo.BarsEnum then
+    local idx = StatusTrackingBarInfo.BarsEnum.Experience
+    for _, container in ipairs(StatusTrackingBarManager.barContainers or {}) do
+      local bar = container.bars and container.bars[idx]
+      if bar then
+        list[#list + 1] = bar
+        if bar.ExhaustionTick then list[#list + 1] = bar.ExhaustionTick end
+      end
+    end
+  end
+  for _, name in ipairs({ "MainMenuExpBar", "ExhaustionTick" }) do
+    if _G[name] then list[#list + 1] = _G[name] end
+  end
+  return list
+end
+
+function P:ApplyBlizzardBar(ctx)
+  local hide = ctx.active and ctx:Get("hideBlizzard")
+  self.hidingBlizzard = hide
+  for _, frame in ipairs(self:BlizzardBars()) do
+    if not self.silenced[frame] then
+      self.silenced[frame] = true
+      ctx:Hook(frame, "SetAlpha", function(f, alpha)
+        if P.hidingBlizzard and alpha and alpha > 0 then f:SetAlpha(0) end
+      end)
+      ctx:HookScript(frame, "OnShow", function(f) if P.hidingBlizzard then f:SetAlpha(0) end end)
+    end
+    frame:SetAlpha(hide and 0 or 1)
+    if frame.EnableMouse then frame:EnableMouse(not hide) end
+  end
+end
+
+-- Tooltip -----------------------------------------------------------------------------------------------------
+-- The shared tooltip (ctx:Tooltip): rows, state lines in the fill colors, mouse hints last.
+function P:ShowTooltip(frame)
+  local s = self:Snapshot()
+  local ctx = self.ctx
+  local quest, rested = ctx:Get("questColor"), ctx:Get("restedColor")
+  local tip = ctx:Tooltip(frame)
+  tip:Title("Experience")
+  if s.questXP > 0 and s.xp + s.questXP >= s.max then tip:Line("Turning in your completed quests levels you up", quest, true) end
+  if IsResting() then tip:Line("Resting: rested XP is building up", rested, true) end
+  tip:Row("XP", ("%s / %s  (%s)"):format(fmt(s.xp), fmt(s.max), pct(s.xp / s.max * 100)))
+  tip:Row("Remaining", fmt(s.max - s.xp))
+  if s.questXP > 0 then tip:Row(("Completed quests (%d)"):format(s.questCount), "+" .. fmt(s.questXP), quest) end
+  if s.rested > 0 then tip:Row("Rested", "+" .. fmt(s.rested), rested) end
+  tip:Gap()
+  tip:Row("Session", ("%s  (%s active)"):format(F.Delta(s.gained), duration(s.active)))
+  if s.rate then tip:Row("XP per hour", fmt(s.rate * 3600)) end
+  if s.ttl then tip:Row("Level in", F.Approx(duration(s.ttl))) end
+  if s.kills then tip:Row("Kills to level", F.Approx(fmt(s.kills))) end
+  tip:Hint("LeftButton", nil, "Show or hide the info line")
+  tip:Hint("LeftButton", "Ctrl", "Reset session")
+  tip:Hint("RightButton", nil, "Settings")
+  tip:Show()
+end
+
+-- Visibility ------------------------------------------------------------------------------------------------
+function P:Hidden(ctx) return (ctx:Get("hideAtMax") and atMaxLevel()) or xpDisabled() end
+
+function P:ApplyVisibility(ctx)
+  local hidden = self:Hidden(ctx)
+  -- Embedded: the status bar's own rules and fade apply.
+  local rules = hidden and "hide" or (self.embedded and "show" or ctx:Get("visibility"))
+  local fade = { idleAlpha = ctx:Get("idleAlpha"), delay = 4 }
+  ctx:SetPanelVisibility("xp.bar", rules, fade)
+  ctx:SetPanelVisibility("xp.info", (hidden or not ctx:Get("infoEnabled")) and "hide" or ctx:Get("visibility"), fade)
+end
+
+-- Inside another panel (the status bar) -----------------------------------------------------------------
+-- The bar fills the host's slot; its own position is kept for when it's released. The info line stays its
+-- own panel: while the user hasn't placed it, it goes below the bar when the host is in the upper half
+-- of the screen (a status bar along the top edge) and above it otherwise.
+local INFO_ABOVE = { point = "BOTTOM", rel = "xp.bar", relPoint = "TOP", x = 0, y = 2, w = 300, h = 18 }
+local INFO_BELOW = { point = "TOP", rel = "xp.bar", relPoint = "BOTTOM", x = 0, y = -4, w = 300, h = 18 }
+
+function P:PlaceInfo(ctx)
+  local below = false
+  local host = self.embedded
+  if host then
+    local _, cy = host:GetCenter()
+    below = cy and cy * host:GetEffectiveScale() > UIParent:GetHeight() * UIParent:GetEffectiveScale() / 2 or false
+  end
+  ctx:SetPanelDefault("xp.info", below and INFO_BELOW or INFO_ABOVE)
+end
+
+function P:Embed(ctx, host)
+  self.embedded = host
+  ctx:EmbedPanel("xp.bar", host)
+  self:ApplyVisibility(ctx)
+  self:Layout()
+  self:PlaceInfo(ctx)
+  self:Refresh(ctx)
+end
+
+function P:Release(ctx)
+  if not self.embedded then return end
+  self.embedded = nil
+  ctx:ReleasePanel("xp.bar")
+  self:ApplyVisibility(ctx)
+  self:Layout()
+  self:PlaceInfo(ctx)
+  self:Refresh(ctx)
+end
+
+-- Updates -------------------------------------------------------------------------------------------------------
 function P:Update(ctx)
   if not self.bar then return end
-  local cur, max, lvl = UnitXP("player"), UnitXPMax("player"), UnitLevel("player")
-  if not max or max <= 0 then max = 1 end
-  local leveled = self.lastLevel and lvl > self.lastLevel
-  if self.lastXP then
-    local gain = leveled and ((self.lastMax - self.lastXP) + cur) or (cur - self.lastXP)
-    if gain ~= 0 and ctx:Get("deltas") then
+  local before = self.reading
+  local restedBefore = self.restedBefore or 0
+  local r = self:Reading()
+  local rested = GetXPExhaustion() or 0
+  local gain = Stats.Gain(before, r)
+  self.reading = r
+  -- Rested XP only drops through XP gains: remember the highest pool since the last gain.
+  self.restedBefore = (gain > 0 or not before) and rested or math.max(restedBefore, rested)
+  local leveled = before and r.level > before.level
+  if gain > 0 and self.session then self:OnGain(ctx, gain, before.max, restedBefore) end
+  if before and gain ~= 0 then
+    if ctx:Get("deltas") then
       ctx:Feedback("changed", { key = "xp", delta = gain, target = self.num:IsShown() and self.num or self.bar, suffix = " XP" })
     end
-    if gain ~= 0 then ctx:WakePanel("xp.bar") end
+    ctx:WakePanel("xp.bar")
   end
   if leveled then
-    self.bar:SetValueNow(0)
     ctx:Feedback("attention", { target = self.frame, key = "xp.levelup" })
     if ctx:Get("levelToast") then
-      ctx:Feedback("toast", { text = "Level " .. lvl .. "!", kind = "success", priority = "high" })
+      ctx:Feedback("toast", { text = "Level " .. r.level .. "!", kind = "success", priority = "high" })
     end
     self:ApplyVisibility(ctx)
   end
-  self.bar:SetSmooth(cur / max)
-  local restedXP = ctx:Get("showRested") and (GetXPExhaustion() or 0) or 0
-  local barW = self.bar.bar:GetWidth()
-  local restW = math.min(restedXP, max - cur) / max * barW
-  self.rested:SetWidth(math.max(0.01, restW))
-  self.rested:SetShown(restW >= 1)
-  self.level:SetText("Lv " .. lvl)
-  local fromText = self.lastXP and not leveled and self.lastXP or cur
-  if self.ctx:Get("text") == "cur" and fromText ~= cur then
-    ctx:Feedback("count", { target = self.num, from = fromText, to = cur, format = function(v) return P:Text(v, max) end })
+  self.level:SetText("Lv " .. r.level)
+  local fromText = before and not leveled and before.xp or r.xp
+  if ctx:Get("text") == "cur" and fromText ~= r.xp then
+    ctx:Feedback("count", { target = self.num, from = fromText, to = r.xp, format = function(v) return P:SideText(v, r.max) end })
   else
-    self.num:SetText(self:Text(cur, max))
+    self.num:SetText(self:SideText(r.xp, r.max))
   end
-  self.lastXP, self.lastMax, self.lastLevel = cur, max, lvl
+  self:Refresh(ctx)
 end
 
-function P:ShowTooltip(frame)
-  local cur, max = UnitXP("player"), math.max(1, UnitXPMax("player"))
-  local rested = GetXPExhaustion() or 0
-  GameTooltip:SetOwner(frame, "ANCHOR_TOP")
-  GameTooltip:AddLine("Experience", 1, 1, 1)
-  GameTooltip:AddDoubleLine("Current", ("%s / %s (%.1f%%)"):format(fmt(cur), fmt(max), cur / max * 100), 0.64, 0.66, 0.71, 1, 1, 1)
-  GameTooltip:AddDoubleLine("Remaining", fmt(max - cur), 0.64, 0.66, 0.71, 1, 1, 1)
-  if rested > 0 then GameTooltip:AddDoubleLine("Rested", fmt(rested), 0.64, 0.66, 0.71, 0.36, 0.78, 1) end
-  GameTooltip:Show()
-end
-
+-- Lifecycle -------------------------------------------------------------------------------------------------------
 function P:OnEnable(ctx)
+  self:MigrateSettings()
   self.ctx = ctx
+  self.silenced = self.silenced or setmetatable({}, { __mode = "k" })
+  self.turnedIn, self.recentQuestXP, self.questXP, self.questCount = {}, 0, 0, 0
+  self.reading, self.display, self.restedBefore = nil, nil, nil
+  self.embedded = nil
+  self:StartSession(ctx, false)
+
   ctx:Panel("xp.bar", {
     title = "XP Bar", chrome = "bare", resizable = true, minSize = { 160, 16 }, maxSize = { 2400, 48 },
     default = { point = "BOTTOM", x = 0, y = 4, w = 560, h = 26 },
     visibility = ctx:Get("visibility"), fade = { idleAlpha = ctx:Get("idleAlpha"), delay = 4 },
     build = function(f) P:Build(f, ctx) end,
-    onResize = function() P:Layout() P:Update(ctx) end,
+    onResize = function() P:Layout() P:Refresh(ctx) end,
+  })
+  -- The info line is its own panel: docked above the bar by default, movable in the mover.
+  ctx:Panel("xp.info", {
+    title = "XP Info", chrome = false,
+    default = INFO_ABOVE,
+    build = function(f) P:BuildInfo(f, ctx) end,
   })
   self:Layout()
-  self:ApplyVisibility(ctx)
-  ctx:Themed(nil, function() P:ApplyColor(ctx) end)
-  ctx:Provide("xp.display", { Wake = function() ctx:WakePanel("xp.bar") end })
+  ctx:Themed(nil, function() P:ApplyLook(ctx) end)
+  -- Embed/Release/Visible/Placed: hosts like the status bar; Snapshot: the readings (XP/h, time to level).
+  ctx:Provide("xp.display", {
+    Wake = function() ctx:WakePanel("xp.bar") end,
+    Embed = function(host) P:Embed(ctx, host) end,
+    Release = function() P:Release(ctx) end,
+    Placed = function() P:PlaceInfo(ctx) end,
+    Visible = function() return not P:Hidden(ctx) end,
+    Snapshot = function() return P.bar and P:Snapshot() or nil end,
+  })
+
   local function update() P:Update(ctx) end
   ctx:RegisterEvent("PLAYER_XP_UPDATE", update)
   ctx:RegisterEvent("PLAYER_LEVEL_UP", function() ctx:After(0.2, update) end)
-  ctx:RegisterEvent("UPDATE_EXHAUSTION", update, { coalesce = 0.2 })
-  ctx:RegisterEvent("PLAYER_ENTERING_WORLD", update)
-  self.lastXP, self.lastLevel = nil, nil
+  ctx:RegisterEvent("UPDATE_EXHAUSTION", function() P:Refresh(ctx) end, { coalesce = 0.2 })
+  ctx:RegisterEvent("ENABLE_XP_GAIN", function() P:ApplyVisibility(ctx) update() end)
+  ctx:RegisterEvent("DISABLE_XP_GAIN", function() P:ApplyVisibility(ctx) end)
+  ctx:RegisterEvent("PLAYER_ENTERING_WORLD", function(_, initialLogin)
+    if initialLogin then self:StartSession(ctx, true) end
+    P:ScanQuests()
+    P:ApplyBlizzardBar(ctx)
+    update()
+  end)
+  ctx:RegisterEvent("QUEST_LOG_UPDATE", function() P:ScanQuests() P:Refresh(ctx) end, { coalesce = 0.5 })
+  ctx:RegisterEvent("QUEST_TURNED_IN", function(_, questID, xpReward) P:OnQuestTurnedIn(ctx, questID, xpReward) end)
+  ctx:RegisterEvent("PLAYER_STARTED_MOVING", function() P.moving = true P:TickClock(true) end)
+  ctx:RegisterEvent("PLAYER_STOPPED_MOVING", function() P.moving = false P:TickClock(true) end)
+  ctx:RegisterEvent("PLAYER_REGEN_DISABLED", function() P:TickClock(true) end)
+  ctx:RegisterEvent("PLAYER_UPDATE_RESTING", function() P:UpdateResting() end)
+  -- Time-based texts (XP/h, time to level) and the active clock.
+  ctx:Ticker(TICK, function()
+    P:TickClock()
+    P:RefreshTexts()
+    P:ApplyBlizzardBar(ctx)
+  end)
+
+  self:ScanQuests()
+  self:ApplyVisibility(ctx)
+  self:ApplyBlizzardBar(ctx)
   update()
+  self:UpdateTextVisibility(true)
 end
 
-function P:OnDisable()
-  self.lastXP, self.lastLevel = nil, nil
+function P:OnDisable(ctx)
+  self:Release(ctx)
+  self:StopGlide()
+  self.hidingBlizzard = false
+  for _, frame in ipairs(self:BlizzardBars()) do
+    frame:SetAlpha(1)
+    if frame.EnableMouse then frame:EnableMouse(true) end
+  end
+  self.reading, self.display = nil, nil
 end
+
+local LOOK_KEYS = { fontSize = true, color = true, questColor = true, questAlpha = true, restedColor = true, restedAlpha = true,
+  showSegments = true, shadedFill = true, infoFontSize = true }
 
 function P:OnSettingChanged(ctx, key)
-  if key == "color" then self:ApplyColor(ctx)
-  elseif key == "visibility" or key == "idleAlpha" or key == "hideAtMax" then self:ApplyVisibility(ctx)
+  if LOOK_KEYS[key] then
+    self:ApplyLook(ctx)
+    self:RefreshTexts()
+  elseif key == "visibility" or key == "idleAlpha" or key == "hideAtMax" or key == "infoEnabled" then
+    self:ApplyVisibility(ctx)
+  elseif key == "hideBlizzard" then
+    self:ApplyBlizzardBar(ctx)
+  elseif key == "restIcon" or key == "restGlow" then
+    self:UpdateResting()
+  elseif key == "barText" or key:find("^bar") then
+    self:RefreshTexts()
+    self:UpdateTextVisibility()
+  elseif key:find("^info") or key == "showPercent" or key == "rateWindow" then
+    self:RefreshTexts()
+  elseif key == "showQuestXP" or key == "showRested" or key == "animate" then
+    self:Refresh(ctx)
   else
     self:Layout()
-    self.lastXP = nil
     self:Update(ctx)
   end
 end
