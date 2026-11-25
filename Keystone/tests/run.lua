@@ -14,9 +14,11 @@ LibDeflate = assert(loadfile(root .. "Keystone/Libs/LibDeflate/LibDeflate.lua"))
 
 for _, f in ipairs({
   "Keystone/Core/Util.lua",
+  "Keystone/Core/Format.lua",
   "Keystone/Core/Share.lua",
   "Keystone/UI/Skins.lua",
   "Keystone/UI/Theme.lua",
+  "Keystone/UI/Tooltip.lua",
   "Keystone/UI/Media.lua",
   "Keystone/UI/ArtBrowser.lua",
   "Keystone/UI/Widgets.lua",
@@ -25,6 +27,7 @@ for _, f in ipairs({
   "Keystone/Core/Manifest.lua",
   "Keystone/Core/Resolver.lua",
   "Keystone/UI/Layout.lua",
+  "Keystone/Core/Presets.lua",
 }) do load(f) end
 
 for _, f in ipairs({
@@ -38,10 +41,29 @@ for _, f in ipairs({
   "Keystone_Dev/Specs/Docking.lua",
   "Keystone_Dev/Specs/Storage.lua",
   "Keystone_Dev/Specs/Themes.lua",
+  "Keystone_Dev/Specs/DesignLanguage.lua",
   "Keystone/tests/specs/Analyze.lua", -- offline-only (the analyzer runs outside the game)
+  "Keystone/tests/specs/XPStats.lua", -- offline-only (the XP bar plugin loads on demand)
+  "Keystone/tests/specs/StatusBar.lua", -- offline-only (likewise)
+  "Keystone/tests/specs/UnitFrames.lua", -- offline-only (likewise)
+  "Keystone/tests/specs/UnitFramesTiles.lua", -- offline-only (likewise)
+  "Keystone/tests/specs/ClassicExtras.lua", -- offline-only (likewise)
 }) do assert(loadfile(root .. f))() end
 
 ns.Analyze = assert(loadfile(root .. "Keystone/tools/analyze.lua"))()
+local xp = {}
+assert(loadfile(root .. "Keystone_XPBar/Stats.lua"))("Keystone_XPBar", xp)
+ns.XPStats = xp.Stats
+local sb = {}
+assert(loadfile(root .. "Keystone_StatusBar/Pack.lua"))("Keystone_StatusBar", sb)
+ns.StatusPack = sb.Pack
+local uf = {}
+assert(loadfile(root .. "Keystone_UnitFrames/Model.lua"))("Keystone_UnitFrames", uf)
+uf.Model.F = ns.Format
+ns.UnitModel = uf.Model
+local ce = {}
+assert(loadfile(root .. "Keystone_ClassicExtras/Swing.lua"))("Keystone_ClassicExtras", ce)
+ns.Swing = ce.Swing
 
 local passed, failed, failures, asserts = KeystoneDevRunner.Run(ns, false)
 for _, f in ipairs(failures) do print("FAIL " .. f) end

@@ -1,0 +1,568 @@
+-- Keystone Classic extras: the swing timer. A panel of its own in the mover (/ks move) with a thin bar for the
+-- main hand, the off hand when you dual wield, and ranged (Auto Shot, wand Shoot and the other shots), each with
+-- the time to the next swing. The state machine is pure (Swing.lua); this file feeds it and draws it.
+--
+-- What marks a swing on this client, as far as known before testing in game:
+--   - PLAYER_SWING (duration, swing type) is the client's own melee swing event; the melee bars run on it. If the
+--     client doesn't have it, or it never arrives while you attack, the melee bars stay off and say so once.
+--   - UNIT_SPELLCAST_SUCCEEDED on the player carries your own spell id: Auto Shot, wand Shoot, the next-swing
+--     abilities and Slam. If the id comes back secret, the ranged bar stays off and says so once.
+--   - UnitAttackSpeed / UnitRangedDamage give the swing length (UNIT_ATTACK_SPEED rescales a running swing).
+--     When they are secret, the length the swing event carried is used, if it can be read.
+--   - UNIT_COMBAT on the player with "PARRY" is a parry of yours: parry haste, when the action can be read.
+--   - The combat log is not used: on this client it doesn't reach addons (ForeverPlus measured it never firing).
+-- What fired, readable or secret, and the swing length worked out are logged as INFO lines (a few dozen a session
+-- at most, only when something changes), so /ks report after a test fight shows what this client gives.
+local _, C = ...
+local Swing = C.Swing
+local P = C.Plugin
+local K = LibStub("Keystone-1.0")
+
+local isSecret = issecretvalue or function() return false end
+local PANEL = C.SWING_PANEL
+local DEFAULT = { point = "BOTTOM", x = 0, y = 214, w = 220, h = 16 } -- just above the player's cast bar
+local COLOR_KEY = { main = "mainColor", off = "offColor", ranged = "rangedColor" }
+local SAMPLE = { main = { 0.62, 1.1 }, off = { 0.35, 1.4 }, ranged = { 0.8, 0.6 } }
+local GAP = 2
+local TRACE_MAX, TRACE_PER_KEY = 40, 6
+local SILENT_AFTER = 30 -- seconds of auto attack without a single swing event before saying the melee bars are off
+local ATTACK_SPELL = 6603
+local HAND_NAME = { main = "main hand", off = "off hand", ranged = "ranged" }
+
+local function plain(v)
+  if isSecret(v) then return nil end
+  return v
+end
+
+local function shown(v)
+  if isSecret(v) then return "hidden" end
+  if type(v) == "number" then return ("%.2f"):format(v) end
+  return tostring(v)
+end
+
+-- true / false when the client can say whether it knows the event, nil when it can't (registering decides).
+local function eventValid(ev)
+  local utils = C_EventUtils
+  if utils and utils.IsEventValid then
+    local ok, v = pcall(utils.IsEventValid, ev)
+    if ok and not isSecret(v) then return v and true or false end
+  end
+  return nil
+end
+
+local function spellName(id)
+  local ok, name
+  if C_Spell and C_Spell.GetSpellName then
+    ok, name = pcall(C_Spell.GetSpellName, id)
+  elseif GetSpellInfo then
+    ok, name = pcall(GetSpellInfo, id)
+  end
+  if ok and not isSecret(name) and type(name) == "string" then return name end
+  return nil
+end
+
+-- Swing type -> hand. The client's enum when it has one, else 0 main, 1 off, 2 ranged.
+local function swingTypes()
+  local map = { [0] = "main", [1] = "off", [2] = "ranged" }
+  local e = Enum and Enum.PlayerSwingType
+  local described = "no enum"
+  if type(e) == "table" then
+    local names = { MainHand = "main", Mainhand = "main", OffHand = "off", Offhand = "off", Ranged = "ranged" }
+    local custom, parts = {}, {}
+    for k, v in pairs(e) do
+      parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+      if names[k] and type(v) == "number" then custom[v] = names[k] end
+    end
+    if next(custom) then map = custom end
+    table.sort(parts)
+    described = table.concat(parts, ",")
+  end
+  return map, described
+end
+
+-- Trace ------------------------------------------------------------------------------------------------------
+-- A capped trace for /ks report: a line per source only when it changes, a few per source, a few dozen in all.
+function P:SwingTraceOpen(key)
+  local t = self.swingTrace
+  return t.count < TRACE_MAX and (t.perKey[key] or 0) < TRACE_PER_KEY
+end
+
+function P:SwingTrace(key, line)
+  local t = self.swingTrace
+  if t.last[key] == line or not self:SwingTraceOpen(key) then return end
+  t.last[key] = line
+  t.perKey[key] = (t.perKey[key] or 0) + 1
+  t.count = t.count + 1
+  self.ctx:Log("INFO", "swing " .. line)
+end
+
+-- Telling the user ---------------------------------------------------------------------------------------------
+-- Each reason is logged once a session as a WARN; the first one also shows a low-priority toast.
+function P:SwingWanted(hand)
+  local ctx = self.ctx
+  if not self.swingOn then return false end
+  if not Swing.AutoHands(ctx:Get("swing"), self.class)[hand] then return false end
+  if hand == "main" then return ctx:Get("swingMain") end
+  if hand == "off" then return ctx:Get("swingOff") and self.gear.dual end
+  return ctx:Get("swingRanged") and self.gear.ranged
+end
+
+function P:SwingTell(key, text, sub)
+  local told = self.swingTold
+  if told[key] then return end
+  told[key] = true
+  self.ctx:Log("WARN", text)
+  if not told.toast then
+    told.toast = true
+    self.ctx:Feedback("toast", { text = "Classic Extras: swing timer partly off", sub = sub, kind = "warning", priority = "low" })
+  end
+end
+
+-- Marks the melee bars as unavailable on this client (no swing event) and tells once.
+function P:SwingMeleeOff(why, text)
+  self.swingOff.main, self.swingOff.off = why, why
+  if self:SwingWanted("main") or self:SwingWanted("off") then
+    self:SwingTell("melee:" .. why, text, "The game gives addons no melee swings")
+  end
+  self:SwingLanes()
+end
+
+-- Reading the game -----------------------------------------------------------------------------------------------
+-- Attack speeds and what you have equipped. Returns the old speeds, to rescale swings under way.
+function P:SwingReadSpeeds()
+  local s = self.speeds
+  local old = { main = s.main, off = s.off, ranged = s.ranged }
+  local main, off = UnitAttackSpeed("player")
+  local ranged
+  if UnitRangedDamage then ranged = UnitRangedDamage("player") end
+  s.hidden = { main = isSecret(main), off = isSecret(off), ranged = isSecret(ranged) }
+  s.main, s.off, s.ranged = Swing.Seconds(plain(main)), Swing.Seconds(plain(off)), Swing.Seconds(plain(ranged))
+  -- The off-hand speed is there only while dual wielding; a hidden one can't say, so the lane stays.
+  self.gear.dual = s.off ~= nil or s.hidden.off
+  self.gear.ranged = s.ranged ~= nil or s.hidden.ranged
+  self:SwingTrace("speed", ("speeds: main=%s off=%s ranged=%s"):format(
+    s.hidden.main and "hidden" or shown(s.main or "none"), s.hidden.off and "hidden" or shown(s.off or "none"),
+    s.hidden.ranged and "hidden" or shown(s.ranged or "none")))
+  return old
+end
+
+function P:SwingSpeedChanged()
+  local had = self.gear.ranged
+  local old = self:SwingReadSpeeds()
+  -- A wand or bow put on or taken off can turn the automatic swing timer on or off.
+  if self.gear.ranged ~= had and self.ctx:Get("swing") == "auto" then self:SwingApply() end
+  local now = GetTime()
+  for _, hand in ipairs(Swing.HANDS) do
+    local new = self.speeds[hand]
+    if new and new ~= old[hand] then Swing.Rescale(self.swingState, hand, new, now) end
+  end
+  self:SwingLanes()
+  self:SwingWake()
+end
+
+function P:SwingNames()
+  local names = {}
+  for _, id in ipairs(Swing.NEXT_SWING_SPELLS) do
+    local n = spellName(id)
+    if n then names[n] = "next" end
+  end
+  for _, id in ipairs(Swing.RESET_SPELLS) do
+    local n = spellName(id)
+    if n then names[n] = "reset" end
+  end
+  self.swingNames = names
+end
+
+-- Sources ----------------------------------------------------------------------------------------------------------
+-- The client's swing event: (duration, swing type).
+function P:OnPlayerSwing(duration, kind)
+  local now, st = GetTime(), self.swingState
+  if not self.swingHeard then
+    self.swingHeard = true
+    if self.swingOff.main == "silent" then
+      self.swingOff.main, self.swingOff.off = nil, nil
+      self:SwingLanes()
+    end
+  end
+  local hand = Swing.Hand(plain(kind), self.swingTypes, self.gear.dual, st.autoRepeat)
+  local d = hand and Swing.Duration(self.speeds[hand], plain(duration))
+  local key = "PLAYER_SWING:" .. tostring(hand)
+  if self:SwingTraceOpen(key) then
+    self:SwingTrace(key, ("PLAYER_SWING duration=%s type=%s -> %s, length %s (speed %s)"):format(shown(duration),
+      shown(kind), hand or "unknown hand", d and shown(d) or "unknown", hand and shown(self.speeds[hand] or "none") or "-"))
+  end
+  if not hand then return end
+  if not d then
+    if self:SwingWanted(hand) then
+      self:SwingTell("speed:" .. hand, "the game hides your attack speed and the swing's length; the " .. HAND_NAME[hand]
+        .. " swing bar can't run", "The game hides your attack speed")
+    end
+    return
+  end
+  local waiting = st.pending
+  Swing.Start(st, hand, now, d)
+  if waiting and not st.pending then self:SwingTrace("next:covered", "next-swing ability: the swing event covered it") end
+  self:SwingWake()
+end
+
+-- Your own casts: shots, next-swing abilities, Slam.
+function P:OnSwingCast(spellId)
+  local st, now = self.swingState, GetTime()
+  if isSecret(spellId) then
+    self:SwingTrace("cast:hidden", "UNIT_SPELLCAST_SUCCEEDED spell=hidden: ranged and next-swing casts can't be seen")
+    if self:SwingWanted("ranged") then
+      self:SwingTell("casts", "the game hides your own spell casts; the ranged swing bar stays off", "The game hides your own casts")
+    end
+    return
+  end
+  local what = Swing.Classify(spellId)
+  if not what then what = Swing.Classify(spellId, spellName(spellId), self.swingNames) end
+  if not what then return end
+  if what == "ranged" then
+    local d = Swing.Duration(self.speeds.ranged)
+    local key = "cast:ranged:" .. spellId
+    if self:SwingTraceOpen(key) then
+      self:SwingTrace(key, ("UNIT_SPELLCAST_SUCCEEDED %d (shot) -> ranged, length %s"):format(spellId,
+        d and shown(d) or (self.speeds.hidden.ranged and "hidden" or "unknown")))
+    end
+    if not d then
+      -- The swing event also reports shots (swing type 2, with their length), so it runs the bar on its own.
+      if self.swingHeard then return end
+      if self:SwingWanted("ranged") then
+        self:SwingTell("speed:ranged", "the game hides your ranged attack speed; the ranged swing bar can't run",
+          "The game hides your ranged speed")
+      end
+      return
+    end
+    Swing.Start(st, "ranged", now, d)
+  elseif not self.swingOpts.next then
+    return
+  elseif what == "next" then
+    local how = Swing.Next(st, now, Swing.Duration(self.speeds.main))
+    self:SwingTrace("cast:next:" .. how, ("UNIT_SPELLCAST_SUCCEEDED %d (next-swing ability) -> %s"):format(spellId,
+      how == "covered" and "the swing event already covered it" or "waiting for the swing event"))
+  elseif what == "reset" then
+    local d = Swing.Duration(self.speeds.main)
+    if not d then return end
+    Swing.Reset(st, now, d)
+    self:SwingTrace("cast:reset", ("UNIT_SPELLCAST_SUCCEEDED %d (Slam) -> main hand starts over, length %s"):format(spellId, shown(d)))
+  end
+  self:SwingWake()
+end
+
+function P:OnSwingCombat(action)
+  if not self.swingOpts.parry then return end
+  if isSecret(action) then
+    self:SwingTrace("parry:hidden", "UNIT_COMBAT action=hidden: parry haste can't be seen")
+    return
+  end
+  if action ~= "PARRY" then return end
+  local how = Swing.Parry(self.swingState, GetTime())
+  self:SwingTrace("parry:" .. tostring(how), "UNIT_COMBAT PARRY -> parry haste " .. (how == "cut" and "40% cut"
+    or how == "floor" and "down to 20% left" or "none (no swing under way or too little left)"))
+  if how then self:SwingWake() end
+end
+
+function P:OnAutoAttack(on)
+  local st, now = self.swingState, GetTime()
+  if on == st.melee then return end
+  st.melee = on
+  if on then
+    self.attackSince = now
+  elseif self.attackSince then
+    self.attackTotal = math.floor((self.attackTotal or 0) + (now - self.attackSince))
+    self.attackSince = nil
+    -- Long enough attacking with no swing event: the client doesn't send it to addons.
+    if not self.swingHeard and self.swingEvent and self.attackTotal >= SILENT_AFTER and not self.swingOff.main then
+      self:SwingTrace("silent", ("no PLAYER_SWING in %d seconds of auto attack"):format(self.attackTotal))
+      self:SwingMeleeOff("silent", ("auto attack ran %d seconds and no swing event arrived; the melee swing bars stay off")
+        :format(self.attackTotal))
+    end
+  end
+  self:SwingTrace("attack:" .. tostring(on), on and "PLAYER_ENTER_COMBAT: auto attack on" or "PLAYER_LEAVE_COMBAT: auto attack off")
+  self:SwingWake()
+end
+
+function P:OnAutoRepeat(on)
+  self.swingState.autoRepeat = on
+  self:SwingTrace("repeat:" .. tostring(on), on and "START_AUTOREPEAT_SPELL: shots on" or "STOP_AUTOREPEAT_SPELL: shots off")
+  self:SwingWake()
+end
+
+-- Panel and bars ------------------------------------------------------------------------------------------------
+function P:SwingBuild(f)
+  local W = self.ctx:UI()
+  local root = CreateFrame("Frame", nil, f)
+  root:SetAllPoints()
+  root.bars = {}
+  for _, hand in ipairs(Swing.HANDS) do
+    local b = { hand = hand }
+    b.holder = W.StatusBar(root)
+    b.bar = b.holder.bar
+    b.bar:SetMinMaxValues(0, 1)
+    local over = CreateFrame("Frame", nil, b.holder)
+    over:SetAllPoints()
+    over:SetFrameLevel(b.holder:GetFrameLevel() + 6)
+    b.time = over:CreateFontString(nil, "OVERLAY")
+    b.time:SetJustifyH("RIGHT")
+    b.holder:Hide()
+    root.bars[hand] = b
+  end
+  root.onUpdate = function() P:SwingDraw() end
+  self.swingFrame = root
+  self:SwingLook()
+end
+
+function P:SwingLook()
+  local root = self.swingFrame
+  if not root then return end
+  local ctx, Util = self.ctx, K:Internals().Util
+  for hand, b in pairs(root.bars) do
+    b.holder:SetColor(Util.HexToRGB(ctx:Get(COLOR_KEY[hand])))
+  end
+  self:SwingLayout()
+end
+
+-- The bars split the panel's height between the lanes in use, top to bottom: main, off, ranged.
+function P:SwingLayout()
+  local root = self.swingFrame
+  if not root then return end
+  local lanes = self.swingLanes or {}
+  local n, h = #lanes, root:GetHeight() or 0
+  for _, b in pairs(root.bars) do
+    b.lane = nil
+    b.holder:Hide()
+  end
+  if n == 0 or h <= 0 then return end
+  local Theme = self.ctx:Theme()
+  local npath = Theme:Font("number")
+  local _, _, oflags = Theme:Font("overlay")
+  oflags = (oflags and oflags ~= "") and oflags or "OUTLINE"
+  local vr, vg, vb = Theme:Hud("value")
+  local laneH = math.max(2, (h - GAP * (n - 1)) / n)
+  local size = math.max(7, math.min(self.ctx:Get("fontSize"), math.floor(laneH + 4)))
+  for i, hand in ipairs(lanes) do
+    local b = root.bars[hand]
+    b.lane = i
+    local y = -(i - 1) * (laneH + GAP)
+    b.holder:ClearAllPoints()
+    b.holder:SetPoint("TOPLEFT", root, "TOPLEFT", 0, y)
+    b.holder:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, y)
+    b.holder:SetHeight(laneH)
+    Theme:SetFont(b.time, npath, size, oflags)
+    b.time:SetTextColor(vr, vg, vb)
+    b.time:ClearAllPoints()
+    b.time:SetPoint("RIGHT", b.holder, "RIGHT", -3, 0)
+    b.time:SetShown(self.swingOpts.time)
+    b.tenth = nil
+  end
+  if self.swingPreview then self:SwingFillPreview() else self:SwingWake() end
+end
+
+function P:SwingLanes()
+  local ctx = self.ctx
+  local auto = Swing.AutoHands(ctx:Get("swing"), self.class)
+  local opts = { main = auto.main and ctx:Get("swingMain"), off = auto.off and ctx:Get("swingOff"),
+    ranged = auto.ranged and ctx:Get("swingRanged") }
+  -- The mover shows every lane your gear allows, even one the game can't feed, so the layout can be set up.
+  self.swingLanes = self.swingOn and Swing.Lanes(opts, self.gear, not self.swingPreview and self.swingOff or nil) or {}
+  self:SwingLayout()
+end
+
+function P:SwingDraw()
+  local root = self.swingFrame
+  if not root or self.swingPreview then return end
+  local st, now = self.swingState, GetTime()
+  if Swing.Settle(st, now) then
+    self:SwingTrace("next:counted", "next-swing ability: no swing event came for it, counted as the swing")
+  end
+  local ready, showTime = self.swingOpts.ready, self.swingOpts.time
+  for _, hand in ipairs(self.swingLanes) do
+    local b = root.bars[hand]
+    local done, left = Swing.Show(st, hand, now, ready)
+    if done then
+      b.bar:SetValue(done)
+      if showTime then
+        local tenth = math.floor(left * 10 + 0.5)
+        if tenth ~= b.tenth then
+          b.tenth = tenth
+          b.time:SetText(left > 0 and Swing.TimeText(left) or "")
+        end
+      end
+      b.holder:Show()
+    else
+      b.holder:Hide()
+    end
+  end
+  if root.running and not Swing.Busy(st, now) then
+    root.running = nil
+    root:SetScript("OnUpdate", nil)
+  end
+end
+
+-- Draws now, and every frame while a swing is under way.
+function P:SwingWake()
+  local root = self.swingFrame
+  if not root or self.swingPreview then return end
+  self:SwingDraw()
+  if not root.running and Swing.Busy(self.swingState, GetTime()) then
+    root.running = true
+    root:SetScript("OnUpdate", root.onUpdate)
+  end
+end
+
+function P:SwingFillPreview()
+  local root = self.swingFrame
+  if not root then return end
+  for _, hand in ipairs(self.swingLanes) do
+    local b = root.bars[hand]
+    b.bar:SetValue(SAMPLE[hand][1])
+    b.time:SetText(Swing.TimeText(SAMPLE[hand][2]))
+    b.tenth = nil
+    b.holder:Show()
+  end
+end
+
+-- In the mover the bars show sample swings, so the panel can be placed with nothing to hit.
+function P:SwingPreview(on)
+  self.swingPreview = on and true or false
+  local root = self.swingFrame
+  if root then
+    root.running = nil
+    root:SetScript("OnUpdate", nil)
+  end
+  self:SwingLanes()
+end
+
+-- On and off ---------------------------------------------------------------------------------------------------
+function P:SwingOptsRead()
+  local ctx = self.ctx
+  self.swingOpts = { ready = ctx:Get("swingReady"), time = ctx:Get("swingTime"), parry = ctx:Get("parryHaste"),
+    next = ctx:Get("nextSwing") }
+end
+
+function P:SwingApply()
+  local ctx = self.ctx
+  local on = Swing.Enabled(ctx:Get("swing"), self.class, self.gear.ranged)
+  self.swingOn = on
+  if on then
+    self.swingMade = true
+    ctx:Panel(PANEL, {
+      title = "Swing timer", chrome = false, resizable = true,
+      minSize = { 60, 3 }, maxSize = { 600, 60 }, default = DEFAULT, visibility = ctx:Get("visibility"),
+      build = function(f) if not P.swingFrame then P:SwingBuild(f) end end,
+      onResize = function() P:SwingLayout() end,
+    })
+    ctx:SetPanelVisibility(PANEL, ctx:Get("visibility"))
+  end
+  if self.swingMade then ctx:SetPanelHidden(PANEL, not on) end
+  if on and self.swingEvent == false then
+    self:SwingMeleeOff("event", "this client gives addons no melee swing event (PLAYER_SWING); the melee swing bars stay off")
+  end
+  self:SwingLanes()
+  self:SwingTrace("apply", ("timer %s (%s, %s), bars: %s"):format(on and "on" or "off", ctx:Get("swing"),
+    tostring(self.class), #self.swingLanes > 0 and table.concat(self.swingLanes, ",") or "none"))
+end
+
+function P:SwingEnable(ctx)
+  self.swingState = Swing.New()
+  self.speeds = { hidden = {} }
+  self.gear = { dual = false, ranged = false }
+  self.swingOff = {}
+  self.swingPreview = false
+  -- Once a session: what was told and traced stays told across a disable and enable.
+  self.swingTold = self.swingTold or {}
+  self.swingTrace = self.swingTrace or { count = 0, perKey = {}, last = {} }
+  self.swingTypes, self.swingEnum = swingTypes()
+  local _, class = UnitClass("player")
+  self.class = plain(class)
+  self:SwingOptsRead()
+  self:SwingNames()
+
+  -- The probe: which sources this client has. The combat log is only looked up, never registered.
+  local probe = {}
+  local function note(ev, extra)
+    local v = eventValid(ev)
+    probe[#probe + 1] = ev .. "=" .. (v == nil and "unknown" or v and "yes" or "no") .. (extra or "")
+    return v
+  end
+  local swingValid = note("PLAYER_SWING")
+  note("COMBAT_LOG_EVENT_UNFILTERED", " (not used)")
+  local repeatValid = note("START_AUTOREPEAT_SPELL")
+  local attackValid = note("PLAYER_ENTER_COMBAT")
+  local rangedValid = note("UNIT_RANGEDDAMAGE")
+  local equipValid = note("PLAYER_EQUIPMENT_CHANGED")
+  self:SwingTrace("probe", "probe: " .. table.concat(probe, " ") .. " types=" .. self.swingEnum)
+
+  -- The melee bars need the swing event; registering also answers when the client couldn't say.
+  self.swingEvent = false
+  if swingValid ~= false then
+    self.swingEvent = ctx:RegisterEvent("PLAYER_SWING", function(_, duration, kind) P:OnPlayerSwing(duration, kind) end) and true or false
+  end
+  if attackValid ~= false then
+    ctx:RegisterEvent("PLAYER_ENTER_COMBAT", function() P:OnAutoAttack(true) end)
+    ctx:RegisterEvent("PLAYER_LEAVE_COMBAT", function() P:OnAutoAttack(false) end)
+  end
+  if repeatValid ~= false then
+    ctx:RegisterEvent("START_AUTOREPEAT_SPELL", function() P:OnAutoRepeat(true) end)
+    ctx:RegisterEvent("STOP_AUTOREPEAT_SPELL", function() P:OnAutoRepeat(false) end)
+  end
+  ctx:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", function(_, _, _, spellId) P:OnSwingCast(spellId) end)
+  ctx:RegisterUnitEvent("UNIT_COMBAT", "player", function(_, _, action) P:OnSwingCombat(action) end)
+  ctx:RegisterUnitEvent("UNIT_ATTACK_SPEED", "player", function() P:SwingSpeedChanged() end)
+  if rangedValid ~= false then
+    ctx:RegisterUnitEvent("UNIT_RANGEDDAMAGE", "player", function() P:SwingSpeedChanged() end)
+  end
+  ctx:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player", function() P:SwingSpeedChanged() end)
+  if equipValid ~= false then
+    ctx:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function() P:SwingSpeedChanged() end, { coalesce = 0.2 })
+  end
+  ctx:RegisterEvent("SPELLS_CHANGED", function() P:SwingNames() end, { coalesce = 0.5 })
+  ctx:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+    local st = P.swingState
+    P.swingState = Swing.New()
+    P.swingState.melee, P.swingState.autoRepeat = st.melee, st.autoRepeat
+    P:SwingSpeedChanged()
+  end)
+  ctx:Listen("KS_MOVER_MODE", function(_, on) P:SwingPreview(on) end)
+  ctx:Themed(nil, function() P:SwingLook() end)
+
+  -- Auto attack may already be on (a reload mid-fight).
+  if IsCurrentSpell then
+    local ok, on = pcall(IsCurrentSpell, ATTACK_SPELL)
+    if ok and not isSecret(on) and on then self.swingState.melee = true self.attackSince = GetTime() end
+  end
+  self:SwingReadSpeeds()
+  self:SwingApply()
+end
+
+function P:SwingDisable()
+  local root = self.swingFrame
+  if root then
+    root.running = nil
+    root:SetScript("OnUpdate", nil)
+    for _, b in pairs(root.bars) do b.holder:Hide() end
+  end
+  self.swingOn = false
+end
+
+local LOOK_KEYS = { mainColor = true, offColor = true, rangedColor = true, fontSize = true }
+local LANE_KEYS = { swing = true, swingMain = true, swingOff = true, swingRanged = true }
+local OPT_KEYS = { swingReady = true, swingTime = true, parryHaste = true, nextSwing = true }
+
+-- Returns true when the key belonged to the swing timer.
+function P:SwingSettingChanged(ctx, key)
+  if LOOK_KEYS[key] then
+    self:SwingLook()
+  elseif LANE_KEYS[key] then
+    self:SwingApply()
+  elseif OPT_KEYS[key] then
+    self:SwingOptsRead()
+    self:SwingLayout()
+  elseif key == "visibility" then
+    if self.swingMade then ctx:SetPanelVisibility(PANEL, ctx:Get("visibility")) end
+  else
+    return false
+  end
+  return true
+end
