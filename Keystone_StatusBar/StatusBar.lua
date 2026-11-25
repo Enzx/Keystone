@@ -44,12 +44,17 @@ local BY_ID, KNOWN = {}, {}
 for _, item in ipairs(ITEMS) do BY_ID[item.id] = item KNOWN[#KNOWN + 1] = item.id end
 local DEFAULT_ORDER = "hearth, zone, coords | gold, bags, durability, ammo, honor, favor, xpRate, xpTime, latency, fps, volume, time"
 
-local function itemToggles()
-  local list = {}
-  for _, item in ipairs(ITEMS) do
-    list[#list + 1] = { key = "show_" .. item.id, type = "toggle", label = item.label, default = item.on }
-  end
-  return list
+local function itemOn(item) return item.on end
+
+-- Options that hang on another option besides the one in their requires.
+local function needsStatusColors(ctx)
+  return ctx ~= nil and not ctx:Get("statusColors"), "turn on Status colors first"
+end
+
+-- Between the groups at full width the XP bar takes the space left over, so its width setting has no say.
+local function fillsBetween(ctx)
+  return ctx ~= nil and ctx:Get("xpPlace") == "fill" and ctx:Get("fullWidth"),
+    "used at the start or end, or when the bar isn't full width"
 end
 
 -- Sections follow the design language: Look, Content, the XP bar, Clicks, Visibility.
@@ -57,7 +62,8 @@ P.options = {
   K.Options.Header("Look"),
   { key = "fullWidth", type = "toggle", label = "Full width", default = true, hint = "along the top or bottom edge of the screen" },
   { key = "edge", type = "select", label = "Screen edge", default = "TOP",
-    values = { { value = "TOP", text = "Top" }, { value = "BOTTOM", text = "Bottom" } }, hint = "full width; or drag it in /ks move" },
+    values = { { value = "TOP", text = "Top" }, { value = "BOTTOM", text = "Bottom" } }, hint = "or drag it in /ks move",
+    requires = "fullWidth" },
   { key = "height", type = "range", label = "Height", min = 16, max = 40, step = 1, default = 22 },
   K.Options.FontSize(),
   { key = "icons", type = "toggle", label = "Icons", default = true },
@@ -69,29 +75,33 @@ P.options = {
   { key = "order", type = "text", label = "Order", default = DEFAULT_ORDER, width = 460,
     validate = function(v) return Pack.ValidOrder(v, KNOWN) end,
     hint = "items before | sit on the left, after it on the right" },
-  { type = "group", label = "Shows", children = itemToggles() },
+  { type = "group", label = "Shows", children = K.Options.ItemToggles(ITEMS, "show_", itemOn) },
   { key = "clock", type = "select", label = "Clock", default = "local",
-    values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } } },
-  { key = "clock24", type = "toggle", label = "24-hour clock", default = true },
+    values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } }, requires = "show_time" },
+  { key = "clock24", type = "toggle", label = "24-hour clock", default = true, requires = "show_time" },
   { key = "goldScope", type = "select", label = "Gold counts", default = "all",
-    values = { { value = "all", text = "All characters" }, { value = "faction", text = "This faction" }, { value = "self", text = "This character" } } },
+    values = { { value = "all", text = "All characters" }, { value = "faction", text = "This faction" }, { value = "self", text = "This character" } },
+    requires = "show_gold" },
   { key = "bagsFormat", type = "select", label = "Bag slots", default = "free",
-    values = { { value = "free", text = "Free" }, { value = "both", text = "Free / total" } } },
-  { key = "ammoWarn", type = "range", label = "Ammo warning below", min = 0, max = 2000, step = 50, default = 200 },
+    values = { { value = "free", text = "Free" }, { value = "both", text = "Free / total" } }, requires = "show_bags" },
+  { key = "ammoWarn", type = "range", label = "Ammo warning below", min = 0, max = 2000, step = 50, default = 200,
+    requires = "show_ammo", disabled = needsStatusColors },
 
   K.Options.Header("XP bar"),
   { key = "showXP", type = "toggle", label = "Show the XP bar here", default = true, hint = "when the XP Bar plugin is on" },
   { key = "xpPlace", type = "select", label = "Place", default = "fill",
-    values = { { value = "fill", text = "Between the groups" }, { value = "start", text = "At the start" }, { value = "end", text = "At the end" } } },
+    values = { { value = "fill", text = "Between the groups" }, { value = "start", text = "At the start" }, { value = "end", text = "At the end" } },
+    requires = "showXP" },
   { key = "xpWidth", type = "range", label = "Width", min = 120, max = 900, step = 10, default = 360,
-    hint = "at the start or end, or when the bar isn't full width" },
+    requires = "showXP", disabled = fillsBetween },
 
   K.Options.Header("Clicks"),
-  { key = "clickMap", type = "toggle", label = "Coordinates open the world map", default = true },
-  { key = "clickClock", type = "toggle", label = "Time opens the stopwatch", default = true, hint = "shift-click: calendar" },
-  { key = "clickHearth", type = "toggle", label = "Hearthstone: click to use", default = true },
-  { key = "clickReload", type = "toggle", label = "Frame rate: click to reload the UI", default = false },
-  { key = "clickMute", type = "toggle", label = "Volume: click mutes, wheel changes", default = true },
+  { key = "clickMap", type = "toggle", label = "Coordinates open the world map", default = true, requires = "show_coords" },
+  { key = "clickClock", type = "toggle", label = "Time opens the stopwatch", default = true, hint = "shift-click: calendar",
+    requires = "show_time" },
+  { key = "clickHearth", type = "toggle", label = "Hearthstone: click to use", default = true, requires = "show_hearth" },
+  { key = "clickReload", type = "toggle", label = "Frame rate: click to reload the UI", default = false, requires = "show_fps" },
+  { key = "clickMute", type = "toggle", label = "Volume: click mutes, wheel changes", default = true, requires = "show_volume" },
 
   K.Options.Header("Visibility"),
   K.Options.Tooltip(),
@@ -102,13 +112,9 @@ P.options = {
 
 -- Reading the client ------------------------------------------------------------------------------------------
 -- Some values come back "secret" on this client and raise on the first comparison: every number is
--- checked before use, and every call is protected.
-local function comparable(v) return v == v end
-
+-- checked before use (K.IsSecret), and every call is protected.
 local function num(v)
-  if type(v) ~= "number" then return nil end
-  local ok = pcall(comparable, v)
-  if not ok then return nil end
+  if type(v) ~= "number" or K.IsSecret(v) then return nil end
   return v
 end
 
@@ -120,13 +126,11 @@ local function call(fn, ...)
 end
 
 local function str(v)
-  if type(v) ~= "string" then return nil end
-  local ok = pcall(comparable, v)
-  if not ok then return nil end
+  if type(v) ~= "string" or K.IsSecret(v) then return nil end
   return v ~= "" and v or nil
 end
 
-local function color(hex, text) return "|cff" .. hex .. text .. "|r" end
+local color = F.Color
 
 function P:Status(tier, text)
   if not self.ctx:Get("statusColors") or not tier then return text end
@@ -155,11 +159,10 @@ end
 
 -- Gold across characters --------------------------------------------------------------------------------
 function P:Me()
-  local Storage = K:Internals().Storage
   local name, surname = call(UnitNameUnmodified or UnitName, "player")
   local _, class = call(UnitClass, "player")
   return {
-    key = Storage.charKey, name = (str(surname) and (name .. " " .. surname)) or str(name) or "?",
+    key = K:CharKey(), name = (str(surname) and (name .. " " .. surname)) or str(name) or "?",
     class = str(class), faction = str((call(UnitFactionGroup, "player"))),
   }
 end
@@ -607,6 +610,8 @@ function P:Build(f, ctx)
   f:HookScript("OnSizeChanged", function(frame, w)
     if P.ctx:Get("fullWidth") and w ~= lastW then lastW = w P:Relayout() end
   end)
+  -- The tick skips the cells while the bar is hidden: catch up as soon as it shows.
+  f:HookScript("OnShow", function() P:UpdateCells() P:PlaceSecure() end)
 end
 
 function P:Cell(f, item, W)
@@ -636,12 +641,7 @@ function P:Cell(f, item, W)
   return cell
 end
 
-function P:OpenSettings()
-  local M = K:Internals().Manager
-  M.selected = "status.bar"
-  M:Create()
-  if not M.frame:IsShown() then M:Toggle("plugins") else M:ShowTab("plugins") end
-end
+function P:OpenSettings() self.ctx:OpenSettings() end
 
 function P:Click(cell, button)
   if button == "RightButton" then return self:OpenSettings() end
@@ -724,7 +724,7 @@ function P:UpdateCells(force)
       cell.icon:SetSize(iconSize, iconSize)
       if self:Measure(cell, iconSize) then changed = true end
     end
-    cell:SetShown(shown)
+    cell:SetShown(shown and not cell.dropped)
   end
   if changed then self:Relayout() end
 end
@@ -772,16 +772,23 @@ function P:Relayout()
   local function placeCells(cells, slots)
     for i, cell in ipairs(cells) do
       local slot = slots[i]
-      cell:ClearAllPoints()
-      cell:SetPoint("TOPLEFT", f, "TOPLEFT", slot.x, 0)
-      cell:SetSize(slot.w, height)
-      cell.icon:ClearAllPoints()
-      cell.icon:SetPoint("LEFT", cell, "LEFT", 0, 0)
-      cell.label:ClearAllPoints()
-      cell.label:SetPoint("LEFT", cell, "LEFT", cell.icon:IsShown() and (iconSize + 4) or 0, 0)
-      cell.text:ClearAllPoints()
-      if cell.label:IsShown() then cell.text:SetPoint("LEFT", cell.label, "RIGHT", 4, 0)
-      else cell.text:SetPoint("LEFT", cell, "LEFT", cell.icon:IsShown() and (iconSize + 4) or 0, 0) end
+      -- No slot: the row is too narrow for this cell (Pack.Layout left it out).
+      cell.dropped = slot == nil
+      if not slot then
+        cell:Hide()
+      else
+        cell:Show()
+        cell:ClearAllPoints()
+        cell:SetPoint("TOPLEFT", f, "TOPLEFT", slot.x, 0)
+        cell:SetSize(slot.w, height)
+        cell.icon:ClearAllPoints()
+        cell.icon:SetPoint("LEFT", cell, "LEFT", 0, 0)
+        cell.label:ClearAllPoints()
+        cell.label:SetPoint("LEFT", cell, "LEFT", cell.icon:IsShown() and (iconSize + 4) or 0, 0)
+        cell.text:ClearAllPoints()
+        if cell.label:IsShown() then cell.text:SetPoint("LEFT", cell.label, "RIGHT", 4, 0)
+        else cell.text:SetPoint("LEFT", cell, "LEFT", cell.icon:IsShown() and (iconSize + 4) or 0, 0) end
+      end
     end
   end
   placeCells(leftCells, out.left)
@@ -851,14 +858,17 @@ function P:Overlay(id)
   if b then return b end
   if InCombatLockdown() then return nil end
   b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
-  b:RegisterForClicks("LeftButtonUp")
+  -- The overlay covers the cell, so it takes the right button too: no type2 attribute is set, so the secure
+  -- handler does nothing for it, and the hook opens the settings as the cell would.
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:SetAttribute("useOnKeyDown", false)
   if id == "hearth" then
     b:SetAttribute("type1", "item")
     b:SetAttribute("item1", "item:" .. HEARTHSTONE)
   end
   b:HookScript("OnEnter", function() local cell = P.cells and P.cells[id] if cell then P:ShowTip(cell) end end)
-  b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  b:HookScript("OnLeave", function() local cell = P.cells and P.cells[id] if cell then P.ctx:HideTooltip(cell) end end)
+  b:HookScript("OnClick", function(_, button) if button == "RightButton" then P:OpenSettings() end end)
   b:Hide()
   self.overlays[id] = b
   return b
@@ -877,7 +887,7 @@ end
 function P:PlaceSecure()
   if not self.overlays or InCombatLockdown() then return end
   local ctx = self.ctx
-  local active = ctx.active and not K:Internals().Layout.moving
+  local active = ctx.active and not ctx:InMoverMode()
   local targets = active and self:SecureTargets() or {}
   self.secureTargets = targets
   local wanted = {
@@ -914,10 +924,6 @@ function P:HideSecure()
 end
 
 -- Visibility ------------------------------------------------------------------------------------------------
-function P:ApplyVisibility(ctx)
-  ctx:SetPanelVisibility("status.bar", ctx:Get("visibility"), { idleAlpha = ctx:Get("idleAlpha"), delay = 4 })
-end
-
 function P:ApplySpan(ctx)
   ctx:SetPanelSpan("status.bar", ctx:Get("fullWidth") and ctx:Get("edge") or nil)
   self:ApplyEdges()
@@ -943,11 +949,13 @@ function P:OnEnable(ctx)
   })
   ctx:Themed(nil, function() P:ApplyLook() end)
   self:ApplySpan(ctx)
-  self:ApplyVisibility(ctx)
+  ctx:ApplyPanelVisibility("status.bar")
 
   local function cells() P:UpdateCells() end
   ctx:Ticker(TICK, function()
-    P:UpdateCells()
+    -- Hidden: nothing to read (the bar's OnShow refreshes at once). PlaceSecure still runs: it puts the
+    -- overlays away when the bar has been hidden.
+    if P.frame and P.frame:IsVisible() then P:UpdateCells() end
     P:SyncXP()
     P:PlaceSecure()
   end)
@@ -972,6 +980,11 @@ function P:OnEnable(ctx)
     ctx:RegisterEvent(ev, cells, { coalesce = 0.2 }) -- an event this client lacks is skipped (and logged)
   end
   ctx:RegisterEvent("PLAYER_REGEN_ENABLED", function() P:PlaceSecure() end)
+  -- The overlays can't be hidden in combat, and the lockdown starts only after this event: when the rules
+  -- may hide the bar in combat, put them away now. PLAYER_REGEN_ENABLED places them again.
+  ctx:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+    if not InCombatLockdown() and Pack.HidesInCombat(ctx:Get("visibility")) then P:HideSecure() end
+  end)
   ctx:Listen("KS_NODE_STATE", function(_, id)
     if id == "xp.bar" then
       if P.xpEmbedded and not K:IsActive("xp.bar") then P.xpEmbedded = nil end
@@ -1002,7 +1015,7 @@ function P:OnSettingChanged(ctx, key)
   if key == "fullWidth" or key == "edge" then
     self:ApplySpan(ctx)
   elseif key == "visibility" or key == "idleAlpha" then
-    self:ApplyVisibility(ctx)
+    ctx:ApplyPanelVisibility("status.bar")
   elseif key == "showXP" then
     self:SyncXP()
   elseif key:find("^show_") or LOOK_KEYS[key] then

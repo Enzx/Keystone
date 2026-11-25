@@ -13,9 +13,10 @@ local function groupWidth(widths, gap)
   return w
 end
 
--- Places a group from x; returns the x of each cell.
-local function place(widths, x, gap, out)
-  for _, cw in ipairs(widths) do
+-- Places the first n cells of a group from x; returns the x of each cell.
+local function place(widths, x, gap, out, n)
+  for i = 1, n or #widths do
+    local cw = widths[i]
     out[#out + 1] = { x = x, w = cw }
     x = x + cw + gap
   end
@@ -27,7 +28,9 @@ end
 -- opts.width: the bar's width (full width), or nil to size the bar to its content.
 -- opts.xp: nil, or { place = "fill" | "start" | "end", width = n } for the embedded XP bar. "fill" takes the
 --   space between the groups (at full width; otherwise opts.xp.width, between the groups).
--- Returns { width, left = { {x, w} }, right = { {x, w} }, xp = {x, w} or nil }.
+-- Returns { width, left = { {x, w} }, right = { {x, w} }, xp = {x, w} or nil }. At full width, when the groups
+-- don't fit side by side, cells are left out from the end of the order (the right group's last first, then the
+-- left group's) until they do: a group's list then holds fewer slots than it has cells, and the rest get none.
 function Pack.Layout(opts)
   local gap, pad = opts.gap or 8, opts.pad or 6
   local left, right = opts.left or {}, opts.right or {}
@@ -64,8 +67,18 @@ function Pack.Layout(opts)
     out.xp = { x = width - pad - xp.width, w = xp.width }
     to = width - pad - xp.width - gap
   end
-  place(left, from, gap, out.left)
-  place(right, to - rw, gap, out.right)
+  local nl, nr = #left, #right
+  while nl + nr > 0 and lw + rw + ((nl > 0 and nr > 0) and gap or 0) > to - from do
+    if nr > 0 then
+      rw = rw - right[nr] - (nr > 1 and gap or 0)
+      nr = nr - 1
+    else
+      lw = lw - left[nl] - (nl > 1 and gap or 0)
+      nl = nl - 1
+    end
+  end
+  place(left, from, gap, out.left, nl)
+  place(right, to - rw, gap, out.right, nr)
   if xp and xp.place ~= "start" and xp.place ~= "end" then
     local x1 = from + lw + (lw > 0 and gap or 0)
     local x2 = to - rw - (rw > 0 and gap or 0)
@@ -106,6 +119,24 @@ function Pack.ValidOrder(text, known)
   local ok, err = Pack.ParseOrder(text, known)
   if not ok then return false, err end
   return true
+end
+
+-- True when the visibility rules (Layout's "[cond, ...] action; ..." syntax) may hide the bar in combat: a
+-- "hide" clause that can apply in combat comes before any clause that is sure to apply there.
+function Pack.HidesInCombat(rules)
+  for clause in tostring(rules or ""):gmatch("[^;]+") do
+    local conds, action = clause:match("^%s*%[(.-)%]%s*(%a+)%s*$")
+    if not conds then conds, action = "", clause:match("^%s*(%a+)%s*$") end
+    action = action and action:lower()
+    local possible, sure = true, true
+    for c in conds:lower():gmatch("[^,%s]+") do
+      if c == "nocombat" then possible = false end
+      if c ~= "combat" then sure = false end
+    end
+    if possible and action == "hide" then return true end
+    if possible and sure and action then return false end
+  end
+  return false
 end
 
 -- Latency color tier: "good" below 100 ms, "fair" below 250, else "poor".
