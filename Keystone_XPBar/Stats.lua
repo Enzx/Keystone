@@ -42,9 +42,20 @@ function Stats.Tick(session, clock, now, busy)
 end
 
 -- XP gained between two readings { xp, max, level }; a level-up counts the rest of the old level.
+-- At a level-up PLAYER_XP_UPDATE can arrive while UnitLevel still gives the old level: XP falls at the same
+-- level. That is the level-up, counted then; the reading is marked `rolled` (carried on until the level
+-- catches up), so the reading with the new level doesn't count the level a second time.
 function Stats.Gain(before, after)
   if not before then return 0 end
-  if after.level > before.level then return (before.max - before.xp) + after.xp end
+  if after.level > before.level then
+    if before.rolled then return after.xp - before.xp end
+    return (before.max - before.xp) + after.xp
+  end
+  if after.xp < before.xp then
+    after.rolled = true
+    return (before.max - before.xp) + after.xp
+  end
+  after.rolled = before.rolled
   return after.xp - before.xp
 end
 
