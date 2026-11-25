@@ -1,0 +1,138 @@
+-- Keystone unit frames: frame styles. Every frame can have its own choice for most settings, and every kind of
+-- frame (big, party, small) its own sizes (Model.Resolve, UNITFRAMES §7). They are ordinary Keystone settings,
+-- so import/export, checks and reset work as for every other setting, but they are hidden from the settings page:
+-- the frame's settings panel in the mover shows them (FrameSettings.lua).
+--
+-- Keys: "player.look" (a frame's own choice; the party's members, pets and targets share "party.*"),
+-- "all-big.width" (a kind's size, what "All frames" changes). Unset, each shows (and takes) the value it would
+-- have from the setting for all frames.
+local _, U = ...
+local Model, P = U.Model, U.Plugin
+local K = LibStub("Keystone-1.0")
+
+-- Settings a frame can have its own choice for (sizes come from Model.SIZE_OPTS).
+P.OWN_KEYS = {
+  "look", "portrait", "portraitSide", "sideColumn", "level", "percent", "healthText", "healthTemplate", "powerText", "bgAlpha",
+  "tileBand", "tileEdge", "classIcon", "posClass", "factionIcon", "posFaction", "combatIcon", "posState",
+  "leaderIcon", "posLeader", "raidIcon", "posRaid", "comboPoints", "posCombo", "castPos", "castIcon", "castTime",
+  "textStyle", "roleIcon", "posRole", "nameFormat", "castColor", "channelColor", "lockedColor",
+  "healthColor", "healthCustom", "lowHealth", "lowHealthAt", "lowHealthColor",
+  "powerColor", "powerCustom", "lowPower", "lowPowerAt", "lowPowerColor",
+}
+
+local function findOption(key)
+  local found
+  local function walk(list)
+    for _, o in ipairs(list) do
+      if o.type == "group" then walk(o.children) elseif o.key == key then found = o end
+    end
+  end
+  walk(P.options)
+  return found
+end
+
+local function raw(key)
+  local store = K:Internals().Storage:SettingsStore("unit.frames", "profile")
+  return store[key]
+end
+
+local function allFrames(key)
+  return P.ctx and P.ctx:Get(key)
+end
+
+-- A size for a kind when "All frames" hasn't changed it: the kind's default.
+local function sizeOption(key, so, inherit, label)
+  return { key = key, type = "range", label = so.label, min = so.min, max = so.max, step = so.step, hint = so.hint,
+    hidden = true, inherit = inherit, inheritLabel = label }
+end
+
+-- The hidden options, made once when the file loads (before the plugin's settings are first read).
+local generated = {}
+for _, kind in ipairs({ "big", "party", "small" }) do
+  for _, so in ipairs(Model.SIZE_OPTS) do
+    local k = so.key
+    generated[#generated + 1] = sizeOption(Model.KindKey(kind, k), so, function() return Model.STYLE[kind][k] end, "default")
+  end
+end
+for _, scope in ipairs(Model.SCOPES) do
+  local def = Model.BY_ID[scope] or Model.PARTY_BY_ID.party1
+  for _, key in ipairs(P.OWN_KEYS) do
+    local base = findOption(key)
+    if base then
+      local o = {}
+      for k, v in pairs(base) do o[k] = v end
+      o.key, o.default, o.theme, o.hidden = Model.OwnKey(scope, key), nil, nil, true
+      o.inherit = function() return allFrames(key) end
+      o.inheritLabel = "same as all frames"
+      generated[#generated + 1] = o
+    end
+  end
+  if scope ~= "party" then
+    local kind = Model.KindOf(def)
+    for _, so in ipairs(Model.SIZE_OPTS) do
+      local k = so.key
+      generated[#generated + 1] = sizeOption(Model.OwnKey(scope, k), so, function()
+        local v = raw(Model.KindKey(kind, k))
+        if v == nil then v = Model.STYLE[kind][k] end
+        return v
+      end, "same as all frames")
+    end
+  end
+end
+for _, o in ipairs(generated) do P.options[#P.options + 1] = o end
+
+-- A frame's setting: its own choice, its kind's size, or the setting for all frames (Model.Resolve). While a look
+-- is previewed in the frame settings panel, that look.
+function P:Opt(def, key)
+  def = def.def or def
+  local pv = key == "look" and self.lookPreview
+  if pv and (not pv.scope or pv.scope == Model.ScopeOf(def)) then return pv.look end
+  return Model.Resolve(def, key, raw, allFrames)
+end
+
+-- The frame's text style for Theme:SetFont: its own (or the unit frames' setting), nil for Keystone's.
+function P:TextStyleOf(def)
+  local style = self:Opt(def, "textStyle")
+  if style == "keystone" then return nil end
+  return style
+end
+
+-- The frame's sizes in one table (Model.TilesGeometry's s).
+function P:Sizes(def)
+  local s = {}
+  for _, so in ipairs(Model.SIZE_OPTS) do s[so.key] = self:Opt(def, so.key) end
+  return s
+end
+
+-- Which side the portrait (and the level tile) sits on: the frame's own default (the target's on the right) or
+-- the one chosen.
+function P:Side(def)
+  local side = self:Opt(def, "portraitSide")
+  if side == "left" then return "LEFT" elseif side == "right" then return "RIGHT" end
+  return def.portrait or "LEFT"
+end
+
+-- A frame's own choices: keys set for its scope (for the panel's "N own" and "Reset this frame").
+function P:OwnCount(scope)
+  local store = K:Internals().Storage:SettingsStore("unit.frames", "profile")
+  local n, prefix = 0, scope .. "."
+  for k in pairs(store) do
+    if k:sub(1, #prefix) == prefix then n = n + 1 end
+  end
+  return n
+end
+
+function P:ResetOwn(scope)
+  local store = K:Internals().Storage:SettingsStore("unit.frames", "profile")
+  local prefix, keys = scope .. ".", {}
+  for k in pairs(store) do
+    if k:sub(1, #prefix) == prefix then keys[#keys + 1] = k end
+  end
+  for _, k in ipairs(keys) do self.ctx:Set(k, nil) end
+  return #keys
+end
+
+-- The setting key behind a frame's own or kind setting ("player.look" -> "look"; "all-big.width" -> "width").
+function P.BaseKey(key)
+  return key:match("^[%w%-]+%.(.+)$") or key
+end

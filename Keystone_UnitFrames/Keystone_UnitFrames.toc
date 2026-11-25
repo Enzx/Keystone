@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: Keystone - Unit Frames
+## Notes: Player, target, target of target, focus, focus target, pet and party frames: class and reaction colors, tapped mobs, cast bars, buffs and debuffs, party debuffs you can dispel, combo points, pet happiness, a test party, placed in Keystone's mover.
+## Version: 0.4.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: unit.frames
+## X-Keystone-Version: 0.4.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Provides: unit.frames@1
+## X-Keystone-Category: Combat
+
+Model.lua
+Auras.xml
+UnitFrames.lua
+Auras.lua
+Style.lua
+Tiles.lua
+FrameSettings.lua
