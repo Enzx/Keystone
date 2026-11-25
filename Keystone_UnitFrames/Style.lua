@@ -10,15 +10,8 @@ local _, U = ...
 local Model, P = U.Model, U.Plugin
 local K = LibStub("Keystone-1.0")
 
--- Settings a frame can have its own choice for (sizes come from Model.SIZE_OPTS).
-P.OWN_KEYS = {
-  "look", "portrait", "portraitSide", "sideColumn", "level", "percent", "healthText", "healthTemplate", "powerText", "bgAlpha",
-  "tileBand", "tileEdge", "classIcon", "posClass", "factionIcon", "posFaction", "combatIcon", "posState",
-  "leaderIcon", "posLeader", "raidIcon", "posRaid", "comboPoints", "posCombo", "castPos", "castIcon", "castTime",
-  "textStyle", "roleIcon", "posRole", "nameFormat", "castColor", "channelColor", "lockedColor",
-  "healthColor", "healthCustom", "lowHealth", "lowHealthAt", "lowHealthColor",
-  "powerColor", "powerCustom", "lowPower", "lowPowerAt", "lowPowerColor",
-}
+-- Settings a frame can have its own choice for: the options marked own (sizes come from Model.SIZE_OPTS).
+P.OWN_KEYS = Model.OptionFacts({ P.options }).own
 
 local function findOption(key)
   local found
@@ -32,8 +25,7 @@ local function findOption(key)
 end
 
 local function raw(key)
-  local store = K:Internals().Storage:SettingsStore("unit.frames", "profile")
-  return store[key]
+  return P.ctx and P.ctx:GetStored(key)
 end
 
 local function allFrames(key)
@@ -44,6 +36,27 @@ end
 local function sizeOption(key, so, inherit, label)
   return { key = key, type = "range", label = so.label, min = so.min, max = so.max, step = so.step, hint = so.hint,
     hidden = true, inherit = inherit, inheritLabel = label }
+end
+
+local OWN = {}
+for _, k in ipairs(P.OWN_KEYS) do OWN[k] = true end
+
+-- A frame's copy depends on the same frame's settings. A requires on an own setting points at the frame's copy of
+-- it, which takes the value for all frames while unset, so the answer is right under "All frames" and "This frame"
+-- alike; a requires on any other setting stays. disabled() gets the frame and a reader of its settings (see
+-- reader in UnitFrames.lua).
+local function scopedRequires(req, scope)
+  local key = type(req) == "table" and req.key or req
+  if not OWN[key] then return req end
+  if type(req) ~= "table" then return Model.OwnKey(scope, req) end
+  local copy = {}
+  for k, v in pairs(req) do copy[k] = v end
+  copy.key = Model.OwnKey(scope, key)
+  return copy
+end
+
+local function scopedDisabled(disabled, def)
+  return function(ctx) return disabled(ctx, function(key) return P:Opt(def, key) end, def) end
 end
 
 -- The hidden options, made once when the file loads (before the plugin's settings are first read).
@@ -64,6 +77,8 @@ for _, scope in ipairs(Model.SCOPES) do
       o.key, o.default, o.theme, o.hidden = Model.OwnKey(scope, key), nil, nil, true
       o.inherit = function() return allFrames(key) end
       o.inheritLabel = "same as all frames"
+      if base.requires ~= nil then o.requires = scopedRequires(base.requires, scope) end
+      if base.disabled then o.disabled = scopedDisabled(base.disabled, def) end
       generated[#generated + 1] = o
     end
   end
@@ -86,7 +101,11 @@ for _, o in ipairs(generated) do P.options[#P.options + 1] = o end
 function P:Opt(def, key)
   def = def.def or def
   local pv = key == "look" and self.lookPreview
-  if pv and (not pv.scope or pv.scope == Model.ScopeOf(def)) then return pv.look end
+  if pv then
+    -- "All frames" reaches only the frames without a look of their own.
+    local scope = Model.ScopeOf(def)
+    if pv.scope == scope or (not pv.scope and raw(Model.OwnKey(scope, "look")) == nil) then return pv.look end
+  end
   return Model.Resolve(def, key, raw, allFrames)
 end
 
@@ -114,20 +133,14 @@ end
 
 -- A frame's own choices: keys set for its scope (for the panel's "N own" and "Reset this frame").
 function P:OwnCount(scope)
-  local store = K:Internals().Storage:SettingsStore("unit.frames", "profile")
-  local n, prefix = 0, scope .. "."
-  for k in pairs(store) do
-    if k:sub(1, #prefix) == prefix then n = n + 1 end
-  end
+  local n = 0
+  for _ in pairs(self.ctx:CopyStored(scope .. ".")) do n = n + 1 end
   return n
 end
 
 function P:ResetOwn(scope)
-  local store = K:Internals().Storage:SettingsStore("unit.frames", "profile")
-  local prefix, keys = scope .. ".", {}
-  for k in pairs(store) do
-    if k:sub(1, #prefix) == prefix then keys[#keys + 1] = k end
-  end
+  local keys = {}
+  for k in pairs(self.ctx:CopyStored(scope .. ".")) do keys[#keys + 1] = k end
   for _, k in ipairs(keys) do self.ctx:Set(k, nil) end
   return #keys
 end

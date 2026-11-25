@@ -12,8 +12,18 @@
 
 Model.lua
 Auras.xml
+Options.lua
+Colors.lua
+Frames.lua
+Updates.lua
+Range.lua
+Indicators.lua
+Tiles.lua
+Cast.lua
+Blizzard.lua
+Preview.lua
+Party.lua
 UnitFrames.lua
 Auras.lua
 Style.lua
-Tiles.lua
 FrameSettings.lua

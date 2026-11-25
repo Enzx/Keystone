@@ -373,19 +373,11 @@ function Model.Geometry(w, h, opts)
 end
 
 -- Looks ------------------------------------------------------------------------------------------------------
--- The same named looks as every Keystone element (DESIGN-LANGUAGE §8, UNITFRAMES §3.5).
-Model.LOOKS = {
-  { value = "tiles", text = "Tiles" },
-  { value = "theme", text = "Match theme" },
-  { value = "blizzard", text = "Blizzard" },
-  { value = "bronze", text = "Bronze" },
-  { value = "minimal", text = "Minimal" },
-}
-local LOOK_OK = {}
-for _, l in ipairs(Model.LOOKS) do LOOK_OK[l.value] = true end
+-- The same named looks as every Keystone element (DESIGN-LANGUAGE §8, UNITFRAMES §3.5), each one entry of
+-- Model.LOOK (below, after the data its entries use).
 
 -- An unknown or missing look is Tiles, the default.
-function Model.LookKey(look) return LOOK_OK[look] and look or "tiles" end
+function Model.LookKey(look) return Model.LOOK[look] and look or "tiles" end
 
 -- Bronze: the WoW: Forever action-bar style, drawn from color textures (no art to go missing). Edge rings from the
 -- outside in: a black line, two pixels of bronze, a one pixel bevel (light top and left, dark bottom and right),
@@ -428,6 +420,101 @@ Model.BOSS_ART = {
 Model.BAR_ART = { ends = 3, rail = 0.2 }
 local ART_MIN_MIDDLE = 8
 
+-- The game's gold for unit names (the Blizzard look's names and combo pips).
+Model.BLIZZARD_GOLD = { 1, 0.82, 0 }
+
+-- Every look is one entry of Model.LOOK, and nothing outside these entries asks for a look by its name: the code
+-- reads the frame's entry (Model.Look) for a value, or calls its step. A look leaves out what it does as most
+-- looks do (LOOK_BASE). Data, here:
+--   value, text         the setting's value and the gallery's name
+--   pieces              what it draws on a frame (Model.LookPieces): a table of pieces, or function(p, o) when they
+--                       depend on the frame and the client's art
+--   geometry(w, h, side, o)  the inside of a frame without the game's art (Model.LookGeometry)
+--   gameFont            names and the level in the game's font, not the theme's overlay face
+--   nameColor           { r, g, b } for names (nil: the theme's value color)
+--   levelAtNameSize     the level as big as the name (else one size smaller)
+--   pipsOverFrame       combo pips centered over the frame (else over the bars, clear of a portrait ring)
+--   pips                { empty = rgb, full = rgb } for combo pips (nil: the theme's surface and warning)
+--   castWithoutArt      the cast bar wears the status bar art; without it on the client, this look's cast bar
+--   castBarArt          the bar kit draws the game's bar art: true, false or "theme" (as the theme says)
+--   castFrame           { background, border, alpha } of the cast bar's frame (W.Backdrop)
+--   castInset           how far the fill and the icon sit inside the cast bar's frame (nil: the fill where the bar
+--                       kit puts it, the icon at 0)
+--   castOnName          the cast bar may take the name's place (else "on the name" puts it below the frame)
+--   castPad             extra cast bar height for the look's border around it
+--   auraEdge            { r, g, b, a }: the edge around aura icons
+-- Steps, added by the drawing files (UnitFrames.lua, Tiles.lua); self is the plugin:
+--   layout(self, b, p)                   places the frame's bars, texts and icons
+--   drawCast(self, cb, h, showIcon, inset)  the look's own cast bar pieces (every look's come off first)
+--   frameSize(self, b) -> w, h           the panel's size when the look sizes the frame (else the panel's own)
+--   frameSized(self, b, w)               the mover's grip was let go
+--   partyLayout(self, ids), partySize(self) -> w, h, partySized(self, w)   the same for the party panel
+Model.LOOK_BASE = {
+  pieces = {},
+  geometry = function(w, h, side, o)
+    return Model.Geometry(w, h, { portrait = side, power = true, pad = o.themePad or 2 })
+  end,
+  gameFont = false, levelAtNameSize = false, pipsOverFrame = false,
+  castBarArt = false, castFrame = { "surface0", "borderSubtle" }, castOnName = false, castPad = 0,
+  auraEdge = { 0, 0, 0, 0.9 },
+}
+local BRONZE = Model.BRONZE
+local LOOK_LIST = {
+  -- Tiles: separate bordered boxes for name, bars, portrait and level (Tiles.lua).
+  { value = "tiles", text = "Tiles", pieces = { tiles = true, track = "tiles" },
+    gameFont = true, levelAtNameSize = true,
+    castFrame = { "transparent" }, castInset = 0, castOnName = true, castPad = 8 },
+  -- Match theme: the theme's bar frame around the whole frame.
+  { value = "theme", text = "Match theme", pieces = { backdrop = true }, pipsOverFrame = true, castBarArt = "theme" },
+  -- Blizzard: the game's bars, and its unit frame art where the client has it (else the theme's frame).
+  { value = "blizzard", text = "Blizzard",
+    pieces = function(p, o)
+      p.blizzardBars, p.track = true, "dark"
+      if o.big and o.unitArt then
+        p.art, p.nameAbove, p.ring = "unit", true, p.portrait
+      elseif not o.big and o.barArt then
+        p.art = "bar"
+      else
+        p.backdrop = true
+      end
+    end,
+    gameFont = true, nameColor = Model.BLIZZARD_GOLD, pips = { empty = { 0, 0, 0 }, full = Model.BLIZZARD_GOLD },
+    castWithoutArt = "theme", castBarArt = true },
+  -- Bronze: its own edges and bevels (Model.BRONZE).
+  { value = "bronze", text = "Bronze", pieces = { bevel = true, track = "bronze" },
+    geometry = function(w, h, side)
+      -- One pixel of track between the portrait's bronze edge and the bars.
+      return Model.Geometry(w, h, { portrait = side, power = true, pad = BRONZE.pad, gap = BRONZE.pad + 1 })
+    end,
+    pips = { empty = BRONZE.track, full = BRONZE.light },
+    castFrame = { "transparent" }, castInset = BRONZE.pad,
+    auraEdge = { BRONZE.edge[1], BRONZE.edge[2], BRONZE.edge[3], 1 } },
+  -- Minimal: bars only, a thin power line.
+  { value = "minimal", text = "Minimal", pieces = { portrait = false, track = "faint" },
+    geometry = function(w, h)
+      return Model.Geometry(w, h, { power = true, pad = 0, powerH = Model.MinimalPowerH(h) })
+    end,
+    castFrame = { "surface0", nil, 0.5 }, castInset = 0, auraEdge = { 0, 0, 0, 0.6 } },
+}
+Model.LOOK = {}
+Model.LOOKS = {}
+for _, look in ipairs(LOOK_LIST) do
+  Model.LOOK[look.value] = setmetatable(look, { __index = Model.LOOK_BASE })
+  Model.LOOKS[#Model.LOOKS + 1] = { value = look.value, text = look.text } -- the Look setting's choices, in order
+end
+
+-- A look's entry (an unknown or missing look: the default's).
+function Model.Look(look) return Model.LOOK[Model.LookKey(look)] end
+
+-- The track behind the bars, by the pieces' track: r, g, b, a, or a theme color (role) at an alpha.
+Model.TRACKS = {
+  bronze = { BRONZE.track[1], BRONZE.track[2], BRONZE.track[3], 0.95 },
+  dark = { 0, 0, 0, 0.55 },
+  tiles = { 0.08, 0.08, 0.09, 0.9 },
+  faint = { role = "surface0", alpha = 0.5 },
+  theme = { role = "surface0", alpha = 0.75 },
+}
+
 -- What a look draws on one frame. o: big (a frame with a portrait slot), portrait (the Portrait setting allows
 -- one), unitArt (the client has this frame's Blizzard art), barArt (it has the status bar art). A missing piece of
 -- art falls back to the Match theme frame.
@@ -436,23 +523,11 @@ function Model.LookPieces(look, o)
   look = Model.LookKey(look)
   local p = { look = look, backdrop = false, bevel = false, art = nil, portrait = (o.big and o.portrait) and true or false,
               blizzardBars = false, nameAbove = false, ring = false, track = "theme" }
-  if look == "tiles" then
-    p.tiles, p.track = true, "tiles"
-  elseif look == "blizzard" then
-    p.blizzardBars, p.track = true, "dark"
-    if o.big and o.unitArt then
-      p.art, p.nameAbove, p.ring = "unit", true, p.portrait
-    elseif not o.big and o.barArt then
-      p.art = "bar"
-    else
-      p.backdrop = true
-    end
-  elseif look == "bronze" then
-    p.bevel, p.track = true, "bronze"
-  elseif look == "minimal" then
-    p.portrait, p.track = false, "faint"
+  local pieces = Model.LOOK[look].pieces
+  if type(pieces) == "function" then
+    pieces(p, o)
   else
-    p.backdrop = true
+    for k, v in pairs(pieces) do p[k] = v end
   end
   return p
 end
@@ -536,31 +611,22 @@ function Model.LookGeometry(p, w, h, o)
   local side = p.portrait and o.side or nil
   if p.art == "unit" and o.art then return Model.ArtGeometry(w, h, o.art, o.side or "LEFT", side ~= nil) end
   if p.art == "bar" then return Model.BarArtGeometry(w, h) end
-  if p.look == "bronze" then
-    -- One pixel of track between the portrait's bronze edge and the bars.
-    return Model.Geometry(w, h, { portrait = side, power = true, pad = Model.BRONZE.pad, gap = Model.BRONZE.pad + 1 })
-  end
-  if p.look == "minimal" then return Model.Geometry(w, h, { power = true, pad = 0, powerH = Model.MinimalPowerH(h) }) end
-  return Model.Geometry(w, h, { portrait = side, power = true, pad = o.themePad or 2 })
+  return Model.Look(p.look).geometry(w, h, side, o)
 end
 
--- Cast bars: the status bar art in the Blizzard look when the client has it, else the theme's bar.
+-- Cast bars: the status bar art in the Blizzard look when the client has it, else the theme's bar (the look's
+-- castWithoutArt).
 function Model.CastLook(look, barArt)
   look = Model.LookKey(look)
-  if look == "blizzard" and not barArt then return "theme" end
+  local fallback = Model.LOOK[look].castWithoutArt
+  if fallback and not barArt then return fallback end
   return look
 end
 
 -- The edge around aura icons (debuffs draw their dispel color over it): r, g, b, a.
 function Model.AuraEdge(look)
-  look = Model.LookKey(look)
-  if look == "bronze" then
-    local c = Model.BRONZE.edge
-    return c[1], c[2], c[3], 1
-  elseif look == "minimal" then
-    return 0, 0, 0, 0.6
-  end
-  return 0, 0, 0, 0.9
+  local c = Model.Look(look).auraEdge
+  return c[1], c[2], c[3], c[4]
 end
 
 -- Combo points: n pips across width with gaps; returns the x and width of each.
@@ -805,14 +871,19 @@ Model.STYLE = {
   party = { width = 142, hpH = 18, ppH = 8, nameSize = 12, valueSize = 11, iconSize = 18, castH = 12 },
   small = { width = 110, hpH = 12, ppH = 3, nameSize = 11, valueSize = 10, iconSize = 16, castH = 10 },
 }
+-- The sizes, with the same per-frame fields as the plugin's options (see P.options): every size re-applies the
+-- look, and the Size tab lists them (the cast bar's height on the Cast bar tab too).
 Model.SIZE_OPTS = {
-  { key = "width", label = "Bars width", min = 70, max = 320, step = 1, hint = "or drag the frame's corner in the mover" },
-  { key = "hpH", label = "Health height", min = 6, max = 40, step = 1 },
-  { key = "ppH", label = "Power height", min = 0, max = 20, step = 1, hint = "0 hides the power bar" },
-  { key = "nameSize", label = "Name text", min = 8, max = 18, step = 1 },
-  { key = "valueSize", label = "Value text", min = 8, max = 16, step = 1 },
-  { key = "iconSize", label = "Icon size", min = 10, max = 32, step = 1 },
-  { key = "castH", label = "Cast bar height", min = 8, max = 26, step = 1, hint = "below or above the frame" },
+  { key = "width", label = "Bars width", min = 70, max = 320, step = 1, hint = "or drag the frame's corner in the mover",
+    restyle = true, tab = { size = 1 } },
+  { key = "hpH", label = "Health height", min = 6, max = 40, step = 1, restyle = true, tab = { size = 2 } },
+  { key = "ppH", label = "Power height", min = 0, max = 20, step = 1, hint = "0 hides the power bar",
+    restyle = true, tab = { size = 3 } },
+  { key = "nameSize", label = "Name text", min = 8, max = 18, step = 1, restyle = true, tab = { size = 4 } },
+  { key = "valueSize", label = "Value text", min = 8, max = 16, step = 1, restyle = true, tab = { size = 5 } },
+  { key = "iconSize", label = "Icon size", min = 10, max = 32, step = 1, restyle = true, tab = { size = 6 } },
+  { key = "castH", label = "Cast bar height", min = 8, max = 26, step = 1, hint = "below or above the frame",
+    restyle = true, tab = { size = 7, cast = 4 }, frames = { "cast" } },
 }
 Model.SIZE_KEY = {}
 for _, o in ipairs(Model.SIZE_OPTS) do Model.SIZE_KEY[o.key] = true end
@@ -850,6 +921,103 @@ function Model.Resolve(def, key, get, all)
     return Model.STYLE[kind][key]
   end
   return all(key)
+end
+
+-- Per-frame facts, read off the option declarations (the fields are described above P.options). lists: option
+-- lists (the plugin's options, Model.SIZE_OPTS). Hidden options are skipped: they are Style.lua's copies, which
+-- carry their base option's fields.
+local function eachOption(lists, fn)
+  local function walk(list)
+    for _, o in ipairs(list) do
+      if o.type == "group" then walk(o.children) elseif o.key and not o.hidden then fn(o) end
+    end
+  end
+  for _, list in ipairs(lists) do walk(list) end
+end
+
+-- The frame panel's tabs, in order. frames: which frames have the tab (as an option's frames field).
+Model.FRAME_TABS = {
+  { key = "look", text = "Look" },
+  { key = "colors", text = "Colors" },
+  { key = "layout", text = "Layout" },
+  { key = "size", text = "Size" },
+  { key = "icons", text = "Icons" },
+  { key = "cast", text = "Cast bar", frames = { "cast" } },
+  { key = "text", text = "Text" },
+}
+
+-- Whether a frames field lets a frame's panel list it: a kind (big, party, small), a frame ("player") or a flag the
+-- frame has (cast, combo). nil: every frame. def: the frame (the party: a member), scope: its settings scope.
+function Model.ForFrame(frames, def, scope)
+  if not frames then return true end
+  local kind = Model.KindOf(def)
+  for _, f in ipairs(frames) do
+    if f == kind or f == scope or def[f] == true then return true end
+  end
+  return false
+end
+
+-- own: the keys a frame can have its own value for, in declaration order; restyle: the keys (a set) whose change
+-- re-applies the look to every frame. An own option restyles unless it says restyle = false: a frame's own
+-- values are read while its look is applied.
+function Model.OptionFacts(lists)
+  local own, restyle = {}, {}
+  eachOption(lists, function(o)
+    if o.own then own[#own + 1] = o.key end
+    if o.restyle or (o.own and o.restyle ~= false) then restyle[o.key] = true end
+  end)
+  return { own = own, restyle = restyle }
+end
+
+-- The frame panel's tabs for one frame: { key, text, keys } in FRAME_TABS order, each tab's keys by their place
+-- in it (an option's tab = { <tab> = place }); a tab with nothing to list is left out. A place that isn't a number
+-- names something the panel draws itself (the look's gallery), so the key is not a row.
+function Model.FrameTabs(lists, def, scope)
+  local tabs = {}
+  for _, t in ipairs(Model.FRAME_TABS) do
+    if Model.ForFrame(t.frames, def, scope) then
+      local placed = {}
+      eachOption(lists, function(o)
+        local at = o.tab and o.tab[t.key]
+        if type(at) == "number" and Model.ForFrame(o.frames, def, scope) then
+          placed[#placed + 1] = { at = at, key = o.key }
+        end
+      end)
+      table.sort(placed, function(a, b) return a.at < b.at end)
+      local keys = {}
+      for i, e in ipairs(placed) do keys[i] = e.key end
+      if #keys > 0 then tabs[#tabs + 1] = { key = t.key, text = t.text, keys = keys } end
+    end
+  end
+  return tabs
+end
+
+-- Declaration mistakes the derivation can't see by itself: an own option in no tab or in more than one (where
+-- would "This frame" edit it?), one that no frame's panel lists, a tab no FRAME_TABS entry names, and two options
+-- at one place in a tab (their order would be left to chance). frames: { { def, scope }, ... }. Returns a list of
+-- messages, empty when all is well.
+function Model.OptionProblems(lists, frames)
+  local problems, known, seen = {}, {}, {}
+  for _, t in ipairs(Model.FRAME_TABS) do known[t.key] = t end
+  eachOption(lists, function(o)
+    local n, listed = 0, false
+    for tab, at in pairs(o.tab or {}) do
+      n = n + 1
+      local t = known[tab]
+      if not t then problems[#problems + 1] = o.key .. ": no tab " .. tostring(tab) end
+      local place = tostring(tab) .. "#" .. tostring(at)
+      if seen[place] then problems[#problems + 1] = o.key .. " and " .. seen[place] .. " share " .. place end
+      seen[place] = o.key
+      for _, f in ipairs(frames) do
+        if t and Model.ForFrame(t.frames, f[1], f[2]) and Model.ForFrame(o.frames, f[1], f[2]) then listed = true end
+      end
+    end
+    if o.own then
+      if n ~= 1 then problems[#problems + 1] = o.key .. ": own, in " .. n .. " tabs" end
+      if not listed then problems[#problems + 1] = o.key .. ": own, but no frame lists it" end
+    end
+  end)
+  return problems
 end
 
 -- Places around a frame for its icons (the middle cell of the picker: the layout's own place).

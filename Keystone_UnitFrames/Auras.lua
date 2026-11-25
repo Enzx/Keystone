@@ -307,7 +307,7 @@ function P:ConfigureAuras(a)
       style.size = big and math.floor(AURA * Model.AURA_BIG + 0.5) or AURA
       style.swipe = ctx:Get("auraSwipe")
       style.countdown = ctx:Get("auraCountdown")
-      style.edge = { Model.AuraEdge(ctx:Get("look")) }
+      style.edge = { Model.AuraEdge(self:Opt(a.def, "look")) }
     end
   end
   self:AuraFilters(a)
@@ -383,7 +383,9 @@ function P:AuraUnit(id)
     local flipped = hostile ~= a.hostile
     a.hostile, a.outOfSight = hostile, outOfSight
     self:AuraFilters(a)
-    if flipped then self:ArrangeAuras(a) end
+    -- The game's aura containers are moved out of combat only, like their size (ConfigureAuras): in combat the
+    -- new order waits for combat to end.
+    if flipped then self.ctx:Secure(function() P:ArrangeAuras(a) end) end
   end
   for _, kind in ipairs(KINDS) do
     a[kind]:SetUnit(unit)
@@ -424,7 +426,7 @@ function P:FillAuraSamples(a)
     s:SetSize(size - 2, size - 2)
     if up then s:SetPoint("BOTTOMLEFT", a.panel, "BOTTOMLEFT", x + 1, y + 1)
     else s:SetPoint("TOPLEFT", a.panel, "TOPLEFT", x + 1, -(y + 1)) end
-    if s.kind == "debuffs" then s.edge:SetColorTexture(dr, dg, db, 1) else s.edge:SetColorTexture(Model.AuraEdge(ctx:Get("look"))) end
+    if s.kind == "debuffs" then s.edge:SetColorTexture(dr, dg, db, 1) else s.edge:SetColorTexture(Model.AuraEdge(self:Opt(a.def, "look"))) end
     local fits = line < (a.count and a.count.lines or 2)
     s:SetShown(fits)
     s.edge:SetShown(fits)
@@ -563,7 +565,7 @@ function P:ConfigurePartyDebuffs(a)
     style.size = AURA
     style.swipe = ctx:Get("auraSwipe")
     style.countdown = ctx:Get("auraCountdown")
-    style.edge = { Model.AuraEdge(ctx:Get("look")) }
+    style.edge = { Model.AuraEdge(self:Opt(a.def, "look")) }
   end
   self:PartyDebuffFilters(a)
   self:RestyleAuras(a)

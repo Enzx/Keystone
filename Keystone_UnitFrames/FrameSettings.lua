@@ -19,51 +19,10 @@ local KIND_WORDS = { big = "player, target and focus", party = "party", small = 
 
 local function defOf(scope) return Model.BY_ID[scope] or Model.PARTY_BY_ID.party1 end
 
--- The settings each tab lists for a frame (as setting names for all frames; mapped to the scope's keys below).
+-- The settings each tab lists for a frame (as setting names for all frames; mapped to the scope's keys below), from
+-- the options' tab and frames fields.
 function P:SettingsTabs(scope)
-  local def = defOf(scope)
-  local kind = Model.KindOf(def)
-  local big, party, small = kind == "big", kind == "party", kind == "small"
-  local tabs = {}
-  local function tab(key, text, keys) tabs[#tabs + 1] = { key = key, text = text, keys = keys } end
-  local look = { "bgAlpha", "tileBand", "tileEdge" }
-  if big then table.insert(look, 1, "portrait") end
-  tab("look", "Look", look)
-  tab("colors", "Colors", { "healthColor", "healthCustom", "lowHealth", "lowHealthAt", "lowHealthColor",
-    "powerColor", "powerCustom", "lowPower", "lowPowerAt", "lowPowerColor" })
-  local layout = {}
-  if big then layout[#layout + 1] = "portraitSide" end
-  if not small then
-    layout[#layout + 1] = "sideColumn"
-    layout[#layout + 1] = "level"
-  end
-  layout[#layout + 1] = "percent"
-  if party then
-    for _, k in ipairs({ "partyLayout", "partySpacing", "partySelf", "partyTargets", "partyPets", "partyHideRaid" }) do
-      layout[#layout + 1] = k
-    end
-  end
-  tab("layout", "Layout", layout)
-  local size = {}
-  for _, so in ipairs(Model.SIZE_OPTS) do
-    if so.key ~= "castH" or def.cast then size[#size + 1] = so.key end
-  end
-  tab("size", "Size", size)
-  local icons = {}
-  if not def.mini then icons[#icons + 1] = "classIcon" icons[#icons + 1] = "posClass" end
-  if big then icons[#icons + 1] = "factionIcon" icons[#icons + 1] = "posFaction" end
-  if scope == "player" then icons[#icons + 1] = "combatIcon" icons[#icons + 1] = "posState" end
-  if party or scope == "player" then icons[#icons + 1] = "roleIcon" icons[#icons + 1] = "posRole" end
-  if big or party then icons[#icons + 1] = "leaderIcon" icons[#icons + 1] = "posLeader" end
-  icons[#icons + 1] = "raidIcon"
-  icons[#icons + 1] = "posRaid"
-  if def.combo then icons[#icons + 1] = "comboPoints" icons[#icons + 1] = "posCombo" end
-  tab("icons", "Icons", icons)
-  if def.cast then
-    tab("cast", "Cast bar", { "castPos", "castIcon", "castTime", "castH", "castColor", "channelColor", "lockedColor" })
-  end
-  tab("text", "Text", { "nameFormat", "textStyle", "healthText", "healthTemplate", "powerText" })
-  return tabs
+  return Model.FrameTabs({ self.options, Model.SIZE_OPTS }, defOf(scope), scope)
 end
 
 local OWN = {}
@@ -141,16 +100,23 @@ function P:FrameSettingsPanel()
   fs.doneBtn:SetPoint("BOTTOMRIGHT")
 
   f:HookScript("OnHide", function() P:PreviewLook(nil) end)
+  self:ListenFrameSettings()
+  return fs
+end
+
+-- The panel's listeners. The host drops them when the plugin is disabled and the panel is kept, so OnEnable
+-- registers them again for a panel made before.
+function P:ListenFrameSettings()
+  local ctx, fs = self.ctx, self.fs
+  local f = fs.frame
   ctx:Listen("KS_MOVER_MODE", function(_, on) if not on then f:Hide() end end)
   -- Undo: what each setting was before a change made while the panel is open.
   ctx:Listen("KS_SETTING_CHANGED", function(_, id, key)
     if id ~= ID or not f:IsShown() or fs.undoing then return end
-    local store = K:Internals().Storage:SettingsStore(ID, "profile")
     fs.undo[#fs.undo + 1] = { key = key, value = fs.shadow[key] }
-    fs.shadow[key] = store[key]
+    fs.shadow[key] = ctx:GetStored(key)
     P:RefreshFrameSettings()
   end)
-  return fs
 end
 
 function P:UndoFrameSetting()
@@ -160,7 +126,7 @@ function P:UndoFrameSetting()
   fs.undoing = true
   self.ctx:Set(last.key, last.value)
   fs.undoing = false
-  fs.shadow[last.key] = K:Internals().Storage:SettingsStore(ID, "profile")[last.key]
+  fs.shadow[last.key] = self.ctx:GetStored(last.key)
   self:RefreshFrameSettings()
 end
 
@@ -191,13 +157,12 @@ function P:OpenFrameSettings(scope, tab)
   fs.scope = scope
   if tab then fs.tab = tab end
   fs.undo = {}
-  fs.shadow = {}
-  for k, v in pairs(K:Internals().Storage:SettingsStore(ID, "profile")) do fs.shadow[k] = v end
+  fs.shadow = self.ctx:CopyStored()
   -- Docked to the side of the screen away from the frame.
   local f = fs.frame
-  local panel = K:Internals().Layout.panels[scope == "party" and Model.PARTY_PANEL or Model.PanelId(scope)]
-  local cx = panel and panel.frame:GetCenter()
-  local right = not cx or cx * panel.frame:GetEffectiveScale() / UIParent:GetEffectiveScale() < UIParent:GetWidth() / 2
+  local panel = self.ctx:PanelFrame(scope == "party" and Model.PARTY_PANEL or Model.PanelId(scope))
+  local cx = panel and panel:GetCenter()
+  local right = not cx or cx * panel:GetEffectiveScale() / UIParent:GetEffectiveScale() < UIParent:GetWidth() / 2
   f:ClearAllPoints()
   f:SetHeight(math.min(640, UIParent:GetHeight() - 160))
   if right then f:SetPoint("RIGHT", UIParent, "RIGHT", -24, 0) else f:SetPoint("LEFT", UIParent, "LEFT", 24, 0) end
@@ -246,15 +211,17 @@ function P:ShowFrameSettings()
   for k, page in pairs(fs.lists) do if k ~= listKey then page:Hide() end end
   local page = fs.lists[listKey]
   if not page then
-    local Settings = K:Internals().Settings
-    local opts = {}
-    for _, key in ipairs(tabKeys) do
-      local o = Settings:Find(ID, self:ScopedKey(scope, fs.mode, key))
-      if o then opts[#opts + 1] = o end
-    end
-    page = K:Internals().OptionsGen:List(fs.scroll.content, ID, opts)
+    local keys = {}
+    for _, key in ipairs(tabKeys) do keys[#keys + 1] = self:ScopedKey(scope, fs.mode, key) end
+    page = ctx:OptionList(fs.scroll.content, keys)
     fs.lists[listKey] = page
+    -- The page changes height by itself (hints wrap, a dependent row gains its reason): the scroll area follows
+    -- it while it is the one shown.
+    page:HookScript("OnSizeChanged", function(pg)
+      if fs.page == pg then fs.scroll:SetContentHeight(pg:GetHeight()) end
+    end)
   end
+  fs.page = page
   page:Show()
   page:Refresh()
   fs.scroll:SetContentHeight(page:GetHeight())
@@ -279,7 +246,7 @@ function P:RefreshFrameSettings()
   end
   if own > 0 then note = note .. ("  It has %d own setting%s."):format(own, own == 1 and "" or "s") end
   fs.note:SetText(note)
-  local current = Model.Resolve(def, "look", function(k) return K:Internals().Storage:SettingsStore(ID, "profile")[k] end,
+  local current = Model.Resolve(def, "look", function(k) return self.ctx:GetStored(k) end,
     function(k) return self.ctx:Get(k) end)
   if fs.mode == "all" then current = self.ctx:Get("look") end
   for _, c in ipairs(fs.cards) do
