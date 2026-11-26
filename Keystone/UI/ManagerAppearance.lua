@@ -71,18 +71,19 @@ function Manager:CreateAppearancePage()
     function col.block(f, height)
       col.items[#col.items + 1] = { frame = f, kind = "block", height = height }
     end
+    -- Rows are a row tall with a gap above and below; a section header (26 px) has a gap above it and below it.
     function col.layout()
-      local y, rowH = 0, Theme:M("row")
+      local y, rowH, gap = 0, Theme:M("row"), Theme:M("gap")
       for _, it in ipairs(col.items) do
         local f = it.frame
         if it.kind == "row" then
           f:SetPoint("TOPLEFT", 0, -y)
-          f:SetHeight(rowH + 6)
-          y = y + rowH + 12
+          f:SetHeight(rowH + gap)
+          y = y + rowH + 2 * gap
         elseif it.kind == "section" then
-          local gap = y > 0 and 6 or 0
-          f:SetPoint("TOPLEFT", 0, -(y + gap))
-          y = y + gap + 32
+          local above = y > 0 and gap or 0
+          f:SetPoint("TOPLEFT", 0, -(y + above))
+          y = y + above + 26 + gap
         else
           f:SetPoint("TOPLEFT", 0, -y)
           y = y + (type(it.height) == "function" and it.height() or it.height)
@@ -104,11 +105,11 @@ function Manager:CreateAppearancePage()
     return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
       function(v) Theme:SetUI("accentMode", v) end)
   end)
-  local swatch = W.ColorSwatch(accentRow, function() return ui().accent end, function(hex)
+  local swatch = W.ColorSwatch(accentRow, function(hex)
     ui().accent = hex
     ui().accentMode = "custom"
     Theme:Changed()
-    accentRow.control:SetSelected("custom")
+    accentRow.control:SetValue("custom")
   end)
   swatch:SetPoint("LEFT", accentRow.control, "RIGHT", 10, 0)
   local densityRow = main.row("Density", function(r)
@@ -177,6 +178,13 @@ function Manager:CreateAppearancePage()
   end)
   deleteRow.control:SetWidth(160)
   W.Tip(deleteRow.control, "Delete profile", "Removes a profile other than the one in use. Characters on it go back to Default.")
+  -- The whole profile in use back to its defaults (UI/Reset.lua): asks first, then offers Undo. Muted while there is
+  -- nothing to reset.
+  local resetRow = main.row("Reset profile", function(r)
+    return W.Button(r, "Reset everything", "danger", function() Manager:ConfirmResetEverything() end)
+  end)
+  W.Tip(resetRow.control, "Reset everything",
+    "Every plugin's settings, panel places and sizes, element styles, the theme and every Appearance choice on this profile go back to their defaults. Asks first; Undo after.")
 
   local presetRow = main.row("Layout preset", function(r)
     return W.Dropdown(r, function()
@@ -206,7 +214,7 @@ function Manager:CreateAppearancePage()
   presetBox:SetPoint("LEFT", presetRow.control, "RIGHT", 10, 0)
   W.Tip(presetBox, "Save layout preset", "Type a name and press Enter to save the current panel positions.")
   local presetDelete = W.Button(presetRow, "Delete", "ghost", function()
-    local name = presetRow.control.value
+    local name = presetRow.control:GetValue()
     if name and ns.Layout:DeletePreset(name) then presetRow.control:SetValue(nil) end
   end)
   presetDelete:SetPoint("LEFT", presetBox, "RIGHT", 6, 0)
@@ -320,7 +328,7 @@ function Manager:CreateAppearancePage()
   -- value applied a frame ago.
   local function showValue(slider, v)
     if slider.IsDraggingThumb and slider:IsDraggingThumb() then return end
-    slider:SetValueSilent(v)
+    slider:SetValue(v)
   end
 
   function page.Refresh()
@@ -337,19 +345,20 @@ function Manager:CreateAppearancePage()
     expander:SetHint(changed > 0 and (changed .. " changed") or "")
     scroll:SetContentHeight(baseHeight + (open and advHeight or 0) + 10)
 
-    accentRow.control:SetSelected(ui().accentMode)
-    swatch:Refresh()
-    densityRow.control:SetSelected(ui().density)
+    accentRow.control:SetValue(ui().accentMode)
+    swatch:SetValue(ui().accent)
+    densityRow.control:SetValue(ui().density)
     showValue(scaleRow.control, ui().fontScale or 1)
-    intensityRow.control:SetSelected(ui().intensity)
-    for key, r in pairs(toggles) do r.control:SetChecked(ui()[key]) end
+    intensityRow.control:SetValue(ui().intensity)
+    for key, r in pairs(toggles) do r.control:SetValue(ui()[key]) end
     profileRow.control:SetValue(Storage.profileName)
     deleteRow.control:SetValue(nil)
-    local current = presetRow.control.value
+    resetRow.control:SetEnabled(ns.Reset:Counts().total > 0)
+    local current = presetRow.control:GetValue()
     presetRow.control:SetValue(current and Storage.profile.layoutPresets[current] and current or nil)
 
-    controlsRow.control:SetSelected(ui().controls or "theme")
-    windowRow.control:SetSelected(ui().window or "theme")
+    controlsRow.control:SetValue(ui().controls or "theme")
+    windowRow.control:SetValue(ui().window or "theme")
     local art = ui().panelArt
     if art == false then artName:SetText("none")
     elseif type(art) == "table" then artName:SetText(ns.ArtBrowser.LabelFor(art) .. (ns.Media:ArtAvailable(art) and "" or "  (not on this client: theme default used)"))
@@ -365,6 +374,42 @@ function Manager:CreateAppearancePage()
   return page
 end
 
+-- The Appearance page shows the stored choices again (after a reset, an Undo, a profile change), if it was built.
+function Manager:RefreshAppearance()
+  local appearance = self.pages and self.pages.appearance
+  if appearance and appearance.Refresh then appearance.Refresh() end
+end
+
+-- Reset everything (UI/Reset.lua): the whole profile in use back to its defaults, after the player confirms; Undo
+-- puts it back. The same confirmation for the Appearance page's button and /ks reset. In combat, secure panels
+-- (unit frames) move when combat ends.
+function Manager:ConfirmResetEverything()
+  local Reset = ns.Reset
+  local counts = Reset:Counts()
+  local name = Storage.profileName
+  if counts.total == 0 then
+    Feedback:Toast({ text = "Nothing to reset", sub = "Profile " .. name .. " has its defaults", kind = "info" })
+    return
+  end
+  local what = Reset.Describe(counts)
+  self:Confirm(("Reset everything on profile %s?\n\nEvery plugin's settings (this profile's and this character's own), panel places and sizes, element styles, the theme and every Appearance choice go back to their defaults. Changed now: %s.\n\nWhich plugins are on, layout presets and settings marked ALL PROFILES stay."):format(name, what),
+    RESET, function()
+      local snap = Reset:Everything()
+      -- Controls (Blizzard's or Keystone's) are built once a session: a reset that changes them shows after a reload.
+      local reload = Theme:ControlsWanted() ~= Theme:Controls()
+      Feedback:Toast({
+        text = "Profile " .. name .. " reset to defaults",
+        sub = what .. " back to default" .. (reload and "; controls change after a reload" or ""),
+        kind = "info",
+        action = { label = "Undo", fn = function()
+          Reset:Undo(snap)
+          Manager:RefreshAppearance()
+        end },
+      })
+      Manager:RefreshAppearance()
+    end)
+end
+
 -- Every element back to Match theme (UI/Elements.lua), after the player confirms; Undo puts the styles back.
 function Manager:ConfirmResetElements()
   local n = Util.Count(Storage.profile.elements)
@@ -377,11 +422,9 @@ function Manager:ConfirmResetElements()
       Feedback:Toast({ text = "Element styles reset to the theme", kind = "success", action = { label = "Undo", fn = function()
         if InCombatLockdown() then return end
         ns.Elements:RestoreAll(saved)
-        local appearance = Manager.pages and Manager.pages.appearance
-        if appearance and appearance.Refresh then appearance.Refresh() end
+        Manager:RefreshAppearance()
       end } })
-      local appearance = Manager.pages and Manager.pages.appearance
-      if appearance and appearance.Refresh then appearance.Refresh() end
+      Manager:RefreshAppearance()
     end)
 end
 
@@ -395,8 +438,7 @@ function Manager:ConfirmDeleteProfile(name)
       else
         Feedback:Toast({ text = "Profile not deleted", sub = "The profile in use and Default can't be deleted", kind = "warning" })
       end
-      local appearance = Manager.pages and Manager.pages.appearance
-      if appearance and appearance.Refresh then appearance.Refresh() end
+      Manager:RefreshAppearance()
     end)
 end
 
@@ -409,8 +451,7 @@ function Manager:SwitchProfile(name, copy)
       -- Cancel, Escape or timeout: keep the profile in use (SetProfile with it restores the stored choice).
       OnCancel = function()
         Storage:SetProfile(Storage.profileName)
-        local appearance = Manager.pages and Manager.pages.appearance
-        if appearance and appearance.Refresh then appearance.Refresh() end
+        Manager:RefreshAppearance()
       end,
     }
     StaticPopup_Show("KEYSTONE_RELOAD")

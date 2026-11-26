@@ -93,8 +93,8 @@ function Storage:SetProfile(name, copyCurrent)
   return true
 end
 
--- Removes a profile; characters that used it go back to Default. Not the one in use, nor Default. No caller
--- yet: the Appearance page has no control for it.
+-- Removes a profile; characters that used it go back to Default. Not the one in use, nor Default. Appearance ->
+-- Delete profile calls it after a confirmation.
 function Storage:DeleteProfile(name)
   if name == self.profileName or name == "Default" then return false end
   self.db.profiles[name] = nil
@@ -104,28 +104,20 @@ function Storage:DeleteProfile(name)
   return true
 end
 
--- Profile-scoped plugin data with defaults filled in.
-function Storage:PluginData(id, defaults)
-  local data = self.profile.data
-  data[id] = data[id] or {}
-  Util.MergeDefaults(data[id], defaults)
-  return data[id]
+-- A plugin's table in one of the data roots, its missing keys filled from defaults.
+local function pluginTable(root, id, defaults)
+  root[id] = root[id] or {}
+  return Util.MergeDefaults(root[id], defaults)
 end
 
-function Storage:CharData(id, defaults)
-  local data = self.char.data
-  data[id] = data[id] or {}
-  Util.MergeDefaults(data[id], defaults)
-  return data[id]
-end
+-- Profile-scoped plugin data (ctx.db).
+function Storage:PluginData(id, defaults) return pluginTable(self.profile.data, id, defaults) end
+
+-- This character's plugin data (ctx.char).
+function Storage:CharData(id, defaults) return pluginTable(self.char.data, id, defaults) end
 
 -- Account-wide plugin data (every character and profile): facts about the account, like each character's gold.
-function Storage:GlobalData(id, defaults)
-  local data = self.db.global.data
-  data[id] = data[id] or {}
-  Util.MergeDefaults(data[id], defaults)
-  return data[id]
-end
+function Storage:GlobalData(id, defaults) return pluginTable(self.db.global.data, id, defaults) end
 
 -- Option override stores by scope.
 function Storage:SettingsStore(id, scope)

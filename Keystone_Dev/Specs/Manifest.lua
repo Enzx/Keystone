@@ -23,15 +23,16 @@ KeystoneSpec("Manifest: build", function(T, ns)
   T.eq(M.Build("Foo", getter({}), "1.0"), nil, "not a Keystone addon")
   local m = M.Build("Keystone_XP", getter({
     Id = "xp.bar", Version = "0.1.0", Api = "^1.0", Provides = "xp.display@1", Requires = "a@^1",
-    Priority = "70", Flavors = "classic, retail", Essential = "1",
+    Priority = "70", Conflicts = "addon:XPForever",
   }))
   T.eq(m.id, "xp.bar")
   T.eq(m.role, "plugin")
   T.eq(m.priority, 70)
   T.eq(m.provides, { { name = "xp.display", spec = "1" } })
-  T.eq(m.flavors, { classic = true, retail = true })
-  T.ok(m.essential)
+  T.eq(m.conflicts, { { kind = "addon", target = "XPForever" } })
+  T.eq(m.category, "General")
   T.eq(#m.errors, 0)
+  T.eq(M.Build("Keystone_Plain", getter({ Id = "plain" })).priority, 50, "priority defaults to 50")
 end)
 
 KeystoneSpec("Manifest: errors", function(T, ns)

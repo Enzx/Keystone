@@ -29,6 +29,17 @@ KeystoneSpec("Unit frames: aura rows", function(T, ns)
   T.eq(M.AuraDefault("focus").y, 6)
   T.eq(M.AuraPanelId("focus"), "unit.focus.auras")
 
+  -- An attached row's opacity from its frame's panel's: opaque through the idle fade, gone with a hidden frame.
+  T.eq(M.AuraRowAlpha(1, 0.5), 1)
+  T.eq(M.AuraRowAlpha(0.5, 0.5), 1, "idle: the row stays opaque")
+  T.eq(M.AuraRowAlpha(0.75, 0.5), 1, "on the way to idle")
+  T.eq(M.AuraRowAlpha(0.25, 0.5), 0.5, "below the idle opacity only a frame turning invisible goes: the row follows")
+  T.eq(M.AuraRowAlpha(0, 0.5), 0, "invisible with the frame")
+  T.eq(M.AuraRowAlpha(0.25, 1), 0.25, "no idle fade: the row follows the panel")
+  T.eq(M.AuraRowAlpha(0.25, 0), 1, "idle opacity 0: shown while the panel shows at all")
+  T.eq(M.AuraRowAlpha(0, 0), 0)
+  T.eq(M.AuraRowAlpha(nil, 0.5), 1, "no alpha known: opaque")
+
   -- In its own panel: the panel is as big as its rows.
   local function row(perRow, rows, size, gap) return { perRow = perRow, rows = rows, size = size or 20, gap = gap or 2 } end
   local w, h = M.AuraPanelSize(row(10, 1), row(10, 1))

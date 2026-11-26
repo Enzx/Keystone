@@ -23,6 +23,13 @@ function P:BuildCast(def, f, ctx)
   cb:SetAllPoints()
   cb:Hide()
   cb.unit, cb.def = def.unit, def
+  -- The end of an interrupt's flash (CastStop), made once.
+  cb.flashEnd = function()
+    if not cb.casting and not cb.preview then
+      cb.flashing = nil
+      cb:Hide()
+    end
+  end
   cb.icon = cb:CreateTexture(nil, "ARTWORK")
   cb.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   cb.holder = W.StatusBar(cb)
@@ -81,15 +88,12 @@ function P:LayoutCast(cb)
   -- Fonts first: texts are set while casting even before the bar has a size.
   local h = cb:GetHeight() or 0
   local Theme = self.ctx:Theme()
-  local opath, _, oflags = Theme:Font("overlay")
-  local npath = Theme:Font("number")
-  oflags = (oflags and oflags ~= "") and oflags or "OUTLINE"
   local size = self:Opt(cb.def, "valueSize")
   if h > 0 then size = math.min(size, h - 3) end
   size = math.max(8, size)
   local style = self:TextStyleOf(cb.def)
-  Theme:SetFont(cb.text, opath, size, oflags, style)
-  Theme:SetFont(cb.time, npath, size, oflags, style)
+  Theme:ApplyFont("overlay", size, nil, true, style, cb.text)
+  Theme:ApplyFont("number", size, nil, true, style, cb.time)
   local vr, vg, vb = Theme:Hud("value")
   cb.text:SetTextColor(vr, vg, vb)
   cb.time:SetTextColor(vr, vg, vb)
@@ -156,12 +160,7 @@ function P:CastStop(cb, interrupted)
     cb.bar:SetValue(1)
     cb.text:SetText("Interrupted")
     cb.time:SetText("")
-    self.ctx:After(0.6, function()
-      if not cb.casting and not cb.preview then
-        cb.flashing = nil
-        cb:Hide()
-      end
-    end)
+    self.ctx:After(0.6, cb.flashEnd)
     return
   end
   cb.flashing = nil
@@ -271,10 +270,13 @@ function P:BuildCostShadow(b)
 end
 
 -- A few lines for /ks report about what the game hands over (readable or hidden), so a test shows why nothing
--- appears; at most a handful a session.
+-- appears; at most a handful a session. A line that has to be built is built only while lines are still taken.
+local COST_TRACE_MAX = 6
+function P:CostTracing() return (self.costTraced or 0) < COST_TRACE_MAX end
+
 function P:CostTrace(line)
   self.costTraced = (self.costTraced or 0) + 1
-  if self.costTraced <= 6 then self.ctx:Log("INFO", "cost " .. line) end
+  if self.costTraced <= COST_TRACE_MAX then self.ctx:Log("INFO", "cost " .. line) end
 end
 
 local function shown(v)
@@ -282,33 +284,45 @@ local function shown(v)
   return tostring(v)
 end
 
+-- The readable costs of the cast starting now ({ type, cost } each, for Model.PowerCost), reused from cast to cast.
+local plainCosts = {}
+
 function P:CostStart(guid, spellId)
   local b = self.buttons.player
   local c = b and b.costShadow
   if not c or not self.ctx:Get("costPreview") then return end
   if not b.power:IsShown() then self:CostTrace("skipped: the power bar is hidden") return end
-  if isSecret(spellId) or not spellId then self:CostTrace("skipped: spell id " .. shown(spellId)) return end
+  if isSecret(spellId) or not spellId then
+    if self:CostTracing() then self:CostTrace("skipped: spell id " .. shown(spellId)) end
+    return
+  end
   local lookup = (C_Spell and C_Spell.GetSpellPowerCost) or GetSpellPowerCost
   if not lookup then self:CostTrace("skipped: the client has no spell cost lookup") return end
   local ok, costs = pcall(lookup, spellId)
   if not ok or isSecret(costs) or type(costs) ~= "table" then
-    self:CostTrace(("spell %d: cost list %s"):format(spellId, ok and shown(costs) or "error"))
+    if self:CostTracing() then self:CostTrace(("spell %d: cost list %s"):format(spellId, ok and shown(costs) or "error")) end
     return
   end
-  -- Only what the game lets addons read.
-  local plain, hidden = {}, 0
+  -- Only what the game lets addons read, in the reused list.
+  local n, hidden = 0, 0
   for _, entry in ipairs(costs) do
     if type(entry) == "table" and not isSecret(entry.type) and not isSecret(entry.cost) then
-      plain[#plain + 1] = { type = entry.type, cost = entry.cost }
+      n = n + 1
+      local e = plainCosts[n] or {}
+      plainCosts[n] = e
+      e.type, e.cost = entry.type, entry.cost
     else
       hidden = hidden + 1
     end
   end
+  for i = #plainCosts, n + 1, -1 do plainCosts[i] = nil end
   local ptype = UnitPowerType("player")
   if isSecret(ptype) then ptype = nil end
-  local cost, ctype = Model.PowerCost(plain, ptype)
-  self:CostTrace(("spell %d: %d costs (%d hidden), bar power %s -> %s"):format(spellId, #costs, hidden, shown(ptype),
-    cost and (cost .. " of type " .. tostring(ctype)) or "nothing to show"))
+  local cost, ctype = Model.PowerCost(plainCosts, ptype)
+  if self:CostTracing() then
+    self:CostTrace(("spell %d: %d costs (%d hidden), bar power %s -> %s"):format(spellId, #costs, hidden, shown(ptype),
+      cost and (cost .. " of type " .. tostring(ctype)) or "nothing to show"))
+  end
   if not cost then return end
   c.fade:Stop()
   c:SetAlpha(1)

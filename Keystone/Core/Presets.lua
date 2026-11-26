@@ -38,12 +38,15 @@ function Presets.BackgroundOpacity(over)
   return with({ key = "bgAlpha", type = "range", label = "Background opacity", min = 0, max = 1, step = 0.05, default = 0.85 }, over)
 end
 
-Presets.VISIBILITY_HINT = "combat, group, raid, instance, resting, mounted, target, mod:alt, mouseover; e.g. [combat] hide; show"
+-- The rule language in one line, shown under the picker's custom rules box.
+Presets.VISIBILITY_HINT = "combat, group, raid, instance, resting, mounted, target, mouseover, mod, mod:alt, mod:shift, mod:ctrl (no before one negates it: nocombat); actions show, hide, fade; e.g. [combat] hide; show"
 
--- default: the rule text, e.g. "show" or "[combat] show; fade".
+-- default: the rule text, e.g. "show" or "[combat] show; fade". Stored as that text; the page draws it as the
+-- visibility picker (widget = "visibility", UI/OptionsGen.lua): a "Show" choice (Always, Only when, Except when,
+-- Custom rules), Fade when idle and the conditions as checkboxes, with the typed rules under Custom rules.
 function Presets.Visibility(default, over)
-  return with({ key = "visibility", type = "text", label = "Rules", default = default or "show", width = 300,
-    validate = function(v) return ns.Layout.ValidateVisibility(v) end, hint = Presets.VISIBILITY_HINT }, over)
+  return with({ key = "visibility", type = "text", widget = "visibility", label = "Show", default = default or "show",
+    width = 300, validate = function(v) return ns.Layout.ValidateVisibility(v) end }, over)
 end
 
 function Presets.IdleOpacity(over)
@@ -69,4 +72,19 @@ function Presets.ItemToggles(items, prefix, on, over)
     list[#list + 1] = with({ key = prefix .. item.id, type = "toggle", label = item.label, default = on(item) == true }, over)
   end
   return list
+end
+
+-- One field of every option in a plugin's option list, by key, through groups: the map a plugin's
+-- OnSettingChanged routes by. K.Options.Collect(P.options, "refresh") -> { [key] = refresh, ... }; options
+-- without the field are left out.
+function Presets.Collect(options, field)
+  local map = {}
+  local function walk(list)
+    for _, o in ipairs(list or {}) do
+      if o.type == "group" then walk(o.children)
+      elseif o.key and o[field] ~= nil then map[o.key] = o[field] end
+    end
+  end
+  walk(options)
+  return map
 end

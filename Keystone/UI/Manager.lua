@@ -142,7 +142,7 @@ function Manager:LayoutBody()
   -- With the category column, content starts right of it at the top of the body (the summary sits at the
   -- column's foot); without it, below the tab row.
   local left = self.navWidth and (self.navWidth + 18) or 0
-  local top = self.navWidth and 0 or (Theme:M("row") + 10)
+  local top = self.navWidth and 0 or (Theme:M("row") + Theme:M("pad"))
   if self.banner:IsShown() then
     self.banner:ClearAllPoints()
     self.banner:SetPoint("TOPLEFT", body, "TOPLEFT", left, -top)
@@ -169,7 +169,7 @@ end
 
 function Manager:ShowTab(tab)
   self.tab = tab
-  self.tabs:SetSelected(tab)
+  self.tabs:SetValue(tab)
   for key, page in pairs(self.pages) do page:SetShown(key == tab) end
   self:Refresh()
 end

@@ -8,7 +8,6 @@
 -- have from the setting for all frames.
 local _, U = ...
 local Model, P = U.Model, U.Plugin
-local K = LibStub("Keystone-1.0")
 
 -- Settings a frame can have its own choice for: the options marked own (sizes come from Model.SIZE_OPTS).
 P.OWN_KEYS = Model.OptionFacts({ P.options }).own

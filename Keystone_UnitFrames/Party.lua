@@ -156,6 +156,7 @@ function P:ApplyParty()
   self:PartyDriver()
   self:LayoutParty()
   self:ApplyPartyDebuffs()
+  if next(self.partyAuras) then self:WatchPanelAlpha("party") end
   self:SyncPartyPreview()
 end
 
@@ -337,6 +338,9 @@ function P:SyncPartyPreview()
   if not want and not self.partyPreviewOn then return end
   self:PartyPreview(want)
 end
+-- For ctx:Secure, made once.
+local function syncPartyPreview() P:SyncPartyPreview() end
+U.Shared.syncPartyPreview = syncPartyPreview
 
 function P:ToggleTestParty()
   local ctx = self.ctx
@@ -352,7 +356,7 @@ function P:ToggleTestParty()
   -- The button is on the settings page, so the window is open (it may have opened before the plugin was on, and
   -- so before its KS_SETTINGS_WINDOW): the test party lasts until it and the mover are closed.
   if self.partyTest then self.settingsShown = true end
-  ctx:Secure(function() P:SyncPartyPreview() end)
+  ctx:Secure(syncPartyPreview)
   ctx:Feedback("toast", { text = self.partyTest and "Test party on" or "Test party off",
     sub = self.partyTest and "Until you close the settings window and the mover" or nil, kind = "info", priority = "low" })
 end

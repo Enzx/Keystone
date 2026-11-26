@@ -1,4 +1,9 @@
 -- Keystone: widget kit. Every widget reads theme tokens and restyles itself on theme change.
+--
+-- Every control that holds a value answers the same two methods: SetValue(v) shows a value without calling the
+-- control's change handler (pages load stored values with it), and GetValue() returns what it shows. Toggle:
+-- true/false; Slider: a number; Dropdown, Segmented, NavList and the 3x3 place picker: the value of the item
+-- picked; EditBox: its text; ColorSwatch: a hex color.
 local _, ns = ...
 local Util, Compat, Theme, Media, Anim = ns.Util, ns.Compat, ns.Theme, ns.Media, ns.Anim
 local W = {}
@@ -183,14 +188,19 @@ function W.Tip(frame, title, text)
   frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
+-- A panel's frame, shadow and art drawn again after a flag they read changed.
+local function restylePanel(f)
+  Theme:Restyle(f)
+  if f.shadow then Theme:Restyle(f.shadow) end
+  if f.art then Theme:Restyle(f.art) end
+end
+
 -- A panel shown inside another one (the XP bar on the status bar) draws no frame, shadow or background.
 function W.SetEmbedded(f, on)
   on = on and true or false
   if f._ksEmbedded == on then return end
   f._ksEmbedded = on
-  Theme:Restyle(f)
-  if f.shadow then Theme:Restyle(f.shadow) end
-  if f.art then Theme:Restyle(f.art) end
+  restylePanel(f)
 end
 
 -- A panel's own shell (an element's look and its Advanced choices, UI/Elements.lua): shell = { frameless = true }
@@ -204,9 +214,7 @@ function W.SetShell(f, shell)
   if old and shell and old.frameless == shell.frameless and old.background == shell.background
     and old.border == shell.border then return end
   f._ksShell = shell and { frameless = shell.frameless and true or nil, background = shell.background, border = shell.border } or nil
-  Theme:Restyle(f)
-  if f.shadow then Theme:Restyle(f.shadow) end
-  if f.art then Theme:Restyle(f.art) end
+  restylePanel(f)
 end
 
 -- Panel -------------------------------------------------------------------------------------------
@@ -628,18 +636,21 @@ end
 
 -- Toggle ----------------------------------------------------------------------------------------------
 -- onChange(checked, toggle) runs after a click; t:SetOnChange(fn) replaces it. (A Blizzard checkbox flips
--- itself before its click handler runs, so pages never flip toggles by hand.)
+-- itself before its click handler runs, so pages never flip toggles by hand.) SetValue/GetValue take and give
+-- true or false; SetChecked/GetChecked, the game's names for a checkbox, do the same.
 function W.Toggle(parent, onChange)
   if native() then
     local c = tryCreate("CheckButton", parent, "SettingsCheckboxTemplate") or tryCreate("CheckButton", parent, "UICheckButtonTemplate")
     if c then
       c._native, c._onChange = true, onChange
-      local rawGet = c.GetChecked
-      function c:GetChecked() return rawGet(self) and true or false end
+      local rawGet, rawSet = c.GetChecked, c.SetChecked
+      function c:GetValue() return rawGet(self) and true or false end
+      function c:SetValue(v) rawSet(self, v and true or false) end
+      c.GetChecked, c.SetChecked = c.GetValue, c.SetValue
       function c:Refresh() end
       function c:SetOnChange(fn) self._onChange = fn end
       c:SetScript("OnClick", function(self)
-        if self._onChange then self._onChange(self:GetChecked(), self) end
+        if self._onChange then self._onChange(self:GetValue(), self) end
       end)
       return c
     end
@@ -660,10 +671,11 @@ function W.Toggle(parent, onChange)
     if on then knob:SetPoint("RIGHT", -3, 0) else knob:SetPoint("LEFT", 3, 0) end
     self:SetAlpha(self:IsEnabled() and 1 or DISABLED_ALPHA)
   end
-  function t:SetChecked(v) self.checked = v and true or false self:Refresh() end
-  function t:GetChecked() return self.checked end
+  function t:SetValue(v) self.checked = v and true or false self:Refresh() end
+  function t:GetValue() return self.checked end
+  t.SetChecked, t.GetChecked = t.SetValue, t.GetValue
   t:SetScript("OnClick", function(self)
-    self:SetChecked(not self.checked)
+    self:SetValue(not self.checked)
     if self._onChange then self._onChange(self.checked, self) end
   end)
   t:SetScript("OnEnable", function(self) self:Refresh() end)
@@ -677,6 +689,18 @@ end
 local function sliderSetEnabled(self, on)
   if on then self:Enable() else self:Disable() end
   self:SetAlpha(on and 1 or DISABLED_ALPHA)
+end
+
+-- SetValue shows a value without calling onChange (the frame's own SetValue fires OnValueChanged, which the
+-- handlers below skip while silent); after() runs once it is shown. GetValue is the frame's own.
+local function silentSetValue(s, after)
+  local raw = s.SetValue
+  function s:SetValue(v)
+    self.silent = true
+    raw(self, v)
+    self.silent = false
+    if after then after() end
+  end
 end
 
 -- The options window's minimal slider: OptionsSliderTemplate without its labels and frame, redrawn with the
@@ -714,11 +738,7 @@ local function nativeSlider(parent, minV, maxV, step, onChange)
   s:SetScript("OnValueChanged", function(self, value, userInput)
     if userInput ~= false and not self.silent and onChange then onChange(value, self) end
   end)
-  function s:SetValueSilent(v)
-    self.silent = true
-    self:SetValue(v)
-    self.silent = false
-  end
+  silentSetValue(s)
   s.SetEnabled = sliderSetEnabled
   return s
 end
@@ -763,48 +783,47 @@ function W.Slider(parent, minV, maxV, step, onChange)
     if userInput ~= false and not self.silent and onChange then onChange(value, self) end
   end)
   s:SetScript("OnSizeChanged", updateFill)
-  function s:SetValueSilent(v)
-    self.silent = true
-    self:SetValue(v)
-    self.silent = false
-    updateFill()
-  end
+  silentSetValue(s, updateFill)
   s.SetEnabled = sliderSetEnabled
   return s
 end
 
 -- EditBox -------------------------------------------------------------------------------------------------
 -- opts: mono, onCommit(text), onChange(text), commitOnEnter (only Enter commits; clicking away doesn't)
+-- Its colors follow the theme like every other widget's: Refresh paints them from the theme in effect, on every
+-- theme change, focus change and SetInvalid.
 function W.EditBox(parent, opts)
   opts = opts or {}
   local e = native() and tryCreate("EditBox", parent, "InputBoxTemplate")
   if e then
-    -- Blizzard's input box draws its own frame; invalid input shows as red text.
+    -- Blizzard's input box draws its own dark frame on every theme: light text, the theme's danger color while
+    -- the input is invalid.
     e._native = true
-    e:SetAutoFocus(false)
     e:SetHeight(22)
-    function e:Refresh() end
-    function e:SetInvalid(on)
-      self.invalid = on and true or false
+    function e:Refresh()
       if self.invalid then self:SetTextColor(Theme:C("danger")) else self:SetTextColor(1, 1, 1) end
     end
+    Theme:Style(e, function(o) o:Refresh() end)
   else
     e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
-    e:SetAutoFocus(false)
     e:SetTextInsets(8, 8, 0, 0)
     e._role = opts.mono and "number" or "body"
     function e:Refresh()
       local border = self.invalid and "danger" or (self:HasFocus() and "accent" or "borderStrong")
       W.Backdrop(self, "surface3", border)
+      self:SetTextColor(Theme:C("text"))
+      if self.SetHighlightColor then self:SetHighlightColor(Theme:C("accent", 0.35)) end
     end
-    function e:SetInvalid(on) self.invalid = on and true or false self:Refresh() end
     Theme:Style(e, function(o)
       o:SetHeight(Theme:M("row"))
       W.ApplyFont(o, o._role)
-      o:SetTextColor(Theme:C("text"))
       o:Refresh()
     end)
   end
+  e:SetAutoFocus(false)
+  function e:SetInvalid(on) self.invalid = on and true or false self:Refresh() end
+  function e:SetValue(text) self:SetText(text ~= nil and tostring(text) or "") end
+  function e:GetValue() return self:GetText() end
   e:SetScript("OnEditFocusGained", function(self) self.before = self:GetText() self:Refresh() end)
   e:SetScript("OnEditFocusLost", function(self)
     self:Refresh()
@@ -835,24 +854,33 @@ function W.EditBox(parent, opts)
 end
 
 -- Color swatch --------------------------------------------------------------------------------------------
-function W.ColorSwatch(parent, getHex, setHex)
+-- onChange(hex) runs for every color the picker shows (and with the old color when it is cancelled).
+-- SetValue(hex)/GetValue(): the hex shown (RRGGBB, no #).
+function W.ColorSwatch(parent, onChange)
   local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
   b:SetSize(24, 16)
   local sw = b:CreateTexture(nil, "ARTWORK")
   sw:SetPoint("TOPLEFT", 1, -1)
   sw:SetPoint("BOTTOMRIGHT", -1, 1)
   W.Backdrop(b, "surface3", "borderStrong", nil, "small")
-  function b:Refresh() sw:SetColorTexture(Util.HexToRGB(getHex() or "FFFFFF")) end
+  function b:SetValue(hex)
+    self.value = hex
+    sw:SetColorTexture(Util.HexToRGB(hex or "FFFFFF"))
+  end
+  function b:GetValue() return self.value end
   -- SetEnabled is the button's own; the swatch shows it by dimming.
   b:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
   b:SetScript("OnDisable", function(self) self:SetAlpha(DISABLED_ALPHA) end)
-  b:SetScript("OnClick", function()
-    local r, g, bb = Util.HexToRGB(getHex() or "FFFFFF")
-    Compat.OpenColorPicker(r, g, bb,
-      function(nr, ng, nb) setHex(Util.RGBToHex(nr, ng, nb)) b:Refresh() end,
-      function(cr, cg, cb) setHex(Util.RGBToHex(cr, cg, cb)) b:Refresh() end)
+  local function pick(r, g, bb)
+    local hex = Util.RGBToHex(r, g, bb)
+    b:SetValue(hex)
+    if onChange then onChange(hex) end
+  end
+  b:SetScript("OnClick", function(self)
+    local r, g, bb = Util.HexToRGB(self.value or "FFFFFF")
+    Compat.OpenColorPicker(r, g, bb, pick, pick)
   end)
-  b:Refresh()
+  b:SetValue(nil)
   return b
 end
 
@@ -887,22 +915,21 @@ function W.Dot(parent, size)
 end
 
 -- Segmented control ---------------------------------------------------------------------------------------------
--- items = { {value=, text=} }
+-- items = { {value=, text=} }; onSelect(value) after a click. SetSelected is the old name of SetValue, kept for
+-- the unit frames' settings panel (Keystone_UnitFrames/FrameSettings.lua).
 function W.Segmented(parent, items, onSelect)
   local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   W.Backdrop(f, "surface3", "borderStrong")
   f.buttons = {}
-  local x = 2
   for _, item in ipairs(items) do
     local b = W.Button(f, item.text, "ghost", function()
-      f:SetSelected(item.value)
+      f:SetValue(item.value)
       if onSelect then onSelect(item.value) end
     end)
     b.value = item.value
-    b:SetPoint("LEFT", f, "LEFT", x, 0)
-    x = x + b:GetWidth() + 2
     f.buttons[#f.buttons + 1] = b
   end
+  -- Placed here, now and after every theme change.
   Theme:Style(f, function(o)
     local h = Theme:M("row")
     o:SetHeight(h)
@@ -917,10 +944,12 @@ function W.Segmented(parent, items, onSelect)
     end
     o:SetWidth(px)
   end)
-  function f:SetSelected(value)
+  function f:SetValue(value)
     self.value = value
     for _, b in ipairs(self.buttons) do b:SetSelected(b.value == value) end
   end
+  function f:GetValue() return self.value end
+  f.SetSelected = f.SetValue
   return f
 end
 
@@ -1024,7 +1053,7 @@ function W.OpenMenu(owner, items, current, onPick)
   m.scroll:SetVerticalScroll(0)
 end
 
--- getItems() -> items; onSelect(value)
+-- getItems() -> items; onSelect(value) after a pick. SetValue(value)/GetValue(): the value shown.
 -- The options window's dropdown (WowStyle1DropdownTemplate, the modern menu with radio entries).
 local function nativeDropdown(parent, getItems, onSelect)
   local d = tryCreate("DropdownButton", parent, "WowStyle1DropdownTemplate")
@@ -1046,6 +1075,7 @@ local function nativeDropdown(parent, getItems, onSelect)
     self.value = value
     if self.GenerateMenu then self:GenerateMenu() end
   end
+  function d:GetValue() return self.value end
   function d:SetLabel() end
   function d:Refresh() end
   return d
@@ -1078,6 +1108,7 @@ function W.Dropdown(parent, getItems, onSelect)
     end
     self.label:SetText(value ~= nil and tostring(value) or "")
   end
+  function d:GetValue() return self.value end
   d:SetScript("OnClick", function(self)
     W.OpenMenu(self, getItems(), self.value, function(item)
       self:SetValue(item.value)
@@ -1410,6 +1441,7 @@ function W.Expander(parent, text, onToggle)
 end
 
 -- Category list (the options window's left column): items = { {value, text} }, onSelect(value).
+-- SetValue(value)/GetValue(): the entry selected. Entries are a row tall, in the density in effect.
 -- The selected entry is marked with the options list's own art when the client has it.
 function W.NavList(parent, items, onSelect, width)
   local f = CreateFrame("Frame", nil, parent)
@@ -1418,13 +1450,8 @@ function W.NavList(parent, items, onSelect, width)
   local blizz = native()
   local activeAtlas = blizz and hasAtlas("Options_List_Active") and "Options_List_Active"
   local hoverAtlas = blizz and hasAtlas("Options_List_Hover") and "Options_List_Hover"
-  local y = 0
   for _, item in ipairs(items) do
     local b = CreateFrame("Button", nil, f)
-    b:SetHeight(24)
-    b:SetPoint("TOPLEFT", 0, -y)
-    b:SetPoint("TOPRIGHT", 0, -y)
-    y = y + 26
     b.value = item.value
     local sel = b:CreateTexture(nil, "BACKGROUND")
     sel:SetAllPoints()
@@ -1445,13 +1472,24 @@ function W.NavList(parent, items, onSelect, width)
     text:SetText(item.text)
     b.sel, b.text = sel, text
     b:SetScript("OnClick", function()
-      f:SetSelected(item.value)
+      f:SetValue(item.value)
       if onSelect then onSelect(item.value) end
     end)
     f.buttons[#f.buttons + 1] = b
   end
-  f:SetHeight(y)
-  function f:SetSelected(value)
+  Theme:Style(f, function(o)
+    local h, y = Theme:M("row"), 0
+    for _, b in ipairs(o.buttons) do
+      b:SetHeight(h)
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", 0, -y)
+      b:SetPoint("TOPRIGHT", 0, -y)
+      y = y + h + 2
+    end
+    o:SetHeight(math_max(1, y))
+  end)
+  function f:GetValue() return self.value end
+  function f:SetValue(value)
     self.value = value
     for _, b in ipairs(self.buttons) do
       local on = b.value == value

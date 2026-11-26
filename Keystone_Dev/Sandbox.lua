@@ -1,7 +1,9 @@
 -- In-game leak test: a sandbox plugin registers one of each thing plugins register through ctx (events, a unit
 -- event, a message, timers, a job, both kinds of hook, a panel with a visibility rule, a theme binding, a provided
 -- capability) and queues secure work from OnDisable. Toggling it 100 times must leave nothing behind, must not
--- stack hooks and must not grow memory noticeably. Run it out of combat: secure work then runs at once.
+-- stack hooks and must not grow memory noticeably. Then every real plugin and adapter running in this session is
+-- toggled the same way (KeystoneDevRunner.ToggleNodes). Run it out of combat: secure work then runs at once.
+-- Offline, Keystone/tests/specs/Leaks.lua runs the same checks on the plugins and adapters that load there.
 local K = LibStub("Keystone-1.0")
 local P = K:NewPlugin("dev.sandbox")
 P.title = "Dev sandbox"
@@ -107,4 +109,18 @@ KeystoneSpec("A declared capability with a contract must be provided", function(
   L.failed[id] = nil
   R.contracts["dev.sandbox.strict"] = nil
   L:RemoveVirtual(id)
+end, { ingame = true })
+
+-- The real plugins and adapters as they run in this session (the dev sandboxes left out): each one is disabled and
+-- enabled three times, must leave nothing behind and must stack nothing. Afterwards the same ones run as before.
+KeystoneSpec("Leak test: toggle every running plugin and adapter", function(T, ns)
+  T.ok(not InCombatLockdown(), "run the self-test out of combat")
+  local L = ns.Lifecycle
+  local ids = {}
+  for _, id in ipairs(L.activeOrder) do
+    if not id:find("^dev%.") then ids[#ids + 1] = id end
+  end
+  T.ok(#ids > 0, "something runs")
+  KeystoneDevRunner.ToggleNodes(T, L, ids, 3)
+  for _, id in ipairs(ids) do T.ok(L.active[id], id .. " runs again") end
 end, { ingame = true })

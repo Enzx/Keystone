@@ -340,9 +340,6 @@ function P:SwingLayout()
   end
   if n == 0 or h <= 0 then return end
   local Theme = self.ctx:Theme()
-  local npath = Theme:Font("number")
-  local _, _, oflags = Theme:Font("overlay")
-  oflags = (oflags and oflags ~= "") and oflags or "OUTLINE"
   local vr, vg, vb = Theme:Hud("value")
   local laneH = math.max(2, (h - GAP * (n - 1)) / n)
   local size = math.max(7, math.min(self.ctx:Get("fontSize"), math.floor(laneH + 4)))
@@ -354,7 +351,7 @@ function P:SwingLayout()
     b.holder:SetPoint("TOPLEFT", root, "TOPLEFT", 0, y)
     b.holder:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, y)
     b.holder:SetHeight(laneH)
-    Theme:SetFont(b.time, npath, size, oflags)
+    Theme:ApplyFont("number", size, nil, true, nil, b.time) -- over the bar: outlined
     b.time:SetTextColor(vr, vg, vb)
     b.time:ClearAllPoints()
     b.time:SetPoint("RIGHT", b.holder, "RIGHT", -3, 0)
@@ -554,23 +551,18 @@ function P:SwingDisable()
   self.swingOn = false
 end
 
-local LOOK_KEYS = { mainColor = true, offColor = true, rangedColor = true, fontSize = true }
-local LANE_KEYS = { swing = true, swingMain = true, swingOff = true, swingRanged = true }
-local OPT_KEYS = { swingReady = true, swingTime = true, parryHaste = true, nextSwing = true }
-
--- Returns true when the key belonged to the swing timer.
-function P:SwingSettingChanged(ctx, key)
-  if LOOK_KEYS[key] then
-    self:SwingLook()
-  elseif LANE_KEYS[key] then
-    self:SwingApply()
-  elseif OPT_KEYS[key] then
+-- Setting changes, by the option's refresh field (ClassicExtras.lua): the bars' colors and font, which bars run,
+-- the options read on every swing, the panel's visibility rules.
+local ROUTES = {
+  look = function(self) self:SwingLook() end,
+  lanes = function(self) self:SwingApply() end,
+  options = function(self)
     self:SwingOptsRead()
     self:SwingLayout()
-  elseif key == "visibility" then
-    if self.swingMade then ctx:ApplyPanelVisibility(PANEL) end
-  else
-    return false
-  end
-  return true
+  end,
+  visibility = function(self, ctx) if self.swingMade then ctx:ApplyPanelVisibility(PANEL) end end,
+}
+
+function P:SwingRefresh(ctx, what)
+  ROUTES[what](self, ctx)
 end

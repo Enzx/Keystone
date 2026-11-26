@@ -9,7 +9,8 @@ ns.Settings = Settings
 -- min/max/step (range), values (select: list of strings, {value,text} or function), mediatype (media),
 -- validate(value) -> ok, message, requiresReload, children (group), func (execute),
 -- hidden (stored and checked like any other, but not on the plugin's page; shown by the plugin itself),
--- widget = "spots" (select: a 3x3 grid of places around a frame instead of a dropdown),
+-- widget = "spots" (select: a 3x3 grid of places around a frame instead of a dropdown), widget = "visibility"
+-- (text holding a visibility rule: the visibility picker, K.Options.Visibility),
 -- inherit() -> value (unset, the option takes this value from elsewhere, e.g. the setting for all frames;
 -- inheritLabel says from where).
 -- An option that only matters while another one allows it is drawn muted on the page and its control doesn't
@@ -146,11 +147,9 @@ function Settings:Set(pluginId, key, value)
   return true
 end
 
--- After a bulk change (import, undo): tell active plugins about every key whose value changed.
--- before: { pluginId = { key = value } } as the profile store looked before the change.
-function Settings:NotifyAll(before)
-  local now = Storage.profile.settings
-  local ids = {}
+-- Every { pluginId, key } whose stored value differs between two stores ({ pluginId = { key = value } }). Pure.
+function Settings.ChangedKeys(before, now)
+  local out, ids = {}, {}
   for id in pairs(before) do ids[id] = true end
   for id in pairs(now) do ids[id] = true end
   for id in pairs(ids) do
@@ -158,18 +157,35 @@ function Settings:NotifyAll(before)
     local keys = {}
     for k in pairs(old) do keys[k] = true end
     for k in pairs(new) do keys[k] = true end
-    local plugin = Registry.plugins[id]
-    local ctx = plugin and plugin.ctx
     for key in pairs(keys) do
-      if old[key] ~= new[key] then
-        local opt = self:Find(id, key)
-        if opt and opt.requiresReload then self.pendingReload[id .. "." .. key] = true end
-        local after = self:Get(id, key)
-        if plugin and plugin.OnSettingChanged and ctx and ctx.active then
-          Guard:Try(ctx, "OnSettingChanged", plugin.OnSettingChanged, plugin, ctx, key, after)
-        end
-        Bus:Send("KS_SETTING_CHANGED", id, key, after)
+      if old[key] ~= new[key] then out[#out + 1] = { id = id, key = key } end
+    end
+  end
+  return out
+end
+
+-- After a bulk change (import, undo, Reset everything): tell active plugins about every key whose value changed.
+-- before: { pluginId = { key = value } } as the profile store looked before the change; charBefore, when given,
+-- the same for this character's own store (Reset everything clears both).
+function Settings:NotifyAll(before, charBefore)
+  local changed = Settings.ChangedKeys(before, Storage.profile.settings)
+  if charBefore then
+    for _, e in ipairs(Settings.ChangedKeys(charBefore, Storage.char.settings)) do changed[#changed + 1] = e end
+  end
+  local told = {}
+  for _, e in ipairs(changed) do
+    local id, key = e.id, e.key
+    if not told[id .. "." .. key] then
+      told[id .. "." .. key] = true
+      local opt = self:Find(id, key)
+      if opt and opt.requiresReload then self.pendingReload[id .. "." .. key] = true end
+      local after = self:Get(id, key)
+      local plugin = Registry.plugins[id]
+      local ctx = plugin and plugin.ctx
+      if plugin and plugin.OnSettingChanged and ctx and ctx.active then
+        Guard:Try(ctx, "OnSettingChanged", plugin.OnSettingChanged, plugin, ctx, key, after)
       end
+      Bus:Send("KS_SETTING_CHANGED", id, key, after)
     end
   end
 end

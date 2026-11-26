@@ -41,6 +41,7 @@ UI\Feedback.lua
 UI\Layout.lua
 UI\Elements.lua
 UI\Settings.lua
+UI\Reset.lua
 UI\Skins.lua
 UI\OptionsGen.lua
 UI\StylePopover.lua

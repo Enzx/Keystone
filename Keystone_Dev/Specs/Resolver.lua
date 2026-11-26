@@ -11,7 +11,7 @@ local function node(id, t)
 end
 local function cap(name, spec) return { name = name, spec = spec } end
 local function resolve(ns, nodes, extra)
-  local input = { nodes = nodes, pins = {}, contracts = {}, coreVersion = "1.0.0", flavor = "classic" }
+  local input = { nodes = nodes, pins = {}, contracts = {}, coreVersion = "1.0.0" }
   for k, v in pairs(extra or {}) do input[k] = v end
   return ns.Resolver.Resolve(input)
 end
@@ -81,20 +81,20 @@ end)
 KeystoneSpec("Resolver: eligibility", function(T, ns)
   local plan = resolve(ns, {
     node("off", { enabled = false }),
-    node("retailonly", { flavors = { retail = true } }),
     node("newapi", { api = "^2" }),
     node("gone", { available = false, unavailableReason = "Foo is not loaded" }),
     node("broken", { manifestErrors = { "bad id" } }),
-    node("essential", { essential = true }),
+    node("fine", { api = "^1.0" }),
   }, { safeMode = false })
   T.eq(state(plan, "off"), "disabled")
-  T.eq(state(plan, "retailonly"), "blocked")
   T.eq(state(plan, "newapi"), "blocked")
   T.eq(state(plan, "gone"), "inactive")
   T.eq(state(plan, "broken"), "failed")
-  plan = resolve(ns, { node("normal"), node("essential", { essential = true }) }, { safeMode = true })
-  T.eq(state(plan, "normal"), "disabled")
-  T.eq(state(plan, "essential"), "active")
+  T.eq(state(plan, "fine"), "active")
+  plan = resolve(ns, { node("normal"), node("adapter.x", { kind = "adapter" }) }, { safeMode = true })
+  T.eq(state(plan, "normal"), "disabled", "safe mode turns every plugin off")
+  T.eq(state(plan, "adapter.x"), "disabled", "and every adapter")
+  T.eq(plan.order, {})
 end)
 
 KeystoneSpec("Resolver: declared conflicts", function(T, ns)

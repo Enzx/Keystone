@@ -26,7 +26,8 @@ function Manager:CreateShare()
   local prev = partsLabel
   for _, part in ipairs(Share.PARTS) do
     local row = CreateFrame("Frame", nil, body)
-    row:SetSize(220, 24)
+    row:SetWidth(220)
+    Theme:Style(row, function(o) o:SetHeight(Theme:M("row")) end)
     row:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, prev == partsLabel and -8 or -4)
     local t = W.Toggle(row, function(v)
       p.selected[part.id] = v or nil
@@ -115,7 +116,7 @@ function Manager:CreateShare()
 
   function p:SetMode(m)
     self.mode = m
-    mode:SetSelected(m)
+    mode:SetValue(m)
     self.result = nil
     wipe(self.selected)
     eb:SetText("")
@@ -162,7 +163,7 @@ function Manager:CreateShare()
     for id, row in pairs(self.toggles) do
       local available = self.mode == "export" or present[id] or false
       row.toggle:SetEnabled(available)
-      row.toggle:SetChecked(available and self.selected[id])
+      row.toggle:SetValue(available and self.selected[id])
       W.SetTextColor(row.label, available and "text2" or "textMuted")
       if available and self.selected[id] then any = true end
     end

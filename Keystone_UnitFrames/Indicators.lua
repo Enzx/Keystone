@@ -22,6 +22,10 @@ function P:UpdateFaction(b)
   self:SyncSlotTiles(b)
 end
 
+-- The badge's file for each name, made once.
+local FACTION_FILE = {}
+for _, name in ipairs({ "FFA", "Horde", "Alliance" }) do FACTION_FILE[name] = Model.FACTION_TEXTURE .. name end
+
 function P:UpdateFactionIcon(b)
   local f = b.faction
   local mode = self:Opt(b.def, "factionIcon")
@@ -33,7 +37,7 @@ function P:UpdateFactionIcon(b)
   if mode == "pvp" and truthy(ffa) then name = "FFA"
   elseif readable(faction) and (faction == "Horde" or faction == "Alliance") then name = faction end
   if not name then f:Hide() return end
-  f:SetTexture(Model.FACTION_TEXTURE .. name)
+  f:SetTexture(FACTION_FILE[name])
   f:SetAlpha(1)
   if mode == "pvp" and name ~= "FFA" then
     local flagged = UnitIsPVP(unit)
@@ -136,23 +140,24 @@ function P:ColorGlow(b)
   end
 end
 
+local function stopGlow(b)
+  b.glowAnim:Stop()
+  b.glowHolder:Hide()
+end
+
 function P:UpdateCombat(b)
   local holder = b and b.glowHolder
   if not holder or b.preview then return end
-  local function stop()
-    b.glowAnim:Stop()
-    holder:Hide()
-  end
-  if not self.ctx:Get("combatGlow") or not active(b) then stop() return end
+  if not self.ctx:Get("combatGlow") or not active(b) then stopGlow(b) return end
   local flag = UnitAffectingCombat(b.unit)
   if isSecret(flag) then
     holder:Show()
-    if not pcall(holder.SetAlphaFromBoolean, holder, flag, 1, 0) then stop() return end
+    if not pcall(holder.SetAlphaFromBoolean, holder, flag, 1, 0) then stopGlow(b) return end
   elseif flag then
     holder:SetAlpha(1)
     holder:Show()
   else
-    stop()
+    stopGlow(b)
     return
   end
   if self.ctx:Theme():ReducedMotion() then

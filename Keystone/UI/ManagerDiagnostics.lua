@@ -42,7 +42,7 @@ function Manager:CreateDiagnosticsPage()
   text:SetJustifyV("TOP")
   text:SetWordWrap(true)
   function page.Refresh()
-    safe:SetChecked(Storage.db.safeModeNext)
+    safe:SetValue(Storage.db.safeModeNext)
     text:SetText(Telemetry:Report(Manager:ReportExtra()))
     scroll:SetContentHeight(text:GetStringHeight() + 20)
   end

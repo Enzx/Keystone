@@ -50,6 +50,90 @@ function Layout.ValidateVisibility(s)
   return true
 end
 
+-- The visibility picker (the "Show" row of a plugin page, OptionsGen), so nobody has to type rules. Pure: rule
+-- strings in and out, for the specs. A picker state is { mode, conds = { [condition] = true }, fade }:
+--   always   "show", or "fade" when Fade when idle is on; then its conditions keep the element at full opacity:
+--            "[combat] show; [mod:alt] show; fade"
+--   only     shown while any condition holds, hidden otherwise: "[combat] show; hide" ("[combat] fade; hide" with
+--            fade); no condition at all is "hide"
+--   except   hidden while any condition holds: "[combat] hide; show" ("[combat] hide; fade" with fade)
+--   custom   anything else; the rule is kept as it was typed
+-- Each condition gets a clause of its own (several clauses: any of them), in the order of the list below.
+Layout.VISIBILITY_CONDITIONS = {
+  { key = "combat", label = "In combat" },
+  { key = "group", label = "In a group" },
+  { key = "raid", label = "In a raid" },
+  { key = "instance", label = "In an instance" },
+  { key = "resting", label = "Resting" },
+  { key = "mounted", label = "Mounted" },
+  { key = "target", label = "With a target" },
+  { key = "mouseover", label = "Mouse over it" },
+  { key = "mod:alt", label = "Alt held" },
+  { key = "mod:shift", label = "Shift held" },
+  { key = "mod:ctrl", label = "Ctrl held" },
+  { key = "mod", label = "Any modifier held" },
+}
+Layout.VISIBILITY_MODES = {
+  { value = "always", text = "Always" },
+  { value = "only", text = "Only when" },
+  { value = "except", text = "Except when" },
+  { value = "custom", text = "Custom rules" },
+}
+local PICKABLE = {}
+for _, c in ipairs(Layout.VISIBILITY_CONDITIONS) do PICKABLE[c.key] = true end
+
+-- The rule a picker state stands for; nil for custom (the typed rule stands).
+function Layout.VisibilityRule(state)
+  local mode, fade = state and state.mode, state and state.fade and true or false
+  local base, action
+  if mode == "always" then
+    if not fade then return "show" end
+    base, action = "fade", "show"
+  elseif mode == "only" then
+    base, action = "hide", fade and "fade" or "show"
+  elseif mode == "except" then
+    base, action = fade and "fade" or "show", "hide"
+  else
+    return nil
+  end
+  local parts = {}
+  for _, c in ipairs(Layout.VISIBILITY_CONDITIONS) do
+    if state.conds and state.conds[c.key] then parts[#parts + 1] = "[" .. c.key .. "] " .. action end
+  end
+  parts[#parts + 1] = base
+  return table.concat(parts, "; ")
+end
+
+-- (clause action, last action) -> mode, fade
+local PICKED = {
+  ["show|fade"] = { "always", true }, ["show|hide"] = { "only", false }, ["fade|hide"] = { "only", true },
+  ["hide|show"] = { "except", false }, ["hide|fade"] = { "except", true },
+}
+
+-- The picker state for a rule: what the picker shows. A rule it can't express (several conditions in one clause,
+-- a negated or unknown condition, mixed actions, an unconditional clause before the last) is { mode = "custom" }.
+function Layout.VisibilityPick(rule)
+  local custom = { mode = "custom", conds = {}, fade = false }
+  local rules = Layout.ValidateVisibility(rule) and Layout.ParseVisibility(rule)
+  if not rules then return custom end
+  local last = rules[#rules]
+  if #last.conds > 0 then return custom end
+  if #rules == 1 then
+    if last.action == "hide" then return { mode = "only", conds = {}, fade = false } end
+    return { mode = "always", conds = {}, fade = last.action == "fade" }
+  end
+  local conds, action = {}, rules[1].action
+  for i = 1, #rules - 1 do
+    local r = rules[i]
+    local c = r.conds[1]
+    if #r.conds ~= 1 or r.action ~= action or not PICKABLE[c] or conds[c] then return custom end
+    conds[c] = true
+  end
+  local picked = PICKED[action .. "|" .. last.action]
+  if not picked then return custom end
+  return { mode = picked[1], conds = conds, fade = picked[2] }
+end
+
 local function condTrue(c, p)
   local negate = false
   if c:sub(1, 2) == "no" and (KNOWN[c:sub(3)] or c:sub(3) == "mouseover") then negate, c = true, c:sub(3) end
@@ -179,8 +263,9 @@ function Layout:FlushLocked()
   end
 end
 
-function Layout:ApplyPosition(p)
-  if p.secure and InCombatLockdown() then self:DeferLocked(p) return end
+-- asked: the player made the change (Reset everything): a secure panel in combat says it moves after combat.
+function Layout:ApplyPosition(p, asked)
+  if p.secure and InCombatLockdown() then self:DeferLocked(p, asked) return end
   local f, spec = p.frame, p.spec
   local pos = Storage.profile.layout[p.id] or {}
   local def = spec.default or {}
@@ -381,8 +466,8 @@ function Layout:Refit(id)
   if p then self:ApplyPosition(p) end
 end
 
-function Layout:ApplyAll()
-  for _, p in pairs(self.panels) do self:ApplyPosition(p) end
+function Layout:ApplyAll(asked)
+  for _, p in pairs(self.panels) do self:ApplyPosition(p, asked) end
   self:EvaluateAll()
 end
 

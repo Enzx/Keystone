@@ -16,6 +16,7 @@ local HELP = {
   "/ks pin <capability> <provider-id> | /ks pin <capability> (clear)",
   "/ks plan - pending reload actions and conflicts  ·  /ks apply - apply them and reload",
   "/ks get <plugin.key> | set <plugin.key> <value> | reset <plugin.key>",
+  "/ks reset - reset everything on this profile to defaults (asks first, Undo after)",
   "/ks profile [name] - show or switch profile (new names copy the current one)",
   "/ks art [known|none|default] - pick panel art (open the spellbook or a profession first to use its art)",
   "/ks theme <name> | accent <theme|class|RRGGBB> | density <comfortable|compact> | feedback <off|subtle|normal|expressive>",
@@ -25,7 +26,7 @@ local HELP = {
   "/ks welcome - the first-run style prompt again",
   "/ks diag - diagnostics tab  ·  /ks report - copyable report  ·  /ks telemetry clear",
   "/ks selftest - run tests (loads Keystone_Dev)  ·  /ks profile-cpu on|off",
-  "/ks safe on|off - safe mode on next login (only essential plugins)",
+  "/ks safe on|off - safe mode on next login (plugins and adapters off)",
 }
 
 local handlers = {}
@@ -93,8 +94,10 @@ handlers.set = function(path, ...)
   out(ok and (id .. "." .. key .. " = " .. tostring(Settings:Get(id, key))) or ("not saved: " .. tostring(err)))
 end
 
+-- No argument: Reset everything, through the same confirmation as Appearance > Reset profile.
 handlers.reset = function(path)
-  local id, key = Settings:SplitPath(path or "")
+  if not path then ns.Manager:ConfirmResetEverything() return end
+  local id, key = Settings:SplitPath(path)
   if id then
     Settings:Set(id, key, nil)
     out(id .. "." .. key .. " reset to inherited")

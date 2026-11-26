@@ -267,10 +267,8 @@ function P:StyleCell(f)
   f.absorb:SetStatusBarColor(0.85, 0.92, 1, 0.55)
 
   -- Text drawn on a bar fill: the overlay role (outlined) in the tooltip's light text, readable on every theme.
-  local path, _, flags = Theme:Font("overlay")
-  Theme:SetFont(f.name, path, f.font, flags)
-  Theme:SetFont(f.status, path, math.max(Model.MIN_FONT, f.font - 1), flags)
-  Theme:SetFont(f.hp, path, math.max(Model.MIN_FONT, f.font - 1), flags)
+  Theme:ApplyFont("overlay", f.font, nil, false, nil, f.name)
+  Theme:ApplyFont("overlay", math.max(Model.MIN_FONT, f.font - 1), nil, false, nil, f.status, f.hp)
   if look.name == "white" then f.name:SetTextColor(1, 1, 1) else f.name:SetTextColor(vr, vg, vb) end
   f.status:SetTextColor(vr, vg, vb, 0.85)
   f.hp:SetTextColor(vr, vg, vb, 0.85)

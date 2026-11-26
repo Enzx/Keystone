@@ -201,6 +201,18 @@ function Model.AuraAttach(place, w, h, o)
   return corner, x, y
 end
 
+-- The opacity of a row attached to a frame, from the opacity of the frame's panel (alpha) and the unit frames' idle
+-- opacity (idle). The row stays opaque through the idle fade: at full opacity down to the idle opacity, then down to
+-- 0 with the panel, which goes below it only while its visibility rules make it invisible (in combat, where it
+-- can't be hidden). An idle opacity of 0 can't be told from that: the row then shows while the panel shows at all.
+function Model.AuraRowAlpha(alpha, idle)
+  alpha = alpha or 1
+  if alpha >= 1 then return 1 end
+  if not idle or idle <= 0 then return alpha > 0 and 1 or 0 end
+  if alpha >= idle then return 1 end
+  return alpha / idle
+end
+
 -- A frame's own aura panel. buffs, debuffs: { perRow, rows, size, gap } for each kind in the panel, nil for one
 -- that isn't.
 --

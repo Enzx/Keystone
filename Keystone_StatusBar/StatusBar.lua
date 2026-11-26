@@ -65,45 +65,53 @@ local function fillsBetween(ctx)
     "used at the start or end, or when the bar isn't full width"
 end
 
--- Sections follow the design language: Look, Content, the XP bar, Clicks, Visibility.
+-- Sections follow the design language: Look, Content, the XP bar, Clicks, Visibility. refresh: what a change redoes
+-- (ROUTES, at the end of the file).
 P.options = {
   K.Options.Header("Look"),
-  { key = "fullWidth", type = "toggle", label = "Full width", default = true, hint = "along the top or bottom edge of the screen" },
+  { key = "fullWidth", type = "toggle", label = "Full width", default = true, hint = "along the top or bottom edge of the screen",
+    refresh = "span" },
   { key = "edge", type = "select", label = "Screen edge", default = "TOP",
     values = { { value = "TOP", text = "Top" }, { value = "BOTTOM", text = "Bottom" } }, hint = "or drag it in /ks move",
-    requires = "fullWidth" },
-  { key = "height", type = "range", label = "Height", min = 16, max = 40, step = 1, default = 22 },
-  K.Options.FontSize(),
-  { key = "icons", type = "toggle", label = "Icons", default = true },
-  { key = "labels", type = "toggle", label = "Labels", default = false, hint = "short names before the values" },
-  { key = "statusColors", type = "toggle", label = "Status colors", default = true, hint = "green, yellow and red for latency, durability, ammo and the hearthstone" },
-  K.Options.BackgroundOpacity({ disabled = function() return P.look == "minimal", "Minimal has no background" end }),
+    requires = "fullWidth", refresh = "span" },
+  { key = "height", type = "range", label = "Height", min = 16, max = 40, step = 1, default = 22, refresh = "look" },
+  K.Options.FontSize({ refresh = "look" }),
+  { key = "icons", type = "toggle", label = "Icons", default = true, refresh = "look" },
+  { key = "labels", type = "toggle", label = "Labels", default = false, hint = "short names before the values",
+    refresh = "look" },
+  { key = "statusColors", type = "toggle", label = "Status colors", default = true, hint = "green, yellow and red for latency, durability, ammo and the hearthstone",
+    refresh = "look" },
+  K.Options.BackgroundOpacity({ disabled = function() return P.look == "minimal", "Minimal has no background" end,
+    refresh = "look" }),
 
   K.Options.Header("Content"),
   { key = "order", type = "text", label = "Order", default = DEFAULT_ORDER, width = 460,
     validate = function(v) return Pack.ValidOrder(v, KNOWN) end,
     hint = "these names, commas between: " .. table.concat(KNOWN, ", ")
-      .. "; those before | sit on the left, after it on the right; names left out go at the end" },
-  { type = "group", label = "Shows", children = K.Options.ItemToggles(ITEMS, "show_", itemOn) },
+      .. "; those before | sit on the left, after it on the right; names left out go at the end", refresh = "look" },
+  { type = "group", label = "Shows", children = K.Options.ItemToggles(ITEMS, "show_", itemOn, { refresh = "look" }) },
   { key = "clock", type = "select", label = "Clock", default = "local",
-    values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } }, requires = "show_time" },
-  { key = "clock24", type = "toggle", label = "24-hour clock", default = true, requires = "show_time" },
+    values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } }, requires = "show_time",
+    refresh = "look" },
+  { key = "clock24", type = "toggle", label = "24-hour clock", default = true, requires = "show_time",
+    refresh = "look" },
   { key = "goldScope", type = "select", label = "Gold counts", default = "all",
     values = { { value = "all", text = "All characters" }, { value = "faction", text = "This faction" }, { value = "self", text = "This character" } },
-    requires = "show_gold" },
+    requires = "show_gold", refresh = "look" },
   { key = "bagsFormat", type = "select", label = "Bag slots", default = "free",
-    values = { { value = "free", text = "Free" }, { value = "both", text = "Free / total" } }, requires = "show_bags" },
+    values = { { value = "free", text = "Free" }, { value = "both", text = "Free / total" } }, requires = "show_bags",
+    refresh = "look" },
   { key = "ammoWarn", type = "range", label = "Ammo warning below", min = 0, max = 2000, step = 50, default = 200,
-    requires = "show_ammo", disabled = needsStatusColors },
+    requires = "show_ammo", disabled = needsStatusColors, refresh = "look" },
 
   K.Options.Header("XP bar"),
   { key = "showXP", type = "toggle", label = "XP bar in the status bar", default = true,
-    hint = "the XP Bar plugin's bar, in a slot of this one", disabled = noXPBar },
+    hint = "the XP Bar plugin's bar, in a slot of this one", disabled = noXPBar, refresh = "xp" },
   { key = "xpPlace", type = "select", label = "XP bar place", default = "fill",
     values = { { value = "fill", text = "Between the groups" }, { value = "start", text = "At the start" }, { value = "end", text = "At the end" } },
-    requires = "showXP", disabled = noXPBar },
+    requires = "showXP", disabled = noXPBar, refresh = "look" },
   { key = "xpWidth", type = "range", label = "Width", min = 120, max = 900, step = 10, default = 360,
-    requires = "showXP", disabled = fillsBetween },
+    requires = "showXP", disabled = fillsBetween, refresh = "look" },
 
   K.Options.Header("Clicks"),
   { key = "clickMap", type = "toggle", label = "Coordinates open the world map", default = true, requires = "show_coords" },
@@ -115,8 +123,8 @@ P.options = {
 
   K.Options.Header("Visibility"),
   K.Options.Tooltip(),
-  K.Options.Visibility("show"),
-  K.Options.IdleOpacity(),
+  K.Options.Visibility("show", { refresh = "visibility" }),
+  K.Options.IdleOpacity({ refresh = "visibility" }),
   K.Options.ResetPosition("status.bar"),
 }
 
@@ -689,14 +697,9 @@ function P:ApplyLook()
   W.SetFill(self.bg, "surface1", ctx:Get("bgAlpha"))
   self.bg:SetShown(self.look ~= "minimal")
   local Theme = ctx:Theme()
-  local path, _, flags = Theme:Font("body")
-  local own = self.advanced and self.advanced.font and K:FontPath(self.advanced.font)
-  if own then path = own end
+  local font = K:FontPath(self.advanced and self.advanced.font)
   local size = ctx:Get("fontSize")
-  for _, cell in pairs(self.cells) do
-    Theme:SetFont(cell.text, path, size, flags)
-    Theme:SetFont(cell.label, path, size, flags)
-  end
+  for _, cell in pairs(self.cells) do Theme:ApplyFont("body", size, font, false, nil, cell.text, cell.label) end
   self:ApplyEdges()
   self:UpdateCells(true)
 end
@@ -1038,19 +1041,18 @@ function P:OnDisable(ctx)
   if InCombatLockdown() then ctx:Secure(function() P:HideSecure() end) else self:HideSecure() end
 end
 
-local LOOK_KEYS = { fontSize = true, icons = true, labels = true, statusColors = true, bgAlpha = true, height = true,
-  bagsFormat = true, ammoWarn = true, clock = true, clock24 = true, goldScope = true, order = true, xpPlace = true, xpWidth = true }
+-- Setting changes ---------------------------------------------------------------------------------------------------
+-- What each option's change redoes, from its refresh field (P.options); an option without one (the clicks, say) or a
+-- key that is no option lays the secure click buttons over the cells again.
+local REFRESH = K.Options.Collect(P.options, "refresh")
+local ROUTES = {
+  span = function(self, ctx) self:ApplySpan(ctx) end,
+  visibility = function(_, ctx) ctx:ApplyPanelVisibility("status.bar") end,
+  xp = function(self) self:SyncXP() end,
+  look = function(self) self:ApplyLook() end,
+  clicks = function(self) self:PlaceSecure() end,
+}
 
 function P:OnSettingChanged(ctx, key)
-  if key == "fullWidth" or key == "edge" then
-    self:ApplySpan(ctx)
-  elseif key == "visibility" or key == "idleAlpha" then
-    ctx:ApplyPanelVisibility("status.bar")
-  elseif key == "showXP" then
-    self:SyncXP()
-  elseif key:find("^show_") or LOOK_KEYS[key] then
-    self:ApplyLook()
-  else
-    self:PlaceSecure()
-  end
+  ROUTES[REFRESH[key] or "clicks"](self, ctx)
 end

@@ -63,7 +63,7 @@ function L:BuildNodes()
       local n = {
         id = m.id, kind = "plugin", addon = a.name, title = a.title, version = m.version, api = m.api,
         provides = m.provides, requires = m.requires, optional = m.optional, conflicts = m.conflicts,
-        priority = m.priority, flavors = m.flavors, essential = m.essential, category = m.category,
+        priority = m.priority, category = m.category,
         manifestErrors = m.errors,
       }
       n.enabled = policy.plugins[n.id] ~= false
@@ -136,9 +136,10 @@ function L:Resolve()
   end
   local plan = Resolver.Resolve({
     nodes = self.nodes, pins = Storage.profile.pins, contracts = Registry.contracts,
-    coreVersion = ns.API_VERSION, flavor = Compat.flavor, safeMode = self.safeMode,
+    coreVersion = ns.API_VERSION, safeMode = self.safeMode,
     loadedAddons = loaded, enabledAddons = enabled, knownConflicts = ns.KnownConflicts,
   })
+  self.resolvedContracts = Registry.contractGen
   -- Third-party addon policy for this profile -> reload actions.
   for _, name in ipairs(Util.SortedKeys(Storage.profile.thirdParty)) do
     local want = Storage.profile.thirdParty[name]
@@ -257,6 +258,7 @@ function L:EnableNode(id)
         if not ok then return self:MarkFailed(id, "LoadAddOn failed: " .. (reasonText(reason) or "?")) end
       end
       plugin = Registry.plugins[id]
+      if self:ContractsChanged() then return false end
     end
     if not plugin then
       return self:MarkFailed(id, ("%s did not call K:NewPlugin(%q)"):format(node.addon or "?", id))
@@ -312,6 +314,15 @@ function L:DisableNode(id, why)
   Bus:Send("KS_NODE_STATE", id, "disabled", why)
 end
 
+-- Whether a contract was defined since the plan was resolved (an addon that just loaded called K:DefineContract).
+-- Who runs may change with it (an exclusive capability gets one provider), so nothing more is enabled in this pass
+-- and the next one resolves again with the contract.
+function L:ContractsChanged()
+  if Registry.contractGen == self.resolvedContracts then return false end
+  self.needsRebuild = true
+  return true
+end
+
 -- Bring the running set in line with the current plan.
 function L:Apply()
   local plan = self.plan
@@ -324,15 +335,16 @@ function L:Apply()
     end
   end
   -- A node whose provider failed (or was skipped) in this pass waits: MarkFailed asks for another pass,
-  -- which re-resolves without the failed provider, instead of the dependent failing and staying failed.
+  -- which re-resolves without the failed provider, instead of the dependent failing and staying failed. After a
+  -- new contract every node waits for the next pass (ContractsChanged).
   local skipped = {}
   for _, id in ipairs(plan.order) do
     if not self.active[id] then
-      local blocked = false
+      local wait = self:ContractsChanged()
       for _, dep in ipairs(plan.deps[id] or {}) do
-        if skipped[dep] then blocked = true break end
+        if skipped[dep] then wait = true break end
       end
-      if blocked or not self:EnableNode(id) then skipped[id] = true end
+      if wait or not self:EnableNode(id) then skipped[id] = true end
     end
   end
   for cap, entry in pairs(plan.providers) do Registry:SetPrimary(cap, entry.primary) end
@@ -342,8 +354,10 @@ function L:Apply()
   end
 end
 
+-- A pass that failed a node or met a new contract asks for another. Each such pass settles a failure or a contract
+-- for the session, so the passes run out; the cap is a guard.
 function L:Rebuild()
-  for _ = 1, 5 do
+  for _ = 1, 20 do
     self.needsRebuild = false
     self:RefreshAddonStates()
     self:BuildNodes()
@@ -468,14 +482,18 @@ function L:Explain(id)
     local role = entry and (entry.primary == id and "selected" or "available") or "not active"
     out[#out + 1] = ("  provides %s@%s  (%s)"):format(p.name, p.spec or "1", role)
   end
+  -- The provider a requirement is wired to, by title.
+  local function providerOf(cap)
+    local entry = self.plan.providers[cap]
+    if not entry then return "none" end
+    local p = self.nodeById[entry.primary]
+    return p and p.title or entry.primary
+  end
   for _, r in ipairs(node.requires or {}) do
-    local entry = self.plan.providers[r.name]
-    out[#out + 1] = ("  requires %s%s  -> %s"):format(r.name, r.spec and ("@" .. r.spec) or "",
-      entry and (self.nodeById[entry.primary] and self.nodeById[entry.primary].title or entry.primary) or "none")
+    out[#out + 1] = ("  requires %s%s  -> %s"):format(r.name, r.spec and ("@" .. r.spec) or "", providerOf(r.name))
   end
   for _, r in ipairs(node.optional or {}) do
-    local entry = self.plan.providers[r.name]
-    out[#out + 1] = ("  optional %s  -> %s"):format(r.name, entry and entry.primary or "none")
+    out[#out + 1] = ("  optional %s  -> %s"):format(r.name, providerOf(r.name))
   end
   if st.fix then out[#out + 1] = "  fix: " .. st.fix end
   return out

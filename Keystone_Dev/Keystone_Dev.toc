@@ -18,4 +18,5 @@ Specs\Storage.lua
 Specs\Themes.lua
 Specs\DesignLanguage.lua
 Specs\Elements.lua
+Specs\Reset.lua
 Sandbox.lua

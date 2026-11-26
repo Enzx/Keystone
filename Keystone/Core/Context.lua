@@ -32,10 +32,10 @@ function Context:Unlisten(msg, fn) Bus:Unlisten(self, msg, fn) end
 function Context:Send(msg, ...) Bus:Send(msg, ...) end
 
 -- Capabilities -------------------------------------------------------------------
--- ctx:Use(cap) is a proxy to whichever provider is current: any method can be called on it, and with no provider
--- (or a provider without that method) the call does nothing and is logged once. ctx:Has(cap) says whether there
--- is a provider; ctx:HasMethod(cap, method) whether it has that method, for a method a contract does not require
--- (the proxy answers every name, so it cannot tell). ctx:UseRaw(cap) is the provider's own table, or nil.
+-- ctx:Use(cap) is a proxy to whichever provider is current. It answers the methods cap's contract declares; any
+-- other name raises an error in the plugin (Guard reports it). With no provider a declared method does nothing and
+-- is logged once. ctx:Has(cap) says whether there is a provider; ctx:HasMethod(cap, method) whether it has a
+-- method the contract does not declare, which the plugin then calls on ctx:UseRaw(cap), the provider's own table.
 function Context:Use(cap)
   local p = self.proxies[cap]
   if not p then

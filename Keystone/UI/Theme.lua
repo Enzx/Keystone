@@ -323,6 +323,32 @@ function Theme:SetFont(fs, path, size, flags, style)
   end
 end
 
+-- Element fonts: the one way a plugin resolves the font of its texts and applies it.
+-- The file and flags of an element's text in a role. file: a font file of the element's own in place of the role's
+-- face (K:FontPath of its Advanced font or of a font setting; nil keeps the role's); over: text drawn over the game
+-- or on a bar fill, which takes the overlay role's outline whatever its role (OUTLINE when the theme gives none), so
+-- figures in the number face are outlined like the names beside them.
+function Theme:ElementFont(role, file, over)
+  local path, _, flags = self:Font(role)
+  if over then
+    local _, _, outline = self:Font("overlay")
+    flags = outline ~= "" and outline or "OUTLINE"
+  end
+  return file or path, flags
+end
+
+-- Sets the font strings after style (nil ones are skipped) to ElementFont(role, file, over) at size, in a text
+-- style (style: the element's own, nil for the Appearance setting; see SetFont).
+--   Theme:ApplyFont("number", 12, nil, true, nil, bar.time)
+--   Theme:ApplyFont("body", size, K:FontPath(advanced.font), false, nil, cell.text, cell.label)
+function Theme:ApplyFont(role, size, file, over, style, ...)
+  local path, flags = self:ElementFont(role, file, over)
+  for i = 1, select("#", ...) do
+    local fs = select(i, ...)
+    if fs then self:SetFont(fs, path, size, flags, style) end
+  end
+end
+
 -- LibSharedMedia name and size of a role's font, for skinning addons that pick fonts by name.
 -- Returns nil when that font isn't registered (font pack missing), so skins leave the target's font alone.
 function Theme:FontFace(role)

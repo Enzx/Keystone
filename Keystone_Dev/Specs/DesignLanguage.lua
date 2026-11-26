@@ -107,9 +107,14 @@ KeystoneSpec("Design: option presets", function(T, ns)
   local f = O.FontSize({ default = 11 })
   T.eq({ f.key, f.label, f.min, f.max, f.default }, { "fontSize", "Font size", 8, 20, 11 })
   local v = O.Visibility("[combat] show; fade")
-  T.eq({ v.key, v.default }, { "visibility", "[combat] show; fade" })
+  T.eq({ v.key, v.type, v.widget, v.label, v.default }, { "visibility", "text", "visibility", "Show", "[combat] show; fade" },
+    "stored as rule text, drawn as the visibility picker")
   T.ok(v.validate("show"), "valid rule")
   T.ok(not v.validate("[nonsense] show"), "invalid rule")
+  local uf = O.Visibility("show", { hint = "frames", refresh = "visibility", requires = "on" })
+  T.eq({ uf.widget, uf.hint, uf.refresh, uf.requires, uf.default }, { "visibility", "frames", "visibility", "on", "show" },
+    "overrides still apply")
+  T.eq(O.Visibility().default, "show")
   T.eq(O.Tooltip().key, "showTooltip")
   T.eq(O.ResetPosition("a", "b").type, "execute")
   local r = O.ResetPosition("a", "b", { requires = "x" })
@@ -298,6 +303,16 @@ KeystoneSpec("Design: reset all settings of a plugin", function(T, ns)
     "profile and this character's values, hidden and grouped ones too; each from its own scope")
   T.ok(not Settings.RESET_SCOPES.global, "values kept for all profiles are left alone")
   T.eq(Settings.ResetList(opts, { profile = {} }, Settings.RESET_SCOPES), {}, "nothing stored: nothing to reset")
+
+  -- After a bulk change (import, Undo, Reset everything) plugins hear each key whose stored value changed.
+  local changed = Settings.ChangedKeys(
+    { a = { x = 1, y = 2 }, b = { z = true } },
+    { a = { x = 1, y = 3, w = 4 }, c = { v = "s" } })
+  local keys = {}
+  for _, e in ipairs(changed) do keys[#keys + 1] = e.id .. "." .. e.key end
+  table.sort(keys)
+  T.eq(keys, { "a.w", "a.y", "b.z", "c.v" }, "changed, added and removed values, by plugin")
+  T.eq(Settings.ChangedKeys({ a = { x = 1 } }, { a = { x = 1 } }), {}, "nothing changed")
 end)
 
 -- The settings window's pure parts (UI/Manager.lua). In-game the window is loaded already; offline it is loaded

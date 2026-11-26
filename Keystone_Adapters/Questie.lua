@@ -1,6 +1,9 @@
--- Questie: provides quest.db (ready state, quest update events, objective icons) via Questie.API.
+-- Questie: provides quest.db (ready state, quest update events, objective icons) via Questie.API, and skins
+-- Questie's tracker through its own settings.
 -- Questie has no unregister API, so one internal callback fans out to Keystone listeners,
 -- which can be removed again with :Off(token).
+-- No plugin uses quest.db yet: it is kept for the quest plugins planned on top of it, and the tracker skin works
+-- without a consumer.
 local _, A = ...
 local K = LibStub("Keystone-1.0")
 
@@ -54,7 +57,7 @@ end
 K:NewAdapter("adapter.questie", {
   title = "Questie",
   target = "Questie",
-  versions = ">=10",
+  versions = ">=10 <13", -- tested with 12.12 (Questie_Forever.toc); a new major version may change Questie.API
   version = "1.0.0",
   priority = 60,
   provides = { "quest.db@1" },

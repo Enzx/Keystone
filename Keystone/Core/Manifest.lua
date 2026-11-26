@@ -8,7 +8,7 @@ ns.Manifest = Manifest
 Manifest.PREFIX = "X-Keystone-"
 Manifest.ROLES = { plugin = true, adapters = true, media = true, core = true, dev = true }
 
-local ipairs, type, tonumber = ipairs, type, tonumber
+local ipairs, tonumber = ipairs, tonumber
 
 -- "chat.frame@^1, ui.skin@^1" -> { {name="chat.frame", spec="^1"}, {name="ui.skin", spec="^1"} }
 function Manifest.ParseCapList(s)
@@ -32,12 +32,6 @@ function Manifest.ParseConflicts(s)
     out[#out + 1] = { kind = kind, target = Util.Trim(target) }
   end
   return out
-end
-
-local function truthy(s)
-  if type(s) ~= "string" then return false end
-  s = s:lower()
-  return s == "1" or s == "true" or s == "yes"
 end
 
 -- Build a manifest from a field getter: get("Id") returns the X-Keystone-Id value.
@@ -82,12 +76,6 @@ function Manifest.Build(addonName, get, addonVersion)
   m.conflicts = Manifest.ParseConflicts(get("Conflicts"))
   m.priority = tonumber(get("Priority") or "") or 50
   m.category = get("Category") or "General"
-  local flavors = get("Flavors")
-  if flavors and flavors ~= "" then
-    m.flavors = {}
-    for _, f in ipairs(Util.Split(flavors, ",")) do m.flavors[f:lower()] = true end
-  end
-  m.essential = truthy(get("Essential"))
   return m
 end
 

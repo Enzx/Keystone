@@ -21,8 +21,16 @@ function K:NewPlugin(id) return Registry:NewPlugin(id) end
 --- Register an adapter for a third-party addon (see Core/Registry.lua for the fields).
 function K:NewAdapter(id, def) return Registry:NewAdapter(id, def) end
 
---- Define a capability contract: { major, exclusive, methods = {...}, events = {...}, description }.
-function K:DefineContract(name, def) return Registry:DefineContract(name, def) end
+--- Define the contract of a capability a plugin or adapter brings: K:DefineContract("map.pins", { exclusive = true,
+--- methods = { "AddPin", "RemovePin" }, description = "..." }). Call it when the file loads, before OnEnable; every
+--- provider of the capability may define it, with the same definition. ctx:Provide then checks the methods, ctx:Use
+--- answers only them, and an exclusive capability gets one provider (loading a plugin that defines a contract makes
+--- the host resolve again, ARCHITECTURE §3.4). An invalid definition, a different one for a contract already
+--- defined, or one for a built-in contract (Compat/Contracts.lua) raises an error in the caller.
+function K:DefineContract(name, def)
+  local contract, problem = Registry:DefineContract(name, def)
+  if not contract then error(problem, 2) end
+end
 
 function K:RegisterTheme(name, def) return ns.Theme:Register(name, def) end
 function K:RegisterMedia(mediatype, name, path) return ns.Media:Register(mediatype, name, path) end

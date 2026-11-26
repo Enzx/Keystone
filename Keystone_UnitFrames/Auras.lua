@@ -10,9 +10,9 @@
 -- everybody else's; debuffs lead on enemies. A row is attached to its frame (above, below, left or right of it)
 -- or sits in the frame's aura panel, placed and sized in the mover. Attached rows are children of the frame's
 -- secure unit button: the containers are protected, and as the button's children they follow it wherever the
--- frame goes and hide with it, with nothing to move in combat. Once a container lays out auras its size is secret:
--- the only thing anchored to one is the other row on the same side. Icons already made can't be restyled while
--- auras are secret, so a restyle then waits until they aren't.
+-- frame goes and hide with it, with nothing to move in combat; they don't fade with it (FadeRows). Once a container
+-- lays out auras its size is secret: the only thing anchored to one is the other row on the same side. Icons
+-- already made can't be restyled while auras are secret, so a restyle then waits until they aren't.
 local _, U = ...
 local Model = U.Model
 local P = U.Plugin
@@ -20,6 +20,7 @@ local K = LibStub("Keystone-1.0")
 
 local isSecret = U.Shared.isSecret
 local truthy = U.Shared.truthy
+local eventValid = U.Shared.eventValid
 local CAST_KEY = U.Shared.CAST_KEY
 local AURA, GAP = Model.AURA_ICON, Model.AURA_GAP
 local CROP = 0.08
@@ -54,9 +55,10 @@ local function aurasSecret()
   return false
 end
 
-local function eventValid(ev)
-  if C_EventUtils and C_EventUtils.IsEventValid then return C_EventUtils.IsEventValid(ev) end
-  return false
+-- Whether a unit is out of sight: it can't say whose an aura is then. A hidden answer counts as in sight.
+local function outOfSight(unit)
+  local visible = UnitIsVisible(unit)
+  return truthy(UnitExists(unit)) and not isSecret(visible) and not visible or false
 end
 
 local function dispelColor(t)
@@ -64,11 +66,6 @@ local function dispelColor(t)
   if c then return c.r, c.g, c.b end
   local f = Model.DISPEL_COLORS[t] or Model.DISPEL_COLORS.none
   return f[1], f[2], f[3]
-end
-
-local function numberFont(Theme)
-  local npath, _, flags = Theme:Font("number")
-  return npath, (flags and flags ~= "") and flags or "OUTLINE"
 end
 
 -- The time left's color by the seconds left (a step curve): the chosen color, the theme's warning red in the last
@@ -184,17 +181,18 @@ function P:StyleAuraButton(button, style)
   button.CooldownHolder:SetAlpha(style.swipe and 1 or 0)
   cd:SetDrawSwipe(style.swipe and true or false)
   local Theme = self.ctx:Theme()
-  local npath, flags = numberFont(Theme)
-  local path = style.font or npath
   local scale = style.size / AURA
-  Theme:SetFont(button.Count, path, Model.AuraTextSize(Model.AURA_STACK_TEXT, style.stackSize, scale), flags, style.textStyle)
+  -- The aura text font in place of the number font, outlined over the icon.
+  Theme:ApplyFont("number", Model.AuraTextSize(Model.AURA_STACK_TEXT, style.stackSize, scale), style.font, true,
+    style.textStyle, button.Count)
   local corner = Model.AuraTextPoint(style.stackPlace, "br")
   button.Count:ClearAllPoints()
   button.Count:SetPoint(corner.point, corner.x, corner.y)
   button.Count:SetJustifyH(corner.justify)
   -- The container keeps setting the count; hiding its holder hides it whatever the count.
   button.TextHolder:SetAlpha(style.stacks == false and 0 or 1)
-  Theme:SetFont(button.Countdown, path, Model.AuraTextSize(Model.AURA_TIME_TEXT, style.timeSize, scale), flags, style.textStyle)
+  Theme:ApplyFont("number", Model.AuraTextSize(Model.AURA_TIME_TEXT, style.timeSize, scale), style.font, true,
+    style.textStyle, button.Countdown)
   local at = Model.AuraTextPoint(style.timePlace, "t")
   button.Countdown:ClearAllPoints()
   button.Countdown:SetPoint(at.point, at.x, at.y)
@@ -255,7 +253,7 @@ local function initButton(button, kind, style, a)
   button.Countdown = button.CountdownHolder:CreateFontString(nil, "OVERLAY")
   button.Countdown:SetPoint("TOP", 0, -2)
   -- Fonts before the container sees the texts: it sets the stack count as soon as it has the font string.
-  local npath, flags = numberFont(P.ctx:Theme())
+  local npath, flags = P.ctx:Theme():ElementFont("number", nil, true)
   button.Count:SetFont(npath, Model.AURA_STACK_TEXT, flags)
   button.Countdown:SetFont(npath, Model.AURA_TIME_TEXT, flags)
 
@@ -268,19 +266,24 @@ local function initButton(button, kind, style, a)
 end
 
 -- Rows -------------------------------------------------------------------------------------------------------
+-- The client couldn't make a row (no aura containers, or a group refused): logged, told once, and no rows are made
+-- again this session.
+local function aurasUnavailable(message)
+  P.ctx:Log("WARN", message)
+  P.ctx:Feedback("toast", { text = "Unit Frames: auras unavailable", sub = "See /ks diag", kind = "warning", priority = "low" })
+  P.aurasUnsupported = true
+end
+
 -- A frame's rows, made once its unit button exists (b). Out of combat: the containers are protected.
 function P:BuildAuras(def, b)
   if self.aurasUnsupported or self.auras[def.id] then return end
   local a = { def = def, unit = def.unit, button = b, style = { buffs = {}, debuffs = {} }, hostile = false,
-              outOfSight = false, samples = {} }
+              outOfSight = false, samples = {}, attached = {} }
+  -- Made once: the new order after a change of hostility waits for combat to end (regroup).
+  a.arrange = function() P:ArrangeAuras(a) end
   for _, kind in ipairs(KINDS) do
     local ok, c = pcall(CreateFrame, "AuraContainer", nil, b, "CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
-    if not ok or not c then
-      self.ctx:Log("WARN", "aura rows aren't available on this client: " .. tostring(c))
-      self.ctx:Feedback("toast", { text = "Unit Frames: auras unavailable", sub = "See /ks diag", kind = "warning", priority = "low" })
-      self.aurasUnsupported = true
-      return
-    end
+    if not ok or not c then return aurasUnavailable("aura rows aren't available on this client: " .. tostring(c)) end
     for i, group in ipairs(GROUPS) do
       local style = { size = AURA }
       a.style[kind][group] = style
@@ -295,12 +298,7 @@ function P:BuildAuras(def, b)
         end,
         layout = { elementSpacing = GAP, lineSpacing = GAP, layoutIndex = i },
       })
-      if not added then
-        self.ctx:Log("WARN", "aura rows couldn't be set up: " .. tostring(err))
-        self.ctx:Feedback("toast", { text = "Unit Frames: auras unavailable", sub = "See /ks diag", kind = "warning", priority = "low" })
-        self.aurasUnsupported = true
-        return
-      end
+      if not added then return aurasUnavailable("aura rows couldn't be set up: " .. tostring(err)) end
     end
     c:SetEnabled(false)
     a[kind] = c
@@ -544,6 +542,10 @@ function P:ConfigureAuras(a)
     local shown = on and not a.preview and L.shown ~= "off" and L.host ~= nil
     c:SetEnabled(shown)
     if L.host then c:SetParent(L.host) end
+    -- Attached: opaque through the frame's fades (FadeRows); in its own panel it fades with the panel.
+    a.attached[kind] = L.host == b
+    c:SetIgnoreParentAlpha(a.attached[kind])
+    if not a.attached[kind] then c:SetAlpha(1) end
     c:SetShown(shown)
     if shown then
       c:SetScale(L.scale)
@@ -556,6 +558,7 @@ function P:ConfigureAuras(a)
       iconStyle(style, read, group == "mine" and read("auraBigMine"), look)
     end
   end
+  self:FadeRows(def.id)
   self:AuraFilters(a)
   self:ArrangeAuras(a)
   self:RestyleAuras(a)
@@ -577,8 +580,9 @@ function P:AuraFilters(a)
   end
 end
 
--- An empty row has no size, so the row after it on the same side simply takes its place.
+-- An empty row has no size, so the row after it on the same side simply takes its place. Out of combat.
 function P:ArrangeAuras(a)
+  a.arrangeQueued = nil
   placeRows(a, a, true, a.hostile)
 end
 
@@ -605,8 +609,26 @@ function P:RestyleWaiting()
   for a in pairs(self.restyleQueue) do self:RestyleAuras(a) end
 end
 
+-- Hostility and sight of the rows' unit regroup them: the filters at once, and which row sits next to the frame
+-- (debuffs first on enemies) once out of combat, since the containers are moved out of combat only, like their size
+-- (ConfigureAuras). Returns whether either changed.
+local function regroup(a)
+  local unit = a.unit
+  local hostile = truthy(UnitExists(unit)) and truthy(UnitCanAttack("player", unit)) or false
+  local away = outOfSight(unit)
+  if hostile == a.hostile and away == a.outOfSight then return false end
+  local flipped = hostile ~= a.hostile
+  a.hostile, a.outOfSight = hostile, away
+  P:AuraFilters(a)
+  if flipped and not a.arrangeQueued then
+    a.arrangeQueued = true
+    P.ctx:Secure(a.arrange)
+  end
+  return true
+end
+
 -- Points the rows at the frame's unit and refreshes them. Call it whenever the unit behind the token may have
--- changed (the containers follow UNIT_AURA by themselves, not target changes). Hostility and sight regroup them.
+-- changed (the containers follow UNIT_AURA by themselves, not target changes).
 function P:AuraUnit(id)
   local pa = self.partyAuras[id]
   if pa then return self:PartyAuraUnit(pa) end
@@ -616,37 +638,73 @@ function P:AuraUnit(id)
     return
   end
   if not self:AurasOn(id) or a.preview then return end
-  local unit = a.unit
-  local exists = truthy(UnitExists(unit))
-  local hostile = exists and truthy(UnitCanAttack("player", unit)) or false
-  local visible = exists and UnitIsVisible(unit)
-  local outOfSight = exists and not isSecret(visible) and not visible or false
-  if hostile ~= a.hostile or outOfSight ~= a.outOfSight then
-    local flipped = hostile ~= a.hostile
-    a.hostile, a.outOfSight = hostile, outOfSight
-    self:AuraFilters(a)
-    -- The game's aura containers are moved out of combat only, like their size (ConfigureAuras): in combat the
-    -- new order waits for combat to end.
-    if flipped then self.ctx:Secure(function() P:ArrangeAuras(a) end) end
-  end
+  regroup(a)
   for _, kind in ipairs(KINDS) do
-    a[kind]:SetUnit(unit)
+    a[kind]:SetUnit(a.unit)
     a[kind]:UpdateAllAuras()
   end
   self:AuraDiagnose(id)
+end
+
+-- The same unit's flags or faction changed (UNIT_FLAGS, UNIT_FACTION): of the rows, only a change of hostility or
+-- sight matters, and only then are they refreshed. The party's rows don't depend on hostility.
+function P:AuraRegroup(id)
+  local pa = self.partyAuras[id]
+  if pa then return self:PartyAuraSight(pa) end
+  local a = self.auras[id]
+  if not a or a.preview or not self:AurasOn(id) then return end
+  if regroup(a) then
+    for _, kind in ipairs(KINDS) do a[kind]:UpdateAllAuras() end
+  end
 end
 
 -- A unit going in or out of sight has no event: checked on the frames' ticker.
 function P:AuraSight(id)
   local a = self.auras[id]
   if not a or a.preview or not self:AurasOn(id) then return end
-  local unit = a.unit
-  local visible = UnitIsVisible(unit)
-  local outOfSight = truthy(UnitExists(unit)) and not isSecret(visible) and not visible or false
-  if outOfSight ~= a.outOfSight then
-    a.outOfSight = outOfSight
+  local away = outOfSight(a.unit)
+  if away ~= a.outOfSight then
+    a.outOfSight = away
     self:AuraFilters(a)
   end
+end
+
+-- Rows and the frame's fades -----------------------------------------------------------------------------------
+-- A row attached to a frame stays opaque through the frame's range fade (its unit button's alpha) and its idle fade
+-- (its panel's): the container ignores its parents' alpha and takes its own from the panel's (Model.AuraRowAlpha),
+-- so it still goes with a frame its visibility rules make invisible in combat; a hidden frame hides it as before.
+-- Alpha may change on the protected containers in combat, as the range fade's does on the unit buttons; whose alpha
+-- they ignore is set with their parent, out of combat (ConfigureAuras). The party's rows do the same through their
+-- clip frame. A row in its frame's own aura panel fades with that panel, as any panel's content does.
+
+-- The attached rows of a frame (id: player, target, focus, or "party" for the party's rows) at the opacity its
+-- panel's alpha gives them; alpha nil: the panel's alpha now.
+function P:FadeRows(id, alpha)
+  local pid = id == "party" and Model.PARTY_PANEL or Model.PanelId(id)
+  if alpha == nil then
+    local f = self.ctx:PanelFrame(pid)
+    alpha = f and f:GetAlpha() or 1
+  end
+  local row = Model.AuraRowAlpha(alpha, self.ctx:Get("idleAlpha"))
+  if id == "party" then
+    for _, pa in pairs(self.partyAuras) do pa.panel:SetAlpha(row) end
+    return
+  end
+  local a = self.auras[id]
+  if not a then return end
+  for _, kind in ipairs(KINDS) do
+    if a.attached[kind] then a[kind]:SetAlpha(row) end
+  end
+end
+
+-- Follows a panel's alpha (the host's visibility and idle fade set it) with the rows attached to its frames. Once
+-- per enable for each panel: teardown empties the hook's list (P.alphaWatched is new on every enable).
+function P:WatchPanelAlpha(id)
+  local pid = id == "party" and Model.PARTY_PANEL or Model.PanelId(id)
+  local f = self.alphaWatched[pid] == nil and self.ctx:PanelFrame(pid)
+  if not f then return end
+  self.alphaWatched[pid] = true
+  self.ctx:Hook(f, "SetAlpha", function(_, alpha) P:FadeRows(id, alpha) end)
 end
 
 -- Mover samples ---------------------------------------------------------------------------------------------
@@ -673,12 +731,11 @@ end
 function P:FillAuraSamples(a)
   local def, layout = a.def, a.layout
   local Theme = self.ctx:Theme()
-  local npath, flags = numberFont(Theme)
   local function read(key) return P:Opt(def, key) end
   local bigBy = read("auraBigMine") and read("auraBigBy") or 0
   local stacks, from = read("auraStacks"), timeFrom(Model.AuraTimeFrom(read("auraTimeShown")))
   local long = from and from > 60 and P:AuraTimeLong()
-  local path = K:FontPath(read("auraTextFont")) or npath
+  local font = K:FontPath(read("auraTextFont"))
   local textStyle = read("auraTextStyle")
   if textStyle == "keystone" then textStyle = nil end
   local at = Model.AuraTextPoint(read("auraTimePlace"), "t")
@@ -710,12 +767,14 @@ function P:FillAuraSamples(a)
         if kind == "debuffs" then s.edge:SetColorTexture(dispelColor(types[(i - 1) % #types + 1]))
         else s.edge:SetColorTexture(er, eg, eb, ea) end
         local scale = p.size / AURA
-        Theme:SetFont(s.count, path, Model.AuraTextSize(Model.AURA_STACK_TEXT, read("auraStackSize"), scale), flags, textStyle)
+        Theme:ApplyFont("number", Model.AuraTextSize(Model.AURA_STACK_TEXT, read("auraStackSize"), scale), font, true,
+          textStyle, s.count)
         s.count:ClearAllPoints()
         s.count:SetPoint(corner.point, corner.x, corner.y)
         s.count:SetJustifyH(corner.justify)
         s.count:SetText(stacks and i % 3 == 2 and tostring(i % 4 + 2) or "")
-        Theme:SetFont(s.countdown, path, Model.AuraTextSize(Model.AURA_TIME_TEXT, read("auraTimeSize"), scale), flags, textStyle)
+        Theme:ApplyFont("number", Model.AuraTextSize(Model.AURA_TIME_TEXT, read("auraTimeSize"), scale), font, true,
+          textStyle, s.countdown)
         s.countdown:ClearAllPoints()
         s.countdown:SetPoint(at.point, at.x, at.y)
         s.countdown:SetJustifyH(at.justify)
@@ -777,22 +836,18 @@ function P:PartyOnlyDispel()
   return ctx:Get("auraPartyDispel") or ctx:Get("auraDebuffs") == "dispel"
 end
 
-local function partyAurasFail(err)
-  P.ctx:Log("WARN", "party debuff rows couldn't be set up: " .. tostring(err))
-  P.ctx:Feedback("toast", { text = "Unit Frames: auras unavailable", sub = "See /ks diag", kind = "warning", priority = "low" })
-  P.aurasUnsupported = true
-end
-
 -- Out of combat (it creates frames on a secure button).
 function P:BuildPartyDebuffs(b)
   if self.aurasUnsupported or self.partyAuras[b.def.id] then return end
   local clip = CreateFrame("Frame", nil, b)
   clip:SetClipsChildren(true)
   clip:SetFrameLevel(b:GetFrameLevel() + 6)
+  -- Opaque through the member's range fade and the party's idle fade (FadeRows).
+  clip:SetIgnoreParentAlpha(true)
   local a = { party = true, def = b.def, unit = b.unit, button = b, panel = clip, style = { debuffs = {} },
               outOfSight = false, count = { debuffs = Model.PARTY_DEBUFFS } }
   local ok, c = pcall(CreateFrame, "AuraContainer", nil, clip, "CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
-  if not ok or not c then partyAurasFail(c) return end
+  if not ok or not c then return aurasUnavailable("party debuff rows couldn't be set up: " .. tostring(c)) end
   for i, group in ipairs(PARTY_GROUPS) do
     local style = { size = AURA }
     a.style.debuffs[group] = style
@@ -807,7 +862,7 @@ function P:BuildPartyDebuffs(b)
       end,
       layout = { elementSpacing = GAP, lineSpacing = GAP, layoutIndex = i },
     })
-    if not added then partyAurasFail(err) return end
+    if not added then return aurasUnavailable("party debuff rows couldn't be set up: " .. tostring(err)) end
   end
   c:SetEnabled(false)
   c:SetPoint("TOPLEFT", clip, "TOPLEFT", 0, 0)
@@ -865,6 +920,7 @@ function P:ConfigurePartyDebuffs(a)
   end
   local function read(key) return ctx:Get(key) end
   for _, style in pairs(a.style.debuffs) do iconStyle(style, read, false, self:Opt(a.def, "look")) end
+  self:FadeRows("party")
   self:PartyDebuffFilters(a)
   self:RestyleAuras(a)
   if a.preview then self:FillPartyDebuffSamples(a) end
@@ -881,25 +937,17 @@ end
 -- Points the row at the member's unit and refreshes it (the unit behind party1..4 changes with the roster).
 function P:PartyAuraUnit(a)
   if not a or a.preview or not a.button.enabled or not self:PartyDebuffsOn() then return end
-  local unit = a.unit
-  local visible = UnitIsVisible(unit)
-  local outOfSight = truthy(UnitExists(unit)) and not isSecret(visible) and not visible or false
-  if outOfSight ~= a.outOfSight then
-    a.outOfSight = outOfSight
-    self:PartyDebuffFilters(a)
-  end
-  a.debuffs:SetUnit(unit)
+  self:PartyAuraSight(a)
+  a.debuffs:SetUnit(a.unit)
   a.debuffs:UpdateAllAuras()
 end
 
 -- Going in or out of sight has no event: checked on the frames' ticker.
 function P:PartyAuraSight(a)
   if a.preview or not a.button.enabled or not self:PartyDebuffsOn() then return end
-  local unit = a.unit
-  local visible = UnitIsVisible(unit)
-  local outOfSight = truthy(UnitExists(unit)) and not isSecret(visible) and not visible or false
-  if outOfSight ~= a.outOfSight then
-    a.outOfSight = outOfSight
+  local away = outOfSight(a.unit)
+  if away ~= a.outOfSight then
+    a.outOfSight = away
     self:PartyDebuffFilters(a)
   end
 end

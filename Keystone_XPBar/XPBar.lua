@@ -47,54 +47,61 @@ local function embeddedAlone(ctx)
 end
 
 -- Sections follow the design language: Look, Content, the bar's own (Resting, Info line, Statistics, Feedback),
--- Visibility.
+-- Visibility. refresh: what a change redoes (ROUTES, at the end of the file).
 P.options = {
   K.Options.Header("Look"),
-  K.Options.FontSize({ hint = "level, side text and the text on the bar" }),
-  { key = "color", type = "color", label = "XP color", theme = "color.accent" },
-  { key = "questColor", type = "color", label = "Quest color", default = "FFB32E" },
+  K.Options.FontSize({ hint = "level, side text and the text on the bar", refresh = "look" }),
+  { key = "color", type = "color", label = "XP color", theme = "color.accent", refresh = "look" },
+  { key = "questColor", type = "color", label = "Quest color", default = "FFB32E", refresh = "look" },
   { key = "questAlpha", type = "range", label = "Quest opacity", min = 0.1, max = 1, step = 0.05, default = 0.45,
-    requires = "showQuestXP" },
-  { key = "restedColor", type = "color", label = "Rested color", default = "3894FF" },
+    requires = "showQuestXP", refresh = "look" },
+  { key = "restedColor", type = "color", label = "Rested color", default = "3894FF", refresh = "look" },
   { key = "restedAlpha", type = "range", label = "Rested opacity", min = 0.1, max = 1, step = 0.05, default = 0.3,
-    requires = "showRested" },
-  { key = "showSegments", type = "toggle", label = "Segments", default = true, hint = "20 parts, like the default bar" },
+    requires = "showRested", refresh = "look" },
+  { key = "showSegments", type = "toggle", label = "Segments", default = true, hint = "20 parts, like the default bar",
+    refresh = "look" },
   { key = "lineThickness", type = "range", label = "Line thickness", min = 1, max = 8, step = 1, default = 3,
-    hint = "the bar's height as a line", disabled = function() return P.look ~= "minimal", "pick the Minimal look first" end },
+    hint = "the bar's height as a line", disabled = function() return P.look ~= "minimal", "pick the Minimal look first" end,
+    refresh = "look" },
   { key = "shadedFill", type = "toggle", label = "Shaded fill", default = true, hint = "a shadow along the bottom of the fill",
-    disabled = function() return P.blizzardLook, "Blizzard's bar art has its own shading" end },
-  { key = "animate", type = "toggle", label = "Animate changes", default = true, hint = "glide and flash on gains" },
+    disabled = function() return P.blizzardLook, "Blizzard's bar art has its own shading" end, refresh = "look" },
+  { key = "animate", type = "toggle", label = "Animate changes", default = true, hint = "glide and flash on gains",
+    refresh = "fills" },
 
   K.Options.Header("Content"),
   { key = "text", type = "select", label = "Side text", default = "cur",
     values = { { value = "cur", text = "Current / max" }, { value = "pct", text = "Percent" },
                { value = "left", text = "Remaining" }, { value = "none", text = "Off" } },
-    hint = "the figures to the right of the bar" },
-  { key = "showLevel", type = "toggle", label = "Level", default = true, hint = "\"Lv 23\" to the left of the bar" },
+    hint = "the figures to the right of the bar", refresh = "layout" },
+  { key = "showLevel", type = "toggle", label = "Level", default = true, hint = "\"Lv 23\" to the left of the bar",
+    refresh = "layout" },
   { key = "showPercent", type = "toggle", label = "Percent on the bar", default = false,
-    hint = "in the middle of the fill; gives way to the bar text" },
-  { key = "showQuestXP", type = "toggle", label = "Quest XP", default = true, hint = "completed quests in your log" },
-  { key = "showRested", type = "toggle", label = "Rested XP", default = true },
+    hint = "in the middle of the fill; gives way to the bar text", refresh = "texts" },
+  { key = "showQuestXP", type = "toggle", label = "Quest XP", default = true, hint = "completed quests in your log",
+    refresh = "fills" },
+  { key = "showRested", type = "toggle", label = "Rested XP", default = true, refresh = "fills" },
   { key = "barText", type = "select", label = "Bar text", default = "hover",
     values = { { value = "hover", text = "On mouseover" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } },
-    hint = "a line of the readings below, written over the bar" },
+    hint = "a line of the readings below, written over the bar", refresh = "barText" },
   { type = "group", label = "Bar text shows", children = K.Options.ItemToggles(ITEMS, "bar", barOn,
-    { requires = { key = "barText", isNot = "never", reason = "Bar text is set to Never" } }) },
+    { requires = { key = "barText", isNot = "never", reason = "Bar text is set to Never" }, refresh = "barText" }) },
 
   K.Options.Header("Resting"),
-  { key = "restIcon", type = "toggle", label = "Zzz while resting", default = true },
-  { key = "restGlow", type = "toggle", label = "Golden glow while resting", default = true },
+  { key = "restIcon", type = "toggle", label = "Zzz while resting", default = true, refresh = "resting" },
+  { key = "restGlow", type = "toggle", label = "Golden glow while resting", default = true, refresh = "resting" },
 
   K.Options.Header("Info line"),
-  { key = "infoEnabled", type = "toggle", label = "Info line", default = true, hint = "left-click the bar to toggle" },
-  K.Options.FontSize({ key = "infoFontSize", min = 9, requires = "infoEnabled" }),
-  { type = "group", label = "Info line shows", children = K.Options.ItemToggles(ITEMS, "info", infoOn, { requires = "infoEnabled" }) },
+  { key = "infoEnabled", type = "toggle", label = "Info line", default = true, hint = "left-click the bar to toggle",
+    refresh = "visibility" },
+  K.Options.FontSize({ key = "infoFontSize", min = 9, requires = "infoEnabled", refresh = "look" }),
+  { type = "group", label = "Info line shows", children = K.Options.ItemToggles(ITEMS, "info", infoOn,
+    { requires = "infoEnabled", refresh = "texts" }) },
 
   K.Options.Header("Statistics"),
   { key = "rateWindow", type = "select", label = "XP/h over", default = 600,
     values = { { value = 300, text = "Last 5 minutes" }, { value = 600, text = "Last 10 minutes" },
                { value = 1800, text = "Last 30 minutes" }, { value = 0, text = "Whole session" } },
-    hint = "active time only: idle time doesn't count" },
+    hint = "active time only: idle time doesn't count", refresh = "texts" },
   { key = "resetSession", type = "execute", label = "Session", buttonText = "Reset session",
     func = function(ctx) P:ResetSession(ctx) end, hint = "or ctrl-click the bar" },
 
@@ -109,10 +116,10 @@ P.options = {
 
   K.Options.Header("Visibility"),
   K.Options.Tooltip(),
-  { key = "hideBlizzard", type = "toggle", label = "Hide Blizzard's XP bar", default = true },
-  { key = "hideAtMax", type = "toggle", label = "Hide at max level", default = true },
-  K.Options.Visibility("[combat] show; [mod:alt] show; fade", { disabled = embeddedAlone }),
-  K.Options.IdleOpacity({ disabled = embeddedAlone }),
+  { key = "hideBlizzard", type = "toggle", label = "Hide Blizzard's XP bar", default = true, refresh = "blizzard" },
+  { key = "hideAtMax", type = "toggle", label = "Hide at max level", default = true, refresh = "maxLevel" },
+  K.Options.Visibility("[combat] show; [mod:alt] show; fade", { disabled = embeddedAlone, refresh = "visibility" }),
+  K.Options.IdleOpacity({ disabled = embeddedAlone, refresh = "visibility" }),
   K.Options.ResetPosition("xp.bar", "xp.info", { disabled = embeddedAlone }),
 }
 
@@ -451,14 +458,6 @@ local QUICK = { "fontSize", "showLevel", "text", "barText", "showSegments", "lin
 local INFO_QUICK = { "infoEnabled", "infoFontSize" }
 for _, item in ipairs(ITEMS) do INFO_QUICK[#INFO_QUICK + 1] = "info" .. item.id end
 
--- A font for a text role: the element's own (Advanced; not for numbers, as the Appearance font isn't), else the
--- theme's. Returns path and flags.
-local function fontFor(Theme, role, chosen)
-  local path, _, flags = Theme:Font(role)
-  local own = role ~= "number" and chosen and K:FontPath(chosen)
-  return own or path, flags
-end
-
 -- Called by the host with the look in use (nil: Match theme) and the element's Advanced choices.
 function P:SetElementLook(look, advanced)
   self.look, self.advanced = look, advanced or {}
@@ -472,9 +471,8 @@ end
 
 function P:ApplyInfoFont()
   if not self.infoText then return end
-  local Theme = self.ctx:Theme()
-  local path, flags = fontFor(Theme, "body", (self.infoAdvanced or {}).font)
-  Theme:SetFont(self.infoText, path, self.ctx:Get("infoFontSize"), flags)
+  local font = K:FontPath(self.infoAdvanced and self.infoAdvanced.font)
+  self.ctx:Theme():ApplyFont("body", self.ctx:Get("infoFontSize"), font, false, nil, self.infoText)
 end
 
 function P:ApplyLook(ctx)
@@ -511,13 +509,15 @@ function P:ApplyLook(ctx)
   self.glow.art:SetShown(glowArt and true or false)
   for _, piece in ipairs(self.glow.pieces) do piece:SetShown(not glowArt) end
 
-  -- Runs after the widgets' own theme styling, so the chosen sizes win over the theme's.
+  -- Runs after the widgets' own theme styling, so the chosen sizes win over the theme's. The element's own font
+  -- (Advanced) is for the words: the figures keep the number font, as with the Appearance font.
   local Theme = ctx:Theme()
-  local size = ctx:Get("fontSize")
-  for _, t in ipairs({ { self.level, "body", 0 }, { self.num, "number", 0 }, { self.barText, "small", -1 }, { self.percent, "overlay", 0 } }) do
-    local path, flags = fontFor(Theme, t[2], adv.font)
-    Theme:SetFont(t[1], path, math.max(8, size + t[3]), flags)
-  end
+  local size = math.max(8, ctx:Get("fontSize"))
+  local font = K:FontPath(adv.font)
+  Theme:ApplyFont("body", size, font, false, nil, self.level)
+  Theme:ApplyFont("number", size, nil, false, nil, self.num)
+  Theme:ApplyFont("small", math.max(8, size - 1), font, false, nil, self.barText)
+  Theme:ApplyFont("overlay", size, font, false, nil, self.percent)
   self:ApplyInfoFont()
   self:Layout()
   self:Draw(self.display or self:Target())
@@ -977,33 +977,36 @@ function P:OnDisable(ctx)
   self.reading, self.display = nil, nil
 end
 
-local LOOK_KEYS = { fontSize = true, color = true, questColor = true, questAlpha = true, restedColor = true, restedAlpha = true,
-  showSegments = true, shadedFill = true, infoFontSize = true, lineThickness = true }
-
-function P:OnSettingChanged(ctx, key)
-  if LOOK_KEYS[key] then
+-- Setting changes ---------------------------------------------------------------------------------------------------
+-- What each option's change redoes, from its refresh field (P.options); an option without one (or a key that is no
+-- option) lays the bar out and updates it.
+local REFRESH = K.Options.Collect(P.options, "refresh")
+local ROUTES = {
+  look = function(self, ctx)
     self:ApplyLook(ctx)
     self:RefreshTexts()
-  elseif key == "visibility" or key == "idleAlpha" or key == "hideAtMax" or key == "infoEnabled" then
+  end,
+  visibility = function(self, ctx) self:ApplyVisibility(ctx) end,
+  -- Shown again at max level: catch up on what was skipped while dormant.
+  maxLevel = function(self, ctx)
     self:ApplyVisibility(ctx)
-    -- Shown again at max level: catch up on what was skipped while dormant.
-    if key == "hideAtMax" then
-      self:ScanQuests()
-      self:Refresh(ctx)
-    end
-  elseif key == "hideBlizzard" then
-    self:ApplyBlizzardBar(ctx)
-  elseif key == "restIcon" or key == "restGlow" then
-    self:UpdateResting()
-  elseif key == "barText" or key:find("^bar") then
+    self:ScanQuests()
+    self:Refresh(ctx)
+  end,
+  blizzard = function(self, ctx) self:ApplyBlizzardBar(ctx) end,
+  resting = function(self) self:UpdateResting() end,
+  barText = function(self)
     self:RefreshTexts()
     self:UpdateTextVisibility()
-  elseif key:find("^info") or key == "showPercent" or key == "rateWindow" then
-    self:RefreshTexts()
-  elseif key == "showQuestXP" or key == "showRested" or key == "animate" then
-    self:Refresh(ctx)
-  else
+  end,
+  texts = function(self) self:RefreshTexts() end,
+  fills = function(self, ctx) self:Refresh(ctx) end,
+  layout = function(self, ctx)
     self:Layout()
     self:Update(ctx)
-  end
+  end,
+}
+
+function P:OnSettingChanged(ctx, key)
+  ROUTES[REFRESH[key] or "layout"](self, ctx)
 end

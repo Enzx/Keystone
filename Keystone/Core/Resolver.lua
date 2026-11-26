@@ -4,13 +4,13 @@
 --   nodes = { {
 --     id, kind = "plugin"|"adapter", title, version, api,
 --     provides = { {name, spec=version} }, requires = { {name, spec=range} }, optional = {...},
---     conflicts = { {kind="addon"|"plugin", target} }, priority, flavors = {flavor=true}|nil,
---     essential, enabled (policy; false = user disabled), available (false = cannot run),
+--     conflicts = { {kind="addon"|"plugin", target} }, priority,
+--     enabled (policy; false = user disabled), available (false = cannot run),
 --     unavailableReason, unavailableState ("inactive" default | "blocked" | "failed" | "errored"),
 --     manifestErrors = {...}, target = { addon, installed, loaded } (adapters)
 --   } }
 --   pins = { [cap] = nodeId }, contracts = { [cap] = { exclusive = bool } },
---   coreVersion = "1.0.0", flavor = "classic", safeMode = bool,
+--   coreVersion = "1.0.0", safeMode = bool (every node off),
 --   loadedAddons = { [name] = true }, enabledAddons = { [name] = true },
 --   knownConflicts = { { kind = "exclusive"|"overlap", addons = {...}, capability, note } }
 --
@@ -61,12 +61,10 @@ function Resolver.Resolve(input)
       byId[n.id] = n
       if n.manifestErrors and #n.manifestErrors > 0 then
         set(n.id, "failed", "Manifest error: " .. concat(n.manifestErrors, "; "))
-      elseif input.safeMode and not n.essential then
-        set(n.id, "disabled", "Safe mode: only essential plugins run", "/ks safe off")
+      elseif input.safeMode then
+        set(n.id, "disabled", "Safe mode: plugins and adapters are off", "/ks safe off")
       elseif n.enabled == false then
         set(n.id, "disabled", "Disabled by you", "/ks enable " .. n.id)
-      elseif n.flavors and not n.flavors[input.flavor or "unknown"] then
-        set(n.id, "blocked", "Not made for this client (" .. tostring(input.flavor) .. ")")
       elseif n.api and not Semver.Satisfies(input.coreVersion or "0", n.api) then
         set(n.id, "blocked", "Needs Keystone API " .. n.api .. ", this core is " .. tostring(input.coreVersion),
           "Update Keystone or install a matching version of " .. label(n))
@@ -277,16 +275,12 @@ function Resolver.Resolve(input)
   for cap, list in pairs(provided) do
     local all = {}
     for _, pv in ipairs(list) do all[#all + 1] = pv.id end
-    local primary = all[1]
-    if pins[cap] and active[pins[cap]] then
-      primary = pins[cap]
-    else
-      local best
+    -- The pin, else the highest priority (the first in id order on a tie).
+    local primary = pins[cap] and active[pins[cap]] and pins[cap]
+    if not primary then
       for _, id in ipairs(all) do
-        local n = active[id]
-        if not best or (n.priority or 50) > (active[best].priority or 50) then best = id end
+        if not primary or (active[id].priority or 50) > (active[primary].priority or 50) then primary = id end
       end
-      primary = best
     end
     plan.providers[cap] = { primary = primary, all = all }
   end

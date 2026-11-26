@@ -410,6 +410,39 @@ function P:LightHover(b)
   b.hover:SetShown(on and true or false)
 end
 
+-- A heal or shield segment, as wide as the health bar, starting where the bar before it (prev) ends its fill.
+local function chainAfter(seg, prev, w)
+  local fill = prev:GetStatusBarTexture()
+  seg:ClearAllPoints()
+  seg:SetPoint("TOPLEFT", fill, "TOPRIGHT")
+  seg:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT")
+  seg:SetWidth(w)
+end
+
+-- The bars, placed from the frame's top left by every look's layout (LayoutBars here, LayoutTiles in Tiles.lua):
+-- health at (hx, hy), hw by hh, with the damage trail over it and your heals, the others' heals and the shields
+-- after its fill; power at (px, py), pw by ph, hidden when ph is nil or 0.
+function P:PlaceBars(b, hx, hy, hw, hh, px, py, pw, ph)
+  b.health:ClearAllPoints()
+  b.health:SetPoint("TOPLEFT", b, "TOPLEFT", hx, -hy)
+  b.health:SetSize(hw, hh)
+  b.trail:ClearAllPoints()
+  b.trail:SetAllPoints(b.health)
+  chainAfter(b.heals.mine, b.health, hw)
+  chainAfter(b.heals.others, b.heals.mine, hw)
+  chainAfter(b.absorb, b.heals.others, hw)
+  b.overAbsorb:ClearAllPoints()
+  b.overAbsorb:SetPoint("TOPRIGHT", b.health, "TOPRIGHT", 0, 0)
+  b.overAbsorb:SetPoint("BOTTOMRIGHT", b.health, "BOTTOMRIGHT", 0, 0)
+  b.overAbsorb:SetWidth(2)
+  b.power:ClearAllPoints()
+  if px then
+    b.power:SetPoint("TOPLEFT", b, "TOPLEFT", px, -py)
+    b.power:SetSize(pw, math.max(1, ph))
+  end
+  b.power:SetShown(ph ~= nil and ph > 0)
+end
+
 -- The looks other than Tiles: the bars inside the look's frame or art (Model.LookGeometry), texts on the bars,
 -- icons where the look puts them.
 function P:LayoutBars(b, p)
@@ -438,32 +471,7 @@ function P:LayoutBars(b, p)
       b.portraitBg:SetAllPoints(b.portrait)
     end
   end
-  b.health:ClearAllPoints()
-  b.health:SetPoint("TOPLEFT", b, "TOPLEFT", g.barX, -g.healthY)
-  b.health:SetSize(g.barW, g.healthH)
-  b.trail:ClearAllPoints()
-  b.trail:SetAllPoints(b.health)
-  local mine, others = b.heals.mine, b.heals.others
-  mine:ClearAllPoints()
-  mine:SetPoint("TOPLEFT", b.health:GetStatusBarTexture(), "TOPRIGHT")
-  mine:SetPoint("BOTTOMLEFT", b.health:GetStatusBarTexture(), "BOTTOMRIGHT")
-  mine:SetWidth(g.barW)
-  others:ClearAllPoints()
-  others:SetPoint("TOPLEFT", mine:GetStatusBarTexture(), "TOPRIGHT")
-  others:SetPoint("BOTTOMLEFT", mine:GetStatusBarTexture(), "BOTTOMRIGHT")
-  others:SetWidth(g.barW)
-  b.absorb:ClearAllPoints()
-  b.absorb:SetPoint("TOPLEFT", others:GetStatusBarTexture(), "TOPRIGHT")
-  b.absorb:SetPoint("BOTTOMLEFT", others:GetStatusBarTexture(), "BOTTOMRIGHT")
-  b.absorb:SetWidth(g.barW)
-  b.overAbsorb:ClearAllPoints()
-  b.overAbsorb:SetPoint("TOPRIGHT", b.health, "TOPRIGHT", 0, 0)
-  b.overAbsorb:SetPoint("BOTTOMRIGHT", b.health, "BOTTOMRIGHT", 0, 0)
-  b.overAbsorb:SetWidth(2)
-  b.power:ClearAllPoints()
-  b.power:SetPoint("TOPLEFT", b, "TOPLEFT", g.barX, -g.powerY)
-  b.power:SetSize(g.barW, math.max(1, g.powerH))
-  b.power:SetShown(g.powerH > 0)
+  self:PlaceBars(b, g.barX, g.healthY, g.barW, g.healthH, g.barX, g.powerY, g.barW, g.powerH)
 
   -- Name on the left of the health bar (after the level), health text on the right, the tapped tag between.
   -- The Blizzard art has a band above the health bar for the name, as the game's own frames do.
@@ -581,20 +589,16 @@ function P:ApplyLook(b)
   -- Text on a bar fill: the overlay role (outlined); numbers in the number face. Blizzard and Tiles: names in the
   -- game's own font (Blizzard's in gold).
   local nameSize, valueSize = self:Opt(b.def, "nameSize"), self:Opt(b.def, "valueSize")
-  local sizes = { name = nameSize, value = valueSize, power = math.max(8, valueSize - 1), level = math.max(8, nameSize - 1) }
-  local opath, _, oflags = Theme:Font("overlay")
-  local npath = Theme:Font("number")
-  oflags = (oflags and oflags ~= "") and oflags or "OUTLINE"
-  local namePath = (look.gameFont and STANDARD_TEXT_FONT) or opath
-  if look.levelAtNameSize then sizes.level = nameSize end
+  local powerSize = math.max(8, valueSize - 1)
+  local levelSize = look.levelAtNameSize and nameSize or math.max(8, nameSize - 1)
+  local nameFont = look.gameFont and STANDARD_TEXT_FONT or nil
   local style = self:TextStyleOf(b.def)
-  Theme:SetFont(b.name, namePath, sizes.name, oflags, style)
-  Theme:SetFont(b.tag, opath, sizes.power, oflags, style)
-  Theme:SetFont(b.hp, npath, sizes.value, oflags, style)
-  Theme:SetFont(b.pp, npath, sizes.power, oflags, style)
-  Theme:SetFont(b.pct, npath, sizes.value, oflags, style)
-  Theme:SetFont(b.ppct, npath, math.max(8, valueSize - 2), oflags, style)
-  if b.level then Theme:SetFont(b.level, namePath, sizes.level, oflags, style) end
+  Theme:ApplyFont("overlay", nameSize, nameFont, true, style, b.name)
+  Theme:ApplyFont("overlay", levelSize, nameFont, true, style, b.level)
+  Theme:ApplyFont("overlay", powerSize, nil, true, style, b.tag)
+  Theme:ApplyFont("number", valueSize, nil, true, style, b.hp, b.pct)
+  Theme:ApplyFont("number", powerSize, nil, true, style, b.pp)
+  Theme:ApplyFont("number", math.max(8, valueSize - 2), nil, true, style, b.ppct)
   local vr, vg, vb = Theme:Hud("value")
   for _, fs in ipairs({ b.name, b.hp, b.pp, b.pct }) do fs:SetTextColor(vr, vg, vb) end
   b.ppct:SetTextColor(vr * 0.8, vg * 0.8, vb * 0.85)

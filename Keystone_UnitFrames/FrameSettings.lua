@@ -9,7 +9,6 @@
 -- undone here; "Reset this frame" drops the frame's own choices.
 local _, U = ...
 local Model, P = U.Model, U.Plugin
-local K = LibStub("Keystone-1.0")
 
 local PANEL_W = 470
 local ID = "unit.frames"

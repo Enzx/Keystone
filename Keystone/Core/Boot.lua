@@ -53,7 +53,7 @@ Bus:RegisterEvent(nil, "PLAYER_LOGIN", function()
     ns.Feedback:Toast({ text = "Keystone booted in safe mode", sub = "Boot error - see /ks diag", kind = "error", priority = "critical", ttl = 10 })
   else
     if Lifecycle.safeMode then
-      ns.Feedback:Toast({ text = "Safe mode", sub = "Only essential plugins run. /ks safe off, then /reload", kind = "warning", priority = "high", ttl = 8 })
+      ns.Feedback:Toast({ text = "Safe mode", sub = "Plugins and adapters are off. /ks safe off, then /reload", kind = "warning", priority = "high", ttl = 8 })
     end
     C_Timer.After(2, notifyPlan)
   end

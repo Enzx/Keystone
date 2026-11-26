@@ -55,6 +55,35 @@ function KeystoneDevRunner.Run(ns, inGame)
   return passed, failed, failures, asserts
 end
 
+-- Leak check for running plugins and adapters, used by the in-game leak test (Sandbox.lua) and offline
+-- (Keystone/tests/specs/Leaks.lua). Each id is disabled and enabled `times` times. After every disable its ctx holds
+-- nothing (Context:Counts: listeners, timers, jobs, provided capabilities, hook functions, theme bindings, panels on
+-- screen, secure work queued); after every enable it holds what it held after the first, real hooks included, so
+-- nothing stacks. L:Apply enables the node again, with the dependents its disable took down.
+local NOTHING = { listeners = 0, timers = 0, jobs = 0, provided = 0, hooks = 0, themed = 0, panelsShown = 0, secureQueued = 0 }
+
+local function toggle(T, L, id, times)
+  local ctx, first = L.contexts[id], nil
+  for i = 1, times do
+    L:DisableNode(id, "leak test")
+    local left = ctx:Counts()
+    left.hooksInstalled = nil
+    T.eq(left, NOTHING, id .. " leaves nothing behind when disabled")
+    L:Apply()
+    T.ok(L.active[id], id .. " enables again")
+    local held = ctx:Counts()
+    if i == 1 then first = held else T.eq(held, first, id .. " holds the same after every enable") end
+  end
+end
+
+function KeystoneDevRunner.ToggleNodes(T, L, ids, times)
+  for _, id in ipairs(ids) do
+    local ok, err = pcall(toggle, T, L, id, times)
+    L:Apply() -- a failed check must not leave the node, or the dependents its disable took down, turned off
+    if not ok then error(err, 0) end
+  end
+end
+
 -- In-game entry point used by /ks selftest.
 KeystoneDev = KeystoneDev or {}
 function KeystoneDev.Run()

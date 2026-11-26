@@ -2,7 +2,7 @@
 -- the large textures of Blizzard windows that are open right now (spellbook, professions, quest log, ...)
 -- and a list of known backgrounds, each checked against this client. Clicking one makes it the panel art.
 local _, ns = ...
-local Util, Theme, W, Media, Feedback = ns.Util, ns.Theme, ns.Widgets, ns.Media, ns.Feedback
+local Theme, W, Media, Feedback = ns.Theme, ns.Widgets, ns.Media, ns.Feedback
 local Art = { tiles = {} }
 ns.ArtBrowser = Art
 
@@ -104,7 +104,7 @@ end
 
 function Art:SetMode(m)
   self.current = m
-  self.mode:SetSelected(m)
+  self.mode:SetValue(m)
   self:Refresh()
 end
 

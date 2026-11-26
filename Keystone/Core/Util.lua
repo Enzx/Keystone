@@ -130,5 +130,5 @@ function Util.Hash(s)
   return strformat("%08x", h)
 end
 
--- Kept for older callers; the shared format is Format.Number (Core/Format.lua).
+-- Format.Number (Core/Format.lua) for any value, nil and text included: the default count format of UI/Feedback.lua.
 function Util.FormatNumber(n) return ns.Format.Number(tonumber(n) or 0) end

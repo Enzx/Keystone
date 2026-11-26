@@ -24,20 +24,21 @@ local function hasToken(v)
   return false, "needs at least one of %H %M %S %I %p"
 end
 
--- Sections follow the design language: Look, Content.
+-- Sections follow the design language: Look, Content. Every option changes the stamp: refresh = "stamp" (Compile).
 P.options = {
   K.Options.Header("Look"),
-  { key = "color", type = "color", label = "Color", theme = "color.textMuted", hint = "follows the theme until you pick one" },
+  { key = "color", type = "color", label = "Color", theme = "color.textMuted", hint = "follows the theme until you pick one",
+    refresh = "stamp" },
   { key = "brackets", type = "toggle", label = "Brackets", default = true, hint = "[14:32]",
-    requires = { key = "format", isNot = "custom", reason = "a custom format writes its own brackets" } },
+    requires = { key = "format", isNot = "custom", reason = "a custom format writes its own brackets" }, refresh = "stamp" },
 
   K.Options.Header("Content"),
   { key = "format", type = "select", label = "Format", default = "%H:%M",
     values = { { value = "%H:%M", text = "14:32" }, { value = "%H:%M:%S", text = "14:32:07" },
-               { value = "%I:%M %p", text = "02:32 PM" }, { value = "custom", text = "Custom" } } },
+               { value = "%I:%M %p", text = "02:32 PM" }, { value = "custom", text = "Custom" } }, refresh = "stamp" },
   { key = "custom", type = "text", label = "Custom format", default = "[%H:%M]", mono = true, validate = hasToken,
     hint = "%H hour, %M minute, %S second, %I 12-hour, %p AM/PM",
-    requires = { key = "format", is = "custom", reason = "pick Custom as the format first" } },
+    requires = { key = "format", is = "custom", reason = "pick Custom as the format first" }, refresh = "stamp" },
 }
 
 function P:Compile(ctx)
@@ -67,6 +68,9 @@ function P:OnDisable(ctx)
   ctx:Use("chat.frame"):RemoveModifier(self.modifier)
 end
 
-function P:OnSettingChanged(ctx)
-  self:Compile(ctx)
+-- What each option's change redoes, from its refresh field (P.options above).
+local REFRESH = K.Options.Collect(P.options, "refresh")
+
+function P:OnSettingChanged(ctx, key)
+  if REFRESH[key] == "stamp" then self:Compile(ctx) end
 end

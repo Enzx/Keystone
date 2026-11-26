@@ -107,6 +107,7 @@ function P:ApplyFrames()
       if self.made[aid] then ctx:SetPanelHidden(aid, not panelWanted) end
       if b and self:AurasOn(def.id) then self:BuildAuras(def, b) end
       if self.auras[def.id] then
+        self:WatchPanelAlpha(def.id)
         self:ConfigureAuras(self.auras[def.id])
         self:AuraUnit(def.id)
       end
@@ -138,6 +139,31 @@ end
 local BASE_UNITS = { "player", "target", "focus", "pet", "party1", "party2", "party3", "party4",
   "partypet1", "partypet2", "partypet3", "partypet4" }
 
+-- Whether the client has an event (not every one of these is on every client).
+local function eventValid(ev)
+  return C_EventUtils ~= nil and C_EventUtils.IsEventValid ~= nil and C_EventUtils.IsEventValid(ev) and true or false
+end
+U.Shared.eventValid = eventValid
+
+-- Handlers made once, so no event makes a closure or a string: the frames a party member's pet and target events
+-- update, and work handed to ctx:After and ctx:Secure.
+local PARTY_PET, PARTY_TARGET, PET_LATER = {}, {}, {}
+for i = 1, 4 do
+  PARTY_PET[i], PARTY_TARGET[i] = "partypet" .. i, "party" .. i .. "target"
+  PET_LATER[i] = function() P:UpdateUnit(PARTY_PET[i]) end
+end
+local function petLater() P:UpdateUnit("pet") end
+local syncPartyPreview = U.Shared.syncPartyPreview
+
+-- A unit's flags, faction or connection: the gray of the dead and offline, the tapped color, the health text, the
+-- faction badge and the combat glow.
+local function flagsChanged(b)
+  P:UpdateColors(b)
+  P:UpdateHealth(b)
+  P:UpdateFaction(b)
+  P:UpdateCombat(b)
+end
+
 function P:RegisterEvents(ctx)
   -- Your own frame events (the base list) also reach your slot in the party frames.
   local function each(event, fn, units)
@@ -158,15 +184,21 @@ function P:RegisterEvents(ctx)
   each("UNIT_NAME_UPDATE", function(b) P:UpdateInfo(b) end)
   each("UNIT_LEVEL", function(b) P:UpdateInfo(b) end)
   each("UNIT_CLASSIFICATION_CHANGED", function(b) P:UpdateInfo(b) end)
-  for _, ev in ipairs({ "UNIT_FACTION", "UNIT_FLAGS", "UNIT_CONNECTION" }) do
+  -- Of the aura rows, flags and faction change only whether the unit is hostile (AuraRegroup); a reconnect points
+  -- them at the unit again.
+  for _, ev in ipairs({ "UNIT_FACTION", "UNIT_FLAGS" }) do
     each(ev, function(b)
-      P:UpdateColors(b) P:UpdateHealth(b) P:UpdateFaction(b) P:UpdateCombat(b)
-      if b then P:AuraUnit(b.def.id) end
+      flagsChanged(b)
+      if b then P:AuraRegroup(b.def.id) end
     end)
   end
+  each("UNIT_CONNECTION", function(b)
+    flagsChanged(b)
+    if b then P:AuraUnit(b.def.id) end
+  end)
   each("UNIT_HEAL_PREDICTION", function(b) P:UpdateHeals(b) end)
   for _, ev in ipairs({ "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED" }) do
-    if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid(ev) then
+    if eventValid(ev) then
       each(ev, function(b) P:UpdateAbsorbs(b) end)
     end
   end
@@ -184,7 +216,7 @@ function P:RegisterEvents(ctx)
   ctx:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", function(_, _, guid) P:CostEnd(guid, true) end)
   for _, ev in ipairs({ "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
                         "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_CHANNEL_STOP" }) do
-    if ev ~= "UNIT_SPELLCAST_FAILED_QUIET" or (C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid(ev)) then
+    if ev ~= "UNIT_SPELLCAST_FAILED_QUIET" or eventValid(ev) then
       ctx:RegisterUnitEvent(ev, "player", function(_, _, guid) P:CostEnd(guid, false, ev == "UNIT_SPELLCAST_CHANNEL_STOP") end)
     end
   end
@@ -215,21 +247,19 @@ function P:RegisterEvents(ctx)
     P:CastCheck(P.casts.focus)
     P:AuraUnit("focus")
   end)
-  ctx:RegisterUnitEvent("UNIT_PET", "player", function() ctx:After(0.1, function() P:UpdateUnit("pet") end) end)
+  ctx:RegisterUnitEvent("UNIT_PET", "player", function() ctx:After(0.1, petLater) end)
   -- Party members' pets and targets (the unit watch shows and hides those frames by itself).
   for i = 1, 4 do
-    ctx:RegisterUnitEvent("UNIT_PET", "party" .. i, function()
-      ctx:After(0.1, function() P:UpdateUnit("partypet" .. i) end)
-    end)
-    ctx:RegisterUnitEvent("UNIT_TARGET", "party" .. i, function() P:UpdateUnit("party" .. i .. "target") end)
+    ctx:RegisterUnitEvent("UNIT_PET", "party" .. i, function() ctx:After(0.1, PET_LATER[i]) end)
+    ctx:RegisterUnitEvent("UNIT_TARGET", "party" .. i, function() P:UpdateUnit(PARTY_TARGET[i]) end)
   end
   ctx:RegisterEvent("PET_UI_UPDATE", function() P:UpdateHappiness(P.buttons.pet) end)
   -- Not on every client (this one reports combo points as player power, heard above).
-  if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid("PLAYER_COMBO_POINTS") then
+  if eventValid("PLAYER_COMBO_POINTS") then
     ctx:RegisterEvent("PLAYER_COMBO_POINTS", function() P:UpdateCombo(P.buttons.target) end)
   end
   ctx:RegisterEvent("RAID_TARGET_UPDATE", function() for _, b in pairs(P.buttons) do P:UpdateIcons(b) end end)
-  if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid("PLAYER_ROLES_ASSIGNED") then
+  if eventValid("PLAYER_ROLES_ASSIGNED") then
     ctx:RegisterEvent("PLAYER_ROLES_ASSIGNED", function() for _, b in pairs(P.buttons) do P:UpdateRole(b) end end, { coalesce = 0.2 })
   end
   for _, ev in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED" }) do
@@ -237,7 +267,7 @@ function P:RegisterEvents(ctx)
   end
   -- Party members joining, leaving, moving up a slot, or going out of reach of the client and back.
   for _, ev in ipairs({ "GROUP_ROSTER_UPDATE", "PARTY_MEMBER_ENABLE", "PARTY_MEMBER_DISABLE" }) do
-    if ev == "GROUP_ROSTER_UPDATE" or (C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid(ev)) then
+    if ev == "GROUP_ROSTER_UPDATE" or eventValid(ev) then
       ctx:RegisterEvent(ev, function() P:UpdateParty() end, { coalesce = 0.1 })
     end
   end
@@ -249,7 +279,7 @@ function P:RegisterEvents(ctx)
   ctx:RegisterEvent("PLAYER_REGEN_DISABLED", function()
     if P.partyTest then
       P.partyTest = false
-      ctx:Secure(function() P:SyncPartyPreview() end)
+      ctx:Secure(syncPartyPreview)
     end
   end)
   ctx:RegisterEvent("SPELLS_CHANGED", function() wipe(spellNames) end, { coalesce = 0.5 })
@@ -276,7 +306,7 @@ function P:RegisterEvents(ctx)
     P.settingsShown = shown and true or false
     if P.partyTest and not Model.TestPartyKept(P.settingsShown, ctx:InMoverMode()) then
       P.partyTest = false
-      ctx:Secure(function() P:SyncPartyPreview() end)
+      ctx:Secure(syncPartyPreview)
     end
   end)
 
@@ -306,6 +336,7 @@ function P:OnEnable(ctx)
   self.auras = self.auras or {}
   self.partyAuras = self.partyAuras or {}
   self.restyleQueue = {}
+  self.alphaWatched = {} -- teardown emptied the panels' alpha hooks (Auras.lua: WatchPanelAlpha)
   self:RegisterEvents(ctx)
   if self.fs then self:ListenFrameSettings() end
   ctx:Themed(nil, function()

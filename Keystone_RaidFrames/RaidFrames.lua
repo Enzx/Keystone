@@ -10,6 +10,7 @@
 -- Keystone_RaidFrames.toc.
 local _, R = ...
 local Model, P = R.Model, R.Plugin
+local K = LibStub("Keystone-1.0")
 
 -- Events --------------------------------------------------------------------------------------------------------
 -- Every token a header can give a button: you and your party (Show in a party), and the raid.
@@ -218,13 +219,7 @@ end
 
 -- Setting changes -------------------------------------------------------------------------------------------------
 -- What each option's change redoes, from its refresh field (Options.lua).
-local REFRESH = {}
-local function collect(list)
-  for _, o in ipairs(list) do
-    if o.type == "group" then collect(o.children) elseif o.key then REFRESH[o.key] = o.refresh end
-  end
-end
-collect(P.options)
+local REFRESH = K.Options.Collect(P.options, "refresh")
 
 function P:OnSettingChanged(ctx, key)
   local what = REFRESH[key]

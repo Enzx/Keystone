@@ -200,35 +200,10 @@ function P:LayoutTiles(b, p)
     end
   end
 
-  -- Bars.
-  local hr = g.health
-  b.health:ClearAllPoints()
-  at(b.health, "TOPLEFT", hr.x, hr.y)
-  b.health:SetSize(hr.w, hr.h)
-  b.trail:ClearAllPoints()
-  b.trail:SetAllPoints(b.health)
-  for _, seg in ipairs({ b.heals.mine, b.heals.others, b.absorb }) do seg:SetWidth(hr.w) end
-  local mine, others = b.heals.mine, b.heals.others
-  mine:ClearAllPoints()
-  mine:SetPoint("TOPLEFT", b.health:GetStatusBarTexture(), "TOPRIGHT")
-  mine:SetPoint("BOTTOMLEFT", b.health:GetStatusBarTexture(), "BOTTOMRIGHT")
-  others:ClearAllPoints()
-  others:SetPoint("TOPLEFT", mine:GetStatusBarTexture(), "TOPRIGHT")
-  others:SetPoint("BOTTOMLEFT", mine:GetStatusBarTexture(), "BOTTOMRIGHT")
-  b.absorb:ClearAllPoints()
-  b.absorb:SetPoint("TOPLEFT", others:GetStatusBarTexture(), "TOPRIGHT")
-  b.absorb:SetPoint("BOTTOMLEFT", others:GetStatusBarTexture(), "BOTTOMRIGHT")
-  b.overAbsorb:ClearAllPoints()
-  b.overAbsorb:SetPoint("TOPRIGHT", b.health, "TOPRIGHT", 0, 0)
-  b.overAbsorb:SetPoint("BOTTOMRIGHT", b.health, "BOTTOMRIGHT", 0, 0)
-  b.overAbsorb:SetWidth(2)
-  local pw = g.power
-  b.power:ClearAllPoints()
-  if pw then
-    at(b.power, "TOPLEFT", pw.x, pw.y)
-    b.power:SetSize(pw.w, pw.h)
-  end
-  b.power:SetShown(pw ~= nil)
+  -- Bars (Frames.lua: PlaceBars).
+  local hr, pw = g.health, g.power
+  if pw then self:PlaceBars(b, hr.x, hr.y, hr.w, hr.h, pw.x, pw.y, pw.w, pw.h)
+  else self:PlaceBars(b, hr.x, hr.y, hr.w, hr.h) end
 
   -- Texts: the name in its tile, the value in the middle of its bar, the percent in its column.
   local side = g.side

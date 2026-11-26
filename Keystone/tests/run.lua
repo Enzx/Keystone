@@ -29,6 +29,7 @@ for _, f in ipairs({
   "Keystone/UI/Layout.lua",
   "Keystone/UI/Elements.lua",
   "Keystone/UI/Welcome.lua",
+  "Keystone/UI/Reset.lua",
   "Keystone/Core/Presets.lua",
 }) do load(f) end
 
@@ -69,6 +70,7 @@ for _, f in ipairs({
   "Keystone_Dev/Specs/Themes.lua",
   "Keystone_Dev/Specs/DesignLanguage.lua",
   "Keystone_Dev/Specs/Elements.lua",
+  "Keystone_Dev/Specs/Reset.lua",
   "Keystone/tests/specs/Analyze.lua", -- offline-only (the analyzer runs outside the game)
   "Keystone/tests/specs/Jobs.lua", -- offline-only (it moves the stub clock above)
   "Keystone/tests/specs/XPStats.lua", -- offline-only (the XP bar plugin loads on demand)
@@ -77,6 +79,9 @@ for _, f in ipairs({
   "Keystone/tests/specs/UnitFramesTiles.lua", -- offline-only (likewise)
   "Keystone/tests/specs/ClassicExtras.lua", -- offline-only (likewise)
   "Keystone/tests/specs/RaidFrames.lua", -- offline-only (likewise)
+  "Keystone/tests/specs/Contracts.lua", -- offline-only (on the stubbed host, tests/host.lua)
+  "Keystone/tests/specs/Adapters.lua", -- offline-only (likewise)
+  "Keystone/tests/specs/Leaks.lua", -- offline-only (likewise)
 }) do assert(loadfile(root .. f))() end
 
 ns.Analyze = assert(loadfile(root .. "Keystone/tools/analyze.lua"))()

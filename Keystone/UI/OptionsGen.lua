@@ -1,6 +1,6 @@
 -- Keystone: builds option pages from a plugin's declarative `options`.
 local _, ns = ...
-local Util, Theme, W, Settings, Registry, Feedback = ns.Util, ns.Theme, ns.Widgets, ns.Settings, ns.Registry, ns.Feedback
+local Theme, W, Settings, Registry, Feedback, Layout = ns.Theme, ns.Widgets, ns.Settings, ns.Registry, ns.Feedback, ns.Layout
 local OptionsGen = { pages = {} }
 ns.OptionsGen = OptionsGen
 
@@ -152,7 +152,7 @@ local function makeRow(page, opt, pluginId, depth)
   if t == "toggle" then
     c = W.Toggle(row, function(v) set(v) end)
     align = "center"
-    function row:Load() c:SetChecked(Settings:Get(pluginId, opt.key)) end
+    function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) end
   elseif t == "range" then
     c = W.Slider(row, opt.min or 0, opt.max or 100, opt.step or 1, function(v) set(v) end)
     align = "center"
@@ -163,7 +163,7 @@ local function makeRow(page, opt, pluginId, depth)
     c:HookScript("OnValueChanged", function(_, v) val:SetText(fmt:format(v)) end)
     function row:Load()
       local v = Settings:Get(pluginId, opt.key) or opt.min or 0
-      c:SetValueSilent(v)
+      c:SetValue(v)
       val:SetText(fmt:format(v))
     end
   elseif t == "select" and opt.widget == "spots" then
@@ -175,18 +175,26 @@ local function makeRow(page, opt, pluginId, depth)
     c:SetWidth(200)
     function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) end
   elseif t == "color" then
-    c = W.ColorSwatch(row, function() return Settings:Get(pluginId, opt.key) end, function(hex) set(hex) end)
+    c = W.ColorSwatch(row, function(hex) set(hex) end)
     align = "center"
     local hex = W.Text(row, "number", "text2")
     hex:SetPoint("LEFT", c, "RIGHT", 8, 0)
     function row:Load()
-      c:Refresh()
-      hex:SetText("#" .. tostring(Settings:Get(pluginId, opt.key) or ""))
+      local v = Settings:Get(pluginId, opt.key)
+      c:SetValue(v)
+      hex:SetText("#" .. tostring(v or ""))
     end
+  elseif t == "text" and opt.widget == "visibility" then
+    -- Grows and shrinks with what the picker shows (the conditions, the custom rules box).
+    c = OptionsGen.VisibilityPicker(row, opt, function(rule) set(rule) end, function()
+      if row.SetControlHeight then row:SetControlHeight(c:GetHeight()) end
+    end)
+    row.controlH = c:GetHeight()
+    function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) c:SetInvalid(false) end
   elseif t == "text" then
     c = W.EditBox(row, { mono = opt.mono, onCommit = function(text) set(text) end })
     c:SetWidth(opt.width or 240)
-    function row:Load() c:SetText(tostring(Settings:Get(pluginId, opt.key) or "")) c:SetInvalid(false) end
+    function row:Load() c:SetValue(Settings:Get(pluginId, opt.key)) c:SetInvalid(false) end
   elseif t == "execute" then
     c = W.Button(row, opt.buttonText or opt.label or "Run", "default", function()
       local plugin = Registry.plugins[pluginId]
@@ -215,7 +223,11 @@ local function makeRow(page, opt, pluginId, depth)
 
   -- Places what follows the row metric (the first line's height) and the indent (groups' indent follows pad
   -- and gap): the label, the control's height in the row, where the note starts. Fit then places them across.
-  local controlY = 0
+  local controlY, controlX = 0, CONTROL_X
+  local function placeNote()
+    note:ClearAllPoints()
+    note:SetPoint("TOPLEFT", controlX, -(top + 3))
+  end
   function row:SetMetrics(indentUnit)
     rowH, indent = Theme:M("row"), depth * indentUnit
     top = math.max(rowH, self.controlH or 0)
@@ -223,27 +235,42 @@ local function makeRow(page, opt, pluginId, depth)
     label:SetPoint("TOPLEFT", indent, -(rowH / 2 - 6))
     label:SetWidth(LABEL_W - indent)
     controlY = (align == "center" and -(rowH - 16) / 2) or (align == "label" and -(rowH / 2 - 6)) or 0
+    controlX = CONTROL_X
     c:ClearAllPoints()
-    c:SetPoint("TOPLEFT", CONTROL_X, controlY)
-    note:ClearAllPoints()
-    note:SetPoint("TOPLEFT", CONTROL_X, -(top + 3))
+    c:SetPoint("TOPLEFT", controlX, controlY)
+    placeNote()
     self.measured = nil
+  end
+
+  -- A control whose height changes (the visibility picker) moves the note and grows the row.
+  function row:SetControlHeight(h)
+    self.controlH = h
+    if rowH == 0 then return end -- not placed yet: SetMetrics reads it
+    top = math.max(rowH, h)
+    placeNote()
+    self.measured = nil
+    self:Measure()
+    page:Layout()
   end
 
   -- Lays the row out for the page's width: the label column shrinks on narrow pages, and controls and
   -- notes stay inside the page.
   local baseWidth = c:GetWidth()
+  local stretches = (t == "select" and opt.widget ~= "spots") or t == "media" or (t == "text" and opt.widget == nil)
+    or t == "range"
   function row:Fit(width)
     if not width or width <= 0 then return end
     local x = width >= WIDE and CONTROL_X or math.max(104, math.floor(width * 0.36))
+    controlX = x
     label:SetWidth(math.max(20, x - 10 - indent))
     c:ClearAllPoints()
     c:SetPoint("TOPLEFT", x, controlY)
-    if (t == "select" and opt.widget ~= "spots") or t == "media" or t == "text" or t == "range" then
+    if stretches then
       c:SetWidth(math.max(80, math.min(baseWidth, width - x - (t == "range" and 50 or 8))))
+    elseif c.Fit then
+      c:Fit(math.max(160, width - x - 8))
     end
-    note:ClearAllPoints()
-    note:SetPoint("TOPLEFT", x, -(top + 3))
+    placeNote()
     self.noteMax = math.max(60, width - x - 60)
     err:SetWidth(math.max(60, width - x - 8))
     self:Measure()
@@ -362,12 +389,192 @@ function OptionsGen.Spots(parent, opt, onPick)
     end
     self.caption:SetText(name)
   end
+  function f:GetValue() return self.value end
   -- Same method as every other control: disabled cells don't take clicks, and the grid dims.
   function f:SetEnabled(on)
     on = on and true or false
     for _, b in ipairs(self.cells) do if b.value ~= nil then b:SetEnabled(on) end end
     self:SetAlpha(on and 1 or W.DISABLED_ALPHA)
   end
+  return f
+end
+
+-- The visibility picker: the row of a rule-text option with widget = "visibility" (K.Options.Visibility). The
+-- rule string is still what is stored; Layout.VisibilityPick and Layout.VisibilityRule map it to what the picker
+-- shows and back. First line: the "Show" choice and Fade when idle; under it the conditions as checkboxes (for
+-- Always only while Fade when idle is on: they keep the element at full opacity), or for Custom rules the typed
+-- rule and the language in one line. A rule the picker can't express opens as Custom rules, unchanged.
+-- onCommit(rule) stores a rule; onResize() runs when the picker's height changed (the row grows with it).
+local CHECK_COLUMN = 150 -- the width of a column of condition checkboxes
+local CAPTIONS = {
+  always = "full opacity while any of these is true",
+  only = "shown while any of these is true",
+  except = "hidden while any of these is true",
+}
+
+local function copyState(s)
+  local conds = {}
+  for k, v in pairs(s.conds or {}) do conds[k] = v end
+  return { mode = s.mode, conds = conds, fade = s.fade and true or false }
+end
+
+function OptionsGen.VisibilityPicker(parent, opt, onCommit, onResize)
+  local f = CreateFrame("Frame", nil, parent)
+  f.state = { mode = "always", conds = {}, fade = false }
+  f.fitWidth = 340
+
+  local function commit()
+    local rule = Layout.VisibilityRule(f.state)
+    if rule and rule ~= f.rule then
+      f.rule = rule
+      onCommit(rule)
+    end
+  end
+
+  f.mode = W.Dropdown(f, function() return Layout.VISIBILITY_MODES end, function(v)
+    f.state.mode = v
+    if v == "custom" then
+      -- The rule stays as it is until the player types one.
+      f.typed = f.rule
+      f.custom:SetValue(f.rule)
+    end
+    f:Update()
+    commit()
+  end)
+  f.mode:SetWidth(140)
+  f.mode:SetPoint("TOPLEFT")
+  f.fade = W.Toggle(f, function(v)
+    f.state.fade = v and true or false
+    f:Update()
+    commit()
+  end)
+  f.fadeLabel = W.Text(f, "body", "text2")
+  f.fadeLabel:SetText("Fade when idle")
+
+  f.caption = W.Text(f, "small", "textMuted")
+  f.caption:SetJustifyH("LEFT")
+  f.checks = {}
+  for _, c in ipairs(Layout.VISIBILITY_CONDITIONS) do
+    local key = c.key
+    local toggle = W.Toggle(f, function(v)
+      f.state.conds[key] = v and true or nil
+      commit()
+    end)
+    local label = W.Text(f, "body", "text2")
+    label:SetText(c.label)
+    label:SetPoint("LEFT", toggle, "RIGHT", 6, 0)
+    f.checks[#f.checks + 1] = { key = key, toggle = toggle, label = label }
+  end
+
+  f.custom = W.EditBox(f, { mono = true, onCommit = function(text)
+    f.typed = text
+    onCommit(text)
+  end })
+  f.syntax = W.Text(f, "small", "textMuted")
+  f.syntax:SetJustifyH("LEFT")
+  f.syntax:SetWordWrap(true)
+  f.syntax:SetText(ns.Presets.VISIBILITY_HINT)
+
+  -- Shows the parts the mode uses and places them for the width the row gives (f.fitWidth).
+  function f:Update()
+    local s, rowH, gap = self.state, Theme:M("row"), Theme:M("gap")
+    local w = math.max(160, self.fitWidth)
+    self:SetWidth(w)
+    local custom = s.mode == "custom"
+    self.fade:SetShown(not custom)
+    self.fadeLabel:SetShown(not custom)
+    self.fade:ClearAllPoints()
+    self.fade:SetPoint("LEFT", self.mode, "RIGHT", Theme:M("pad"), 0)
+    self.fadeLabel:ClearAllPoints()
+    self.fadeLabel:SetPoint("LEFT", self.fade, "RIGHT", 6, 0)
+    local y = rowH
+    local listed = not custom and (s.mode ~= "always" or s.fade)
+    self.caption:SetShown(listed)
+    for _, c in ipairs(self.checks) do
+      c.toggle:SetShown(listed)
+      c.label:SetShown(listed)
+    end
+    if listed then
+      self.caption:SetText(CAPTIONS[s.mode] or "")
+      self.caption:ClearAllPoints()
+      self.caption:SetPoint("TOPLEFT", 0, -(y + gap))
+      y = y + gap + self.caption:GetStringHeight()
+      local cols = math.max(1, math.min(3, math.floor(w / CHECK_COLUMN)))
+      local colW = math.floor(w / cols)
+      for i, c in ipairs(self.checks) do
+        local col, line = (i - 1) % cols, math.floor((i - 1) / cols)
+        c.toggle:ClearAllPoints()
+        c.toggle:SetPoint("LEFT", self, "TOPLEFT", col * colW, -(y + gap + line * rowH + rowH / 2))
+        c.label:SetWidth(colW - c.toggle:GetWidth() - 10)
+      end
+      y = y + gap + math.ceil(#self.checks / cols) * rowH
+    end
+    self.custom:SetShown(custom)
+    self.syntax:SetShown(custom)
+    if custom then
+      self.custom:ClearAllPoints()
+      self.custom:SetPoint("TOPLEFT", 0, -(y + gap))
+      self.custom:SetWidth(math.min(w, opt.width or 300))
+      y = y + gap + self.custom:GetHeight()
+      self.syntax:ClearAllPoints()
+      self.syntax:SetPoint("TOPLEFT", 0, -(y + 4))
+      self.syntax:SetWidth(w)
+      y = y + 4 + self.syntax:GetStringHeight()
+    end
+    local h = math.ceil(y)
+    if h ~= self:GetHeight() then
+      self:SetHeight(h)
+      if onResize then onResize() end
+    end
+  end
+
+  -- Shows a stored rule. The picker keeps what the player is building while the rule is the one it stands for
+  -- (Except when with nothing ticked yet stores "show", which would read back as Always), and keeps Custom rules
+  -- while the rule is the one typed or shown there.
+  function f:SetValue(rule)
+    rule = rule ~= nil and tostring(rule) or ""
+    local s = self.state
+    local keep
+    if s.mode == "custom" then keep = rule == self.rule or rule == self.typed
+    else keep = Layout.VisibilityRule(s) == rule end
+    if not keep then
+      self.state = copyState(Layout.VisibilityPick(rule))
+      s = self.state
+      self.typed = nil
+    end
+    self.rule = rule
+    self.mode:SetValue(s.mode)
+    self.fade:SetValue(s.fade)
+    for _, c in ipairs(self.checks) do c.toggle:SetValue(s.conds[c.key]) end
+    self.custom:SetValue(rule)
+    self:Update()
+  end
+  function f:GetValue() return self.rule end
+
+  -- A rule that wasn't saved marks the custom box, where it was typed.
+  function f:SetInvalid(on) self.custom:SetInvalid(on) end
+
+  function f:SetEnabled(on)
+    on = on and true or false
+    self.mode:SetEnabled(on)
+    self.fade:SetEnabled(on)
+    self.custom:SetEnabled(on)
+    W.SetTextColor(self.fadeLabel, on and "text2" or "textMuted")
+    for _, c in ipairs(self.checks) do
+      c.toggle:SetEnabled(on)
+      W.SetTextColor(c.label, on and "text2" or "textMuted")
+    end
+  end
+
+  -- The row's width for the control; the checkboxes take as many columns as fit.
+  function f:Fit(width)
+    if not width or width == self.fitWidth then return end
+    self.fitWidth = width
+    self:Update()
+  end
+
+  -- Row heights follow the density.
+  Theme:Style(f, function(o) o:Update() end)
   return f
 end
 
