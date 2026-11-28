@@ -26,7 +26,10 @@ function Media:FontWorks(path)
     probe:Hide()
   end
   probe:SetFont(self:FallbackFont(), 12, "")
-  local ok = probe:SetFont(path, 12, "")
+  -- Protected: WoW: Forever raises an error for a missing file (logged against Keystone at every login when the
+  -- optional fonts aren't installed) where other clients return false.
+  local called, ok = pcall(probe.SetFont, probe, path, 12, "")
+  if not called then ok = false end
   local got = probe:GetFont()
   local norm = function(s) return s and s:lower():gsub("/", "\\") end
   local works = ok == true or (got ~= nil and norm(got) == norm(path))

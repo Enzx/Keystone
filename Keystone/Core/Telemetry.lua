@@ -166,3 +166,18 @@ function Telemetry:Report(extra)
   end
   return table.concat(L, "\n")
 end
+
+-- Blocked actions ("Interface action failed because of an AddOn"): the game says which addon it blames and which
+-- protected function was stopped. Kept with the errors (any addon's, not only Keystone's), so /ks report names it.
+local blocked = CreateFrame("Frame")
+for _, event in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do pcall(blocked.RegisterEvent, blocked, event) end
+blocked:SetScript("OnEvent", function(_, event, addon, func)
+  local what = event == "ADDON_ACTION_FORBIDDEN" and "forbidden" or "blocked"
+  local inCombat = InCombatLockdown() and true or false
+  local msg = ("%s: %s%s"):format(what, tostring(func or "?"), inCombat and " (in combat)" or "")
+  if Telemetry.db then
+    Telemetry:Error(tostring(addon or "?"), msg, nil, inCombat)
+  else
+    Telemetry:Log("ERROR", tostring(addon or "?"), msg)
+  end
+end)
