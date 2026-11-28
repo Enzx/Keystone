@@ -112,77 +112,36 @@ function P:UpdateFeign(f)
 end
 
 -- Incoming heals and shields -------------------------------------------------------------------------------------
--- The game's heal prediction calculator splits heals into yours and everyone else's and keeps them within the
--- missing health, and gives the shields; its values may be secret, so they go straight into the segments. Without
--- it, the plain totals; without those, the segments stay off.
-local calculator
-local function healCalculator()
-  if calculator == nil then
-    calculator = false
-    if CreateUnitHealPredictionCalculator and UnitGetDetailedHealPrediction then
-      local ok, c = pcall(CreateUnitHealPredictionCalculator)
-      if ok and c then
-        pcall(function() c:SetIncomingHealClampMode(Enum.UnitIncomingHealClampMode.MissingHealth) end)
-        calculator = c
-      end
-    end
-  end
-  return calculator or nil
+-- The host's heal prediction (K.HealPrediction: the game's calculator, which splits heals into yours and everyone
+-- else's and keeps them within the missing health, and the shields; the plain totals without it). Its values may be
+-- secret, so they go straight into the segments; a setting off puts its segments at 0, so the shields sit right
+-- after the health. Without either call the segments stay off. A value is never tested for truth (a secret one
+-- can't be): only its type is asked.
+local function given(v, on)
+  if not on or type(v) == "nil" then return 0 end
+  return v
 end
-
-local function detailedHeals(unit, c, f)
-  UnitGetDetailedHealPrediction(unit, "player", c)
-  local maxV = c:GetMaximumHealth()
-  local _, mine, others = c:GetIncomingHeals()
+local function fillHeals(f, mine, others, absorb, maxV, heals, shields)
   f.mine:SetMinMaxValues(0, maxV)
-  f.mine:SetValue(mine)
+  f.mine:SetValue(given(mine, heals))
   f.others:SetMinMaxValues(0, maxV)
-  f.others:SetValue(others)
-  local amount = c:GetDamageAbsorbs()
-  if type(amount) == "nil" then amount = 0 end
+  f.others:SetValue(given(others, heals))
   f.absorb:SetMinMaxValues(0, maxV)
-  f.absorb:SetValue(amount)
-end
-
-local function plainHeals(unit, f)
-  local maxV = UnitHealthMax(unit)
-  local all, mine = UnitGetIncomingHeals(unit), UnitGetIncomingHeals(unit, "player")
-  f.mine:SetMinMaxValues(0, maxV)
-  f.others:SetMinMaxValues(0, maxV)
-  f.absorb:SetMinMaxValues(0, maxV)
-  if readable(all, mine) then
-    all, mine = all or 0, mine or 0
-    f.mine:SetValue(mine)
-    f.others:SetValue(math.max(0, all - mine))
-  else
-    f.mine:SetValue(0)
-    f.others:SetValue(all)
-  end
-  local shield = 0
-  if UnitGetTotalAbsorbs then
-    shield = UnitGetTotalAbsorbs(unit)
-    if type(shield) == "nil" then shield = 0 end
-  end
-  f.absorb:SetValue(shield)
-end
-
-local function healsShown(f, on)
-  f.mine:SetShown(on)
-  f.others:SetShown(on)
-  f.absorb:SetShown(on)
+  f.absorb:SetValue(given(absorb, shields))
 end
 
 function P:UpdateHeals(f)
   if not live(f) then return end
-  if not self.ctx:Get("heals") then
-    healsShown(f, false)
-    return
+  local ctx = self.ctx
+  local heals, shields = ctx:Get("incomingHeals") and true or false, ctx:Get("absorbs") and true or false
+  local ok = false
+  if heals or shields then
+    local mine, others, absorb, maxV = K.HealPrediction(f.token)
+    ok = type(maxV) ~= "nil" and pcall(fillHeals, f, mine, others, absorb, maxV, heals, shields) or false
   end
-  local unit = f.token
-  local c = healCalculator()
-  local ok = c and pcall(detailedHeals, unit, c, f)
-  if not ok and UnitGetIncomingHeals then ok = pcall(plainHeals, unit, f) end
-  healsShown(f, ok and true or false)
+  f.mine:SetShown(ok and heals)
+  f.others:SetShown(ok and heals)
+  f.absorb:SetShown(ok and shields)
 end
 
 -- Power -------------------------------------------------------------------------------------------------------------
@@ -207,15 +166,15 @@ end
 function P:UpdateIcons(f)
   if not live(f) then return end
   local ctx, unit = self.ctx, f.token
-  self:SetRole(f, ctx:Get("iconRole") and not f.pet and roleOf(unit) or nil)
+  self:SetRole(f, ctx:Get("roleIcon") and not f.pet and roleOf(unit) or nil)
   local lead
-  if ctx:Get("iconLeader") and not f.pet and IsInGroup() then
+  if ctx:Get("leaderIcon") and not f.pet and IsInGroup() then
     if truthy(UnitIsGroupLeader(unit)) then lead = "leader"
     elseif UnitIsGroupAssistant and truthy(UnitIsGroupAssistant(unit)) then lead = "assist" end
   end
   self:SetLeader(f, lead)
   local index
-  if ctx:Get("iconMarker") then index = GetRaidTargetIndex(unit) end
+  if ctx:Get("raidMarker") then index = GetRaidTargetIndex(unit) end
   self:SetMarker(f, readable(index) and index or nil)
 end
 
@@ -285,7 +244,7 @@ function P:UpdateReady(f)
   local status
   if f.pet then
     status = nil
-  elseif self.readyCheck == "running" and self.ctx:Get("iconReady") and GetReadyCheckStatus then
+  elseif self.readyCheck == "running" and self.ctx:Get("readyIcon") and GetReadyCheckStatus then
     status = GetReadyCheckStatus(f.token)
     if not readable(status) then status = nil end
   elseif self.readyCheck == "over" then
@@ -323,7 +282,8 @@ end
 
 function P:UpdateAll() self:EachLive(self.UpdateCell) end
 
--- The cell's tooltip: the game's unit tooltip, then what clicking does.
+-- The cell's tooltip: the game's unit tooltip, then what clicking does (the host's builder applies Tooltip and
+-- Tooltips in combat).
 function P:ShowTip(f)
   if not live(f) then return end
   local tip = self.ctx:Tooltip(f, { unit = f.token })

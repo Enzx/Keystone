@@ -97,6 +97,19 @@ function Stats.Record(session, amount)
   while session.gains[1] and session.gains[1].t < now - Stats.HISTORY do table.remove(session.gains, 1) end
 end
 
+-- A reset session put back (Undo): what the new one counted since follows the old one's, on its active clock (gains
+-- and active time after the old ones, its kills as the latest), so nothing gained in between is lost. The history
+-- is trimmed as Record trims it. Returns old, changed.
+function Stats.Merge(old, new)
+  local shift = old.active
+  old.gained = old.gained + new.gained
+  for _, g in ipairs(new.gains) do old.gains[#old.gains + 1] = { t = g.t + shift, xp = g.xp } end
+  old.active = old.active + new.active
+  for _, k in ipairs(new.kills) do Stats.AddKill(old, k) end
+  while old.gains[1] and old.gains[1].t < old.active - Stats.HISTORY do table.remove(old.gains, 1) end
+  return old
+end
+
 -- The part of a gain that came from a kill, without the rested bonus, or nil. While rested XP lasts a kill
 -- gives double XP, the bonus taken from the pool: the base is half the gain, or the gain minus what was
 -- left in the pool if it ran out during the kill.

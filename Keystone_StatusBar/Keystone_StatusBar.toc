@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: Keystone - Status Bar
-## Notes: A row of readings along the screen edge: hearthstone, zone, coordinates, gold, bags, durability, ammo, latency, fps, volume, clock; can hold the XP bar.
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\StatusBar
+## Notes: A row of readings along a screen edge: hearthstone, zone, coordinates, gold, free bag slots, durability, ammunition, latency, frame rate, volume, time; can hold the XP bar.
 ## Version: 0.1.0
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
@@ -9,6 +10,11 @@
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Optional: xp.display@^1
 ## X-Keystone-Category: Interface
+## X-Keystone-Slash: status
 
 Pack.lua
 StatusBar.lua
+Readings.lua
+Tooltips.lua
+Cells.lua
+Secure.lua

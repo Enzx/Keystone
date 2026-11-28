@@ -8,8 +8,6 @@ local K = LibStub("Keystone-1.0")
 local isSecret = K.IsSecret
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
--- The game's status bar texture (X-Perl's raid bars use it on this client): the Blizzard look's bars.
-local BLIZZARD_BAR = "Interface\\TargetingFrame\\UI-StatusBar"
 local LEADER_ICON = "Interface\\GroupFrame\\UI-Group-LeaderIcon"
 local ASSIST_ICON = "Interface\\GroupFrame\\UI-Group-AssistantIcon"
 local MARKER_ICONS = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
@@ -80,8 +78,7 @@ function P:BuildCell(f)
   f.bg = f:CreateTexture(nil, "BACKGROUND")
   f.bg:SetAllPoints()
   f.bg:SetTexture(WHITE)
-  f.outer = ring(f, "BORDER", 1)
-  f.inner = ring(f, "BORDER", 2)
+  f.outer = ring(f, "BORDER", 1) -- the 1 px edge; the Bronze look's box is made when first worn (P:StyleCell)
 
   -- The health bar draws its own track; heals and shields hang off the end of its fill, clipped to the bar.
   f.health = bar(f, 1)
@@ -103,14 +100,7 @@ function P:BuildCell(f)
   local over = CreateFrame("Frame", nil, f)
   over:SetAllPoints()
   over:SetFrameLevel(f:GetFrameLevel() + 5)
-  f.over = over
-  -- The light under the mouse: added to what is under it, from its strength at the cell's top to nothing at its
-  -- bottom (P:SetHover colors it).
-  f.hover = over:CreateTexture(nil, "BACKGROUND")
-  f.hover:SetAllPoints()
-  f.hover:SetTexture(WHITE)
-  f.hover:SetBlendMode("ADD")
-  f.hover:Hide()
+  f.over = over -- the light under the mouse is drawn on it too (P:SetHover)
   f.name = over:CreateFontString(nil, "OVERLAY")
   f.name:SetWordWrap(false)
   f.name:SetJustifyH("CENTER")
@@ -209,10 +199,13 @@ function P:BuildDispel(f)
 end
 
 -- Look and layout ---------------------------------------------------------------------------------------------
-local function trackColor(Theme, kind)
+-- A bar texture picked (a texture value of kind statusbar) as a file, or nil when the client lacks it.
+local function barFile(value) return P.ctx:Media():TexturePath(value, "statusbar") end
+
+local function trackColor(Theme, kind, W)
   if kind == "bronze" then
-    local c = Model.BRONZE.track
-    return c[1], c[2], c[3], 0.95
+    local c = W.BRONZE.track
+    return c[1], c[2], c[3], c[4] or 0.95
   end
   if kind == "dark" then return 0, 0, 0, 0.6 end
   local r, g, b = Theme:C("surface0")
@@ -229,16 +222,19 @@ end
 -- Textures, colors and fonts from the look (Model.LOOK_LIST) and the theme, then the layout.
 function P:StyleCell(f)
   local ctx = self.ctx
-  local Theme = ctx:Theme()
-  local look = Model.Look(ctx:Get("look"))
+  local Theme, W = ctx:Theme(), ctx:UI()
+  local look = Model.Look(self:LookValue())
   f.look = look
-  local texture = look.bar == "blizzard" and BLIZZARD_BAR or Theme:Texture("statusbar")
-  for _, sb in ipairs({ f.health, f.mine, f.others, f.absorb, f.power }) do sb:SetStatusBarTexture(texture) end
-  local tr, tg, tb, ta = trackColor(Theme, look.track)
+  -- Health bar texture (heals and shields line up with it) and Power bar texture; unset, the look's bar.
+  local theme = Theme:Texture("statusbar")
+  local health = Model.BarTexture(ctx:Get("healthTexture"), look, barFile, theme)
+  for _, sb in ipairs({ f.health, f.mine, f.others, f.absorb }) do sb:SetStatusBarTexture(health) end
+  f.power:SetStatusBarTexture(Model.BarTexture(ctx:Get("powerTexture"), look, barFile, theme))
+  local tr, tg, tb, ta = trackColor(Theme, look.track, W)
   f.track:SetVertexColor(tr, tg, tb, ta)
   f.powerTrack:SetVertexColor(tr, tg, tb, ta)
   local sr, sg, sb = Theme:C("surface1")
-  f.bg:SetVertexColor(sr, sg, sb, look.outer and ctx:Get("bgAlpha") or 0)
+  f.bg:SetVertexColor(sr, sg, sb, (look.outer or look.bronze) and ctx:Get("bgAlpha") or 0)
 
   if look.outer == "border" then
     local r, g, b = Theme:C("borderSubtle")
@@ -248,10 +244,13 @@ function P:StyleCell(f)
   end
   placeRing(f.outer, f, 0, 1)
   showRing(f.outer, look.outer)
-  local e = Model.BRONZE.edge
-  colorRing(f.inner, e[1], e[2], e[3], 1)
-  placeRing(f.inner, f, 1, 1)
-  showRing(f.inner, look.inner)
+  -- Bronze: the host's bronze box (a black line, the bronze edge, its light and dark bevel); the bars draw their
+  -- own track inside it.
+  if look.bronze and not f.bronze then f.bronze = W.BronzeBox(f, { track = false, layer = "BORDER" }) end
+  if f.bronze then
+    if look.bronze then W.PlaceBronze(f.bronze, 0) end
+    f.bronze:SetShown(look.bronze and true or false)
+  end
 
   local dr, dg, db = Theme:C("danger")
   colorRing(f.aggro, dr, dg, db, 1)
@@ -266,19 +265,27 @@ function P:StyleCell(f)
   f.others:SetStatusBarColor(hr, hg, hb, 0.45)
   f.absorb:SetStatusBarColor(0.85, 0.92, 1, 0.55)
 
-  -- Text drawn on a bar fill: the overlay role (outlined) in the tooltip's light text, readable on every theme.
-  Theme:ApplyFont("overlay", f.font, nil, false, nil, f.name)
-  Theme:ApplyFont("overlay", math.max(Model.MIN_FONT, f.font - 1), nil, false, nil, f.status, f.hp)
-  if look.name == "white" then f.name:SetTextColor(1, 1, 1) else f.name:SetTextColor(vr, vg, vb) end
-  f.status:SetTextColor(vr, vg, vb, 0.85)
-  f.hp:SetTextColor(vr, vg, vb, 0.85)
-  f.hoverStrength, f.hoverColor = nil, nil -- the light is colored again as the mouse next arrives
+  -- Text drawn on a bar fill: the overlay role, in the tooltip's light text (readable on every theme) until a color
+  -- is picked; the name in the cell's font size (f.font: the name text's size for this raid), the others a share of
+  -- one size less, slightly see-through. Blizzard's names stay white until their color is picked.
+  local name = ctx:TextValues("name", { role = "overlay" })
+  name.size = f.font
+  Theme:ApplyText(name, f.name)
+  if look.name == "white" and ctx:GetStored("nameColor") == nil then f.name:SetTextColor(1, 1, 1) end
+  local small = math.max(Model.MIN_FONT, f.font - 1)
+  for _, part in ipairs({ { "status", f.status }, { "healthText", f.hp } }) do
+    local t = ctx:TextValues(part[1], { role = "overlay", base = small })
+    local r, g, b = K.HexToRGB(t.color or Theme:HudHex("value"))
+    t.color = nil
+    Theme:ApplyText(t, part[2])
+    part[2]:SetTextColor(r, g, b, 0.85)
+  end
   self:LayoutCell(f)
 end
 
 -- Bars, icons and texts in their places for the cell's size (Model.CellParts) and whether it shows a power bar.
 function P:LayoutCell(f)
-  local look = f.look or Model.Look(self.ctx:Get("look"))
+  local look = f.look or Model.Look(self:LookValue())
   local p = Model.CellParts(f.cw, f.ch, f.powerOn, Model.EdgeWidth(look))
   local h = p.health
   f.health:ClearAllPoints()
@@ -338,9 +345,9 @@ end
 -- buffs' line, by their places and toggles; clear of the look's edge, and of the power bar's room at the bottom
 -- while a power bar can show. The aura icons (Auras.lua) and the textures take the same places, all from the
 -- cell's own edges (never from its bars: the aura icons can't follow a bar in combat).
-function P:IconPlaces(f)
+function P:IconPlaces(f, look)
   local ctx = self.ctx
-  local look = f.look or Model.Look(ctx:Get("look"))
+  look = look or f.look or Model.Look(self:LookValue())
   local edge = Model.EdgeWidth(look)
   local p = Model.CellParts(f.cw, f.ch, true, edge)
   local bottom = edge + 1
@@ -349,13 +356,13 @@ function P:IconPlaces(f)
   local function add(id, key, place, w, h)
     if ctx:Get(key) then items[#items + 1] = { id = id, place = ctx:Get(place), w = w, h = h } end
   end
-  add("role", "iconRole", "placeRole", icon, icon)
-  add("lead", "iconLeader", "placeLeader", icon, icon)
-  add("marker", "iconMarker", "placeMarker", icon, icon)
-  add("ready", "iconReady", "placeReady", p.ready, p.ready)
+  add("role", "roleIcon", "roleIconPlace", icon, icon)
+  add("lead", "leaderIcon", "leaderIconPlace", icon, icon)
+  add("marker", "raidMarker", "raidMarkerPlace", icon, icon)
+  add("ready", "readyIcon", "readyIconPlace", p.ready, p.ready)
   if not f.pet then
     local bw, bh = Model.BuffBox(ctx:Get("buffCount"), ctx:Get("buffSize"))
-    add("buffs", "buffs", "buffPlace", bw, bh)
+    add("buffs", "buffs", "buffsPlace", bw, bh)
   end
   return Model.PlaceIcons(items, { top = edge + 1, bottom = bottom, side = edge + 1 }, 1)
 end
@@ -461,42 +468,24 @@ end
 
 function P:SetAggro(f, on) showRing(f.aggro, on) end
 function P:SetTargeted(f, on) showRing(f.target, on) end
--- The light under the mouse, in the strength and color set. The strength is the gradient's own top alpha: a
--- gradient sets the texture's corner colors, alpha included, so the texture's SetAlpha wouldn't dim it. Gradients
--- run bottom to top. Colored again only when the strength or the color changed.
+-- The light under the mouse (K.Options.HoverLight): the host draws it (W.HoverLight), on the frame above the bars.
+local function setting(key) return P.ctx:Get(key) end
+local HOVER = {}
 function P:SetHover(f, on)
-  local ctx = self.ctx
-  on = on and ctx:Get("hlMouse") and true or false
-  if on then
-    local strength, color = Model.HoverAlpha(ctx:Get("hoverStrength")), ctx:Get("hoverColor")
-    if f.hoverStrength ~= strength or f.hoverColor ~= color then
-      f.hoverStrength, f.hoverColor = strength, color
-      local r, g, b = K.HexToRGB(color)
-      if CreateColor and f.hover.SetGradient then
-        f.hover:SetGradient("VERTICAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, strength))
-      else
-        f.hover:SetVertexColor(r, g, b, strength / 2) -- no gradients: an even light of the same total
-      end
-    end
-  end
-  f.hover:SetShown(on)
+  HOVER.parent = f.over
+  self.ctx:UI().HoverLight(f, setting, on, HOVER)
 end
 
--- Health text (Model.HEALTH_TEXTS): readable values are written here; hidden ones go through the game's own calls,
--- so nothing is computed on them: the percent from UnitHealthPercent scaled to 100, the missing amount from
--- UnitHealthMissing (empty while full, a minus before it), the current amount as the game abbreviates it.
-local function hiddenHealthText(fs, mode, cur, unit)
-  if mode == "percent" and UnitHealthPercent then
-    local scale = CurveConstants and CurveConstants.ScaleTo100
-    fs:SetFormattedText("%.0f%%", UnitHealthPercent(unit, false, scale))
-  elseif mode == "missing" and UnitHealthMissing and C_StringUtil and C_StringUtil.TruncateWhenZero
-    and C_StringUtil.WrapString then
-    fs:SetText(C_StringUtil.WrapString(C_StringUtil.TruncateWhenZero(UnitHealthMissing(unit)), K.Format.MINUS))
-  elseif mode == "current" then
-    fs:SetText(AbbreviateNumbers and AbbreviateNumbers(cur) or cur)
-  else
-    fs:SetText(K.Format.MISSING)
-  end
+-- Health text (Model.HEALTH_TEXTS): readable values are written here; hidden ones through the host's
+-- K.HiddenHealthText (the game's own calls, nothing computed on them; nil: the client can't for that mode).
+local function setHidden(fs, fmt, ...)
+  if fmt == nil then return false end
+  fs:SetFormattedText(fmt, ...)
+  return true
+end
+local function hiddenHealthText(fs, mode, unit)
+  local ok, done = pcall(setHidden, fs, K.HiddenHealthText(unit, mode))
+  if not (ok and done) then fs:SetText(K.Format.MISSING) end
 end
 
 -- cur, maxV: the game's values as they come, or plain ones on a test cell; unit: the cell's token (nil on a test
@@ -511,7 +500,9 @@ function P:SetHealthText(f, cur, maxV, unit)
   if not on then return end
   if K.Readable(cur, maxV) then
     f.hp:SetText(Model.HealthText(mode, cur, maxV, K.Format.Short, K.Format.MINUS))
-  elseif not (unit and pcall(hiddenHealthText, f.hp, mode, cur, unit)) then
+  elseif unit then
+    hiddenHealthText(f.hp, mode, unit)
+  else
     f.hp:SetText(K.Format.MISSING)
   end
 end
@@ -522,20 +513,13 @@ function P:PaintPower(f, token)
   if c then f.power:SetStatusBarColor(c.r, c.g, c.b) else f.power:SetStatusBarColor(0, 0.44, 0.87) end
 end
 
--- A class's color (CUSTOM_CLASS_COLORS when a class color addon sets them), or nil.
-function P:ClassRGB(class)
-  local colors = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
-  local c = colors and class and colors[class]
-  if c then return c.r, c.g, c.b end
-end
-
 -- The health color the Health color setting gives a class (nil: the class is unknown).
 function P:HealthRGB(class)
   local ctx = self.ctx
   local mode = ctx:Get("healthColor")
   if mode == "custom" then return K.HexToRGB(ctx:Get("healthCustom")) end
   if mode == "class" then
-    local r, g, b = self:ClassRGB(class)
+    local r, g, b = K.ClassColor(class) -- CUSTOM_CLASS_COLORS first, as a class color addon sets them
     if r then return r, g, b end
   end
   return ctx:Theme():C("success")

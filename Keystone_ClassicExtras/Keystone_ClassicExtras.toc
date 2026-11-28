@@ -1,5 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Classic Extras
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\ClassicExtras
 ## Notes: A swing timer for main hand, off hand and ranged.
 ## Version: 0.3.0
 ## Dependencies: Keystone
@@ -8,6 +9,7 @@
 ## X-Keystone-Version: 0.3.0
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Category: Combat
+## X-Keystone-Slash: swing
 
 Swing.lua
 ClassicExtras.lua

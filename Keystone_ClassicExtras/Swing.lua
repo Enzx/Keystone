@@ -196,11 +196,11 @@ function Swing.SameLanes(a, b)
   return true
 end
 
--- Whether the swing timer is on: "auto" means melee classes and hunters, and any class with a ranged weapon or
--- wand (for those, only the ranged bar: see Swing.AutoHands).
+-- Whether the swing timer runs: "on" for every class; "auto" for melee classes and hunters, and any class with a
+-- ranged weapon or wand (for those, only the ranged bar: see Swing.AutoHands). It has no "off": the plugin's switch
+-- turns it off.
 function Swing.Enabled(mode, class, ranged)
   if mode == "on" then return true end
-  if mode == "off" then return false end
   return (Swing.MELEE_CLASSES[class or ""] or ranged) and true or false
 end
 

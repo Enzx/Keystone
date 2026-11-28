@@ -49,14 +49,15 @@ function P:FillPreviewCell(f, m)
   local cur = math.floor(m.health * m.maxHealth + 0.5)
   self:SetHealthText(f, cur, m.maxHealth)
 
-  local heals = ctx:Get("heals") and not gone
-  for _, seg in ipairs({ f.mine, f.others, f.absorb }) do
-    seg:SetMinMaxValues(0, 1)
-    seg:SetShown(heals and true or false)
-  end
+  local heals = ctx:Get("incomingHeals") and not gone and true or false
+  local shields = ctx:Get("absorbs") and not gone and true or false
+  for _, seg in ipairs({ f.mine, f.others, f.absorb }) do seg:SetMinMaxValues(0, 1) end
+  f.mine:SetShown(heals)
+  f.others:SetShown(heals)
+  f.absorb:SetShown(shields)
   f.mine:SetValue(heals and m.heals and m.heals[1] or 0)
   f.others:SetValue(heals and m.heals and m.heals[2] or 0)
-  f.absorb:SetValue(heals and m.shield or 0)
+  f.absorb:SetValue(shields and m.shield or 0)
 
   local power = not pet and Model.PowerShown(ctx:Get("power"), m.role)
   if power ~= f.powerOn then
@@ -69,10 +70,10 @@ function P:FillPreviewCell(f, m)
     self:PaintPower(f, POWER[m.class] or "MANA")
   end
 
-  self:SetRole(f, ctx:Get("iconRole") and not pet and m.role or nil)
-  self:SetLeader(f, ctx:Get("iconLeader") and not pet and (m.leader and "leader" or m.assist and "assist") or nil)
-  self:SetMarker(f, ctx:Get("iconMarker") and m.marker or nil)
-  self:SetReady(f, ctx:Get("iconReady") and not pet and m.ready or nil)
+  self:SetRole(f, ctx:Get("roleIcon") and not pet and m.role or nil)
+  self:SetLeader(f, ctx:Get("leaderIcon") and not pet and (m.leader and "leader" or m.assist and "assist") or nil)
+  self:SetMarker(f, ctx:Get("raidMarker") and m.marker or nil)
+  self:SetReady(f, ctx:Get("readyIcon") and not pet and m.ready or nil)
   self:SetAggro(f, ctx:Get("hlAggro") and m.aggro)
   self:SetTargeted(f, ctx:Get("hlTarget") and m.target)
 

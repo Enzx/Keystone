@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: Keystone - XP Bar
-## Notes: Experience bar: quest and rested XP, XP/h, time and kills to level, info line, Blizzard look.
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\XPBar
+## Notes: The XP bar: quest and rested XP, XP per hour, time and kills to level, an info line, and the Blizzard, Bronze and Minimal looks.
 ## Version: 0.1.0
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
@@ -8,7 +9,12 @@
 ## X-Keystone-Version: 0.1.0
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Provides: xp.display@1
-## X-Keystone-Category: Character
+## X-Keystone-Category: Interface
+## X-Keystone-Slash: xp
 
 Stats.lua
 XPBar.lua
+Session.lua
+Bar.lua
+Texts.lua
+Blizzard.lua

@@ -28,6 +28,8 @@ local TRACE_MAX, TRACE_PER_KEY = 40, 6
 local SILENT_AFTER = 30 -- seconds of auto attack without a single swing event before saying the melee bars are off
 local ATTACK_SPELL = 6603
 local HAND_NAME = { main = "main hand", off = "off hand", ranged = "ranged" }
+-- Bronze's rings take 4 pixels on each side: a lane thinner than this draws Match theme instead.
+local BRONZE_MIN = 10
 
 local function plain(v)
   if isSecret(v) then return nil end
@@ -40,15 +42,6 @@ local function shown(v)
   return tostring(v)
 end
 
--- true / false when the client can say whether it knows the event, nil when it can't (registering decides).
-local function eventValid(ev)
-  local utils = C_EventUtils
-  if utils and utils.IsEventValid then
-    local ok, v = pcall(utils.IsEventValid, ev)
-    if ok and not isSecret(v) then return v and true or false end
-  end
-  return nil
-end
 
 local function spellName(id)
   local ok, name
@@ -318,6 +311,29 @@ function P:SwingBuild(f)
   self:SwingLook()
 end
 
+-- The element looks the style popover offers after Match theme (ARCHITECTURE §9.1), drawn by the bar kit. Bronze
+-- needs lanes tall enough for its rings: below that it isn't offered, and a stored Bronze draws Match theme.
+local LOOKS = {
+  { key = "bronze", label = "Bronze", hint = "bronze edge and dark track; needs bars at least 10 pixels tall",
+    available = function() return P:SwingLaneHeight() >= BRONZE_MIN end },
+  { key = "minimal", label = "Minimal", hint = "thin bars on a faint track, no frame" },
+}
+local QUICK = { "swingTime", "timeSize", "mainColor", "offColor", "rangedColor" }
+
+-- The height each bar gets in the panel now (the lanes in use, at least one).
+function P:SwingLaneHeight()
+  local root = self.swingFrame
+  if not root then return 0 end
+  local n = math.max(1, #(self.swingLanes or {}))
+  return math.max(2, ((root:GetHeight() or 0) - GAP * (n - 1)) / n)
+end
+
+-- Called by the host with the look in use (nil: Match theme) and the element's Advanced bar texture.
+function P:SwingSetLook(look, advanced)
+  self.swingLook, self.swingAdvanced = look, advanced or {}
+  self:SwingLook()
+end
+
 function P:SwingLook()
   local root = self.swingFrame
   if not root then return end
@@ -340,9 +356,13 @@ function P:SwingLayout()
   end
   if n == 0 or h <= 0 then return end
   local Theme = self.ctx:Theme()
-  local vr, vg, vb = Theme:Hud("value")
   local laneH = math.max(2, (h - GAP * (n - 1)) / n)
-  local size = math.max(7, math.min(self.ctx:Get("fontSize"), math.floor(laneH + 4)))
+  local look = self.swingLook
+  if look == "bronze" and laneH < BRONZE_MIN then look = nil end
+  local texture = self.swingAdvanced and self.swingAdvanced.statusbar
+  -- The time left's text block, over the bar: outlined.
+  local text = self.ctx:TextValues("time", { role = "number", over = true })
+  text.size = math.max(7, math.min(text.size, math.floor(laneH + 4)))
   for i, hand in ipairs(lanes) do
     local b = root.bars[hand]
     b.lane = i
@@ -351,8 +371,11 @@ function P:SwingLayout()
     b.holder:SetPoint("TOPLEFT", root, "TOPLEFT", 0, y)
     b.holder:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, y)
     b.holder:SetHeight(laneH)
-    Theme:ApplyFont("number", size, nil, true, nil, b.time) -- over the bar: outlined
-    b.time:SetTextColor(vr, vg, vb)
+    if b.look ~= look or b.texture ~= texture or not b.styled then
+      b.look, b.texture, b.styled = look, texture, true
+      b.holder:SetLook(look, texture)
+    end
+    Theme:ApplyText(text, b.time)
     b.time:ClearAllPoints()
     b.time:SetPoint("RIGHT", b.holder, "RIGHT", -3, 0)
     b.time:SetShown(self.swingOpts.time)
@@ -446,21 +469,81 @@ function P:SwingOptsRead()
     next = ctx:Get("nextSwing") }
 end
 
+-- The swing and cast listeners, made once so they can be taken off again (E5 of the 2026-11-27 review: they run
+-- only while the timer does).
+local function onSwing(_, duration, kind) P:OnPlayerSwing(duration, kind) end
+local function onAttackOn() P:OnAutoAttack(true) end
+local function onAttackOff() P:OnAutoAttack(false) end
+local function onRepeatOn() P:OnAutoRepeat(true) end
+local function onRepeatOff() P:OnAutoRepeat(false) end
+local function onCast(_, _, _, spellId) P:OnSwingCast(spellId) end
+local function onCombat(_, _, action) P:OnSwingCombat(action) end
+local function onSpeed() P:SwingSpeedChanged() end
+local HOT = {
+  { "PLAYER_SWING", onSwing }, { "PLAYER_ENTER_COMBAT", onAttackOn }, { "PLAYER_LEAVE_COMBAT", onAttackOff },
+  { "START_AUTOREPEAT_SPELL", onRepeatOn }, { "STOP_AUTOREPEAT_SPELL", onRepeatOff },
+  { "UNIT_SPELLCAST_SUCCEEDED", onCast }, { "UNIT_COMBAT", onCombat }, { "UNIT_ATTACK_SPEED", onSpeed },
+  { "UNIT_RANGEDDAMAGE", onSpeed },
+}
+
+-- Whether auto attack is on now (a reload mid-fight, or the timer turned on in one).
+function P:SwingAttackNow()
+  if not IsCurrentSpell then return end
+  local ok, on = pcall(IsCurrentSpell, ATTACK_SPELL)
+  if ok and not isSecret(on) then
+    self.swingState.melee = on and true or false
+    self.attackSince = on and GetTime() or nil
+  end
+end
+
+-- Listens to your swings, casts and parries while the timer runs, and to nothing of them while it doesn't. The
+-- gear events stay on (SwingEnable): a wand put on can turn the automatic timer on.
+function P:SwingListen(on)
+  if on == self.swingListening then return end
+  self.swingListening = on
+  local ctx, valid = self.ctx, self.swingValid
+  if not on then
+    for _, e in ipairs(HOT) do ctx:UnregisterEvent(e[1], e[2]) end
+    return
+  end
+  -- The melee bars need the swing event; registering also answers when the client couldn't say.
+  self.swingEvent = false
+  if valid.swing ~= false then self.swingEvent = ctx:RegisterEvent("PLAYER_SWING", onSwing) and true or false end
+  if valid.attack ~= false then
+    ctx:RegisterEvent("PLAYER_ENTER_COMBAT", onAttackOn)
+    ctx:RegisterEvent("PLAYER_LEAVE_COMBAT", onAttackOff)
+  end
+  if valid.autoRepeat ~= false then
+    ctx:RegisterEvent("START_AUTOREPEAT_SPELL", onRepeatOn)
+    ctx:RegisterEvent("STOP_AUTOREPEAT_SPELL", onRepeatOff)
+  end
+  ctx:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", onCast)
+  ctx:RegisterUnitEvent("UNIT_COMBAT", "player", onCombat)
+  ctx:RegisterUnitEvent("UNIT_ATTACK_SPEED", "player", onSpeed)
+  if valid.ranged ~= false then ctx:RegisterUnitEvent("UNIT_RANGEDDAMAGE", "player", onSpeed) end
+  self:SwingAttackNow()
+end
+
 function P:SwingApply()
   local ctx = self.ctx
   local on = Swing.Enabled(ctx:Get("swing"), self.class, self.gear.ranged)
   self.swingOn = on
   if on then
     self.swingMade = true
+    -- Every style field each time (a panel made again takes them all from this spec).
     ctx:Panel(PANEL, {
       title = "Swing timer", chrome = false, resizable = true,
       minSize = { 60, 3 }, maxSize = { 600, 60 }, default = DEFAULT, visibility = ctx:Get("visibility"),
+      fade = { idleAlpha = ctx:Get("idleAlpha"), delay = 4 },
       build = function(f) if not P.swingFrame then P:SwingBuild(f) end end,
       onResize = function() P:SwingLayout() end,
+      looks = LOOKS, quick = QUICK, advanced = { "statusbar" },
+      applyLook = function(_, look, advanced) P:SwingSetLook(look, advanced) end,
     })
     ctx:ApplyPanelVisibility(PANEL)
   end
   if self.swingMade then ctx:SetPanelHidden(PANEL, not on) end
+  self:SwingListen(on)
   if on and self.swingEvent == false then
     self:SwingMeleeOff("event", "this client gives addons no melee swing event (PLAYER_SWING); the melee swing bars stay off")
   end
@@ -479,6 +562,7 @@ function P:SwingEnable(ctx)
   self.swingTold = self.swingTold or {}
   self.swingTrace = self.swingTrace or { count = 0, perKey = {}, last = {} }
   self.swingTypes, self.swingEnum = swingTypes()
+  self.swingListening, self.swingEvent = false, nil
   local _, class = UnitClass("player")
   self.class = plain(class)
   self:SwingOptsRead()
@@ -487,7 +571,7 @@ function P:SwingEnable(ctx)
   -- The probe: which sources this client has. The combat log is only looked up, never registered.
   local probe = {}
   local function note(ev, extra)
-    local v = eventValid(ev)
+    local v = K.EventValid(ev)
     probe[#probe + 1] = ev .. "=" .. (v == nil and "unknown" or v and "yes" or "no") .. (extra or "")
     return v
   end
@@ -499,29 +583,10 @@ function P:SwingEnable(ctx)
   local equipValid = note("PLAYER_EQUIPMENT_CHANGED")
   self:SwingTrace("probe", "probe: " .. table.concat(probe, " ") .. " types=" .. self.swingEnum)
 
-  -- The melee bars need the swing event; registering also answers when the client couldn't say.
-  self.swingEvent = false
-  if swingValid ~= false then
-    self.swingEvent = ctx:RegisterEvent("PLAYER_SWING", function(_, duration, kind) P:OnPlayerSwing(duration, kind) end) and true or false
-  end
-  if attackValid ~= false then
-    ctx:RegisterEvent("PLAYER_ENTER_COMBAT", function() P:OnAutoAttack(true) end)
-    ctx:RegisterEvent("PLAYER_LEAVE_COMBAT", function() P:OnAutoAttack(false) end)
-  end
-  if repeatValid ~= false then
-    ctx:RegisterEvent("START_AUTOREPEAT_SPELL", function() P:OnAutoRepeat(true) end)
-    ctx:RegisterEvent("STOP_AUTOREPEAT_SPELL", function() P:OnAutoRepeat(false) end)
-  end
-  ctx:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", function(_, _, _, spellId) P:OnSwingCast(spellId) end)
-  ctx:RegisterUnitEvent("UNIT_COMBAT", "player", function(_, _, action) P:OnSwingCombat(action) end)
-  ctx:RegisterUnitEvent("UNIT_ATTACK_SPEED", "player", function() P:SwingSpeedChanged() end)
-  if rangedValid ~= false then
-    ctx:RegisterUnitEvent("UNIT_RANGEDDAMAGE", "player", function() P:SwingSpeedChanged() end)
-  end
-  ctx:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player", function() P:SwingSpeedChanged() end)
-  if equipValid ~= false then
-    ctx:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function() P:SwingSpeedChanged() end, { coalesce = 0.2 })
-  end
+  self.swingValid = { swing = swingValid, attack = attackValid, autoRepeat = repeatValid, ranged = rangedValid }
+  -- Your gear, always: it decides whether the automatic timer runs at all.
+  ctx:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player", onSpeed)
+  if equipValid ~= false then ctx:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", onSpeed, { coalesce = 0.2 }) end
   ctx:RegisterEvent("SPELLS_CHANGED", function() P:SwingNames() end, { coalesce = 0.5 })
   ctx:RegisterEvent("PLAYER_ENTERING_WORLD", function()
     local st = P.swingState
@@ -530,13 +595,7 @@ function P:SwingEnable(ctx)
     P:SwingSpeedChanged()
   end)
   ctx:Listen("KS_MOVER_MODE", function(_, on) P:SwingPreview(on) end)
-  ctx:Themed(nil, function() P:SwingLook() end)
 
-  -- Auto attack may already be on (a reload mid-fight).
-  if IsCurrentSpell then
-    local ok, on = pcall(IsCurrentSpell, ATTACK_SPELL)
-    if ok and not isSecret(on) and on then self.swingState.melee = true self.attackSince = GetTime() end
-  end
   self:SwingReadSpeeds()
   self:SwingApply()
 end
@@ -549,11 +608,13 @@ function P:SwingDisable()
     for _, b in pairs(root.bars) do b.holder:Hide() end
   end
   self.swingOn = false
+  -- Teardown takes every registration off.
+  self.swingListening = false
 end
 
--- Setting changes, by the option's refresh field (ClassicExtras.lua): the bars' colors and font, which bars run,
--- the options read on every swing, the panel's visibility rules.
-local ROUTES = {
+-- Setting changes: the host runs the route an option's refresh names (ClassicExtras.lua): the bars' colors, look
+-- and font, which bars run, the options read on every swing, the panel's visibility rules.
+P.routes = {
   look = function(self) self:SwingLook() end,
   lanes = function(self) self:SwingApply() end,
   options = function(self)
@@ -562,7 +623,3 @@ local ROUTES = {
   end,
   visibility = function(self, ctx) if self.swingMade then ctx:ApplyPanelVisibility(PANEL) end end,
 }
-
-function P:SwingRefresh(ctx, what)
-  ROUTES[what](self, ctx)
-end

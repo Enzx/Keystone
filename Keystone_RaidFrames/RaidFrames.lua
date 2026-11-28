@@ -6,8 +6,8 @@
 -- in arithmetic. Secure frames (headers, their buttons, the panel) are changed only out of combat, through
 -- ctx:Secure.
 --
--- This file: the events, enable and disable, and setting changes; the other parts are in the files listed in
--- Keystone_RaidFrames.toc.
+-- This file: the events, enable and disable, and setting changes (the routes, batched to the next frame); the
+-- other parts are in the files listed in Keystone_RaidFrames.toc.
 local _, R = ...
 local Model, P = R.Model, R.Plugin
 local K = LibStub("Keystone-1.0")
@@ -20,10 +20,9 @@ for i = 1, Model.MAX do TOKENS[#TOKENS + 1] = "raid" .. i end
 local PET_TOKENS = {}
 for _, owner in ipairs(TOKENS) do PET_TOKENS[#PET_TOKENS + 1] = Model.PetToken(owner) end
 
-local function eventValid(ev)
-  if C_EventUtils and C_EventUtils.IsEventValid then return C_EventUtils.IsEventValid(ev) end
-  return true
-end
+-- Whether to register an event: the host's check, and where the client can't say, try (ctx:RegisterEvent refuses an
+-- unknown one by itself).
+local function eventValid(ev) return K.EventValid(ev) ~= false end
 
 -- A unit event for every token, two tokens per registration (as X-Perl registers them on this client), handed to
 -- the cell showing the token (P.byToken). Registered once, on enable: nothing is registered while the roster
@@ -52,12 +51,18 @@ local UNIT_EVENTS = {
 }
 local POWER_EVENTS = { "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }
 
--- The power events only while a power bar can show (40 members' mana ticks are many events).
+-- The power events only while a power bar can show (40 members' mana ticks are many events). Registered again
+-- only when that changes: the Power bar setting, or Set up for (and the role it stands for) while Power bar
+-- follows it.
 function P:RegisterPowerEvents()
   local ctx = self.ctx
-  for _, ev in ipairs(POWER_EVENTS) do ctx:UnregisterEvent(ev) end
-  if ctx:Get("power") == "off" then return end
-  for _, ev in ipairs(POWER_EVENTS) do onTokens(ctx, ev, "UpdatePower") end
+  local want = ctx:Get("power") ~= "off"
+  if want == self.powerRegistered then return end
+  for ev, fn in pairs(self.powerHandlers or {}) do ctx:UnregisterEvent(ev, fn) end
+  self.powerHandlers = {}
+  self.powerRegistered = want
+  if not want then return end
+  for _, ev in ipairs(POWER_EVENTS) do self.powerHandlers[ev] = onTokens(ctx, ev, "UpdatePower") end
 end
 
 -- The pets' events only while the pets show: their health, heals and aggro for every pet token, and UNIT_PET (a
@@ -108,7 +113,7 @@ function P:RegisterEvents(ctx)
   for ev, method in pairs(UNIT_EVENTS) do onTokens(ctx, ev, method) end
   -- Feign death is an aura: where the client can tell it, each aura change checks it (P:UpdateFeign).
   if UnitIsFeignDeath then onTokens(ctx, "UNIT_AURA", "UpdateFeign") end
-  self.petHandlers = nil
+  self.petHandlers, self.powerHandlers, self.powerRegistered = nil, nil, nil
   self:RegisterPowerEvents()
   self:RegisterPetEvents()
   ctx:RegisterEvent("PLAYER_FLAGS_CHANGED", forUnit("UpdateColor")) -- AFK
@@ -124,6 +129,7 @@ function P:RegisterEvents(ctx)
   -- Members joining, leaving or moving: the headers move the units by themselves (in combat too); the cells refresh,
   -- and the cell size follows the raid's size.
   ctx:RegisterEvent("GROUP_ROSTER_UPDATE", function()
+    P:CheckRole()
     P:CheckBand()
     P:UpdateAll()
     P:CatchBlizzard()
@@ -131,11 +137,14 @@ function P:RegisterEvents(ctx)
   for _, ev in ipairs({ "PARTY_LEADER_CHANGED", "PLAYER_ROLES_ASSIGNED" }) do
     if eventValid(ev) then
       ctx:RegisterEvent(ev, function()
+        P:CheckRole()
         P:EachLive(P.UpdateIcons)
         P:EachLive(P.UpdatePower)
       end, { coalesce = 0.2 })
     end
   end
+  -- The role picked for this character (the unit frames' Your role, /ks role): Set up for: Your role follows it.
+  ctx:Listen("KS_ROLE_CHANGED", function() P:CheckRole() end)
   ctx:RegisterEvent("RAID_TARGET_UPDATE", function() P:EachLive(P.UpdateIcons) end)
   ctx:RegisterEvent("PLAYER_TARGET_CHANGED", function() P:EachLive(P.UpdateTarget) end)
   ctx:RegisterEvent("PLAYER_ENTERING_WORLD", function()
@@ -192,12 +201,15 @@ function P:ApplyAll()
   self:ApplyBlizzard()
   self:RestyleAll()
   self:SyncPreview()
+  self:Want("look") -- the panels' looks in the style popover follow the setting
 end
 
 function P:OnEnable(ctx)
   self.ctx = ctx
   self.enabled = true
   self.byToken = self.byToken or {}
+  self.pending, self.flushTimer, self.previewLook = {}, nil, nil
+  self.role = self:SetupRole()
   self.moverOn = ctx:InMoverMode() and true or false
   self:RegisterEvents(ctx)
   ctx:Themed(nil, function() P:RestyleAll() end)
@@ -209,6 +221,7 @@ function P:OnDisable(ctx)
   self.enabled = false
   self.testOn = false
   self.readyCheck = nil
+  self.pending, self.flushTimer, self.previewLook = {}, nil, nil
   self:SetPreview(false)
   -- Queued from OnDisable, so in combat it is kept through teardown and runs when combat ends.
   ctx:Secure(function()
@@ -218,26 +231,103 @@ function P:OnDisable(ctx)
 end
 
 -- Setting changes -------------------------------------------------------------------------------------------------
--- What each option's change redoes, from its refresh field (Options.lua).
-local REFRESH = K.Options.Collect(P.options, "refresh")
+-- A route (P.routes, named by an option's refresh) marks what its setting's change needs (P.pending); the work runs
+-- once on the next frame however many settings changed meanwhile (a slider dragged, a page reset, an import).
+-- Secure parts go through ctx:Secure: now, or when combat ends.
+local function flushSecure(w)
+  if w.headers then P:ApplyHeaders() elseif w.places then P:PlaceAllAuras() end
+  if w.blizzard then P:ApplyBlizzard() end
+end
 
-function P:OnSettingChanged(ctx, key)
-  local what = REFRESH[key]
-  if what == "visibility" then
-    self:ApplyVisibility()
-    return
-  end
-  if what == "blizzard" then
-    ctx:Secure(function() P:ApplyBlizzard() end)
-    return
-  end
-  if what == "pets" then
-    self:RegisterPetEvents()
-    what = "layout"
-  end
-  if what == "layout" or what == "power" then self:RegisterPowerEvents() end
-  if what == "layout" then ctx:Secure(function() P:ApplyHeaders() end) end
+local function flush()
+  P.flushTimer = nil
+  local w = P.pending or {}
+  P.pending = {}
+  if not P.enabled then return end
+  if w.petEvents then P:RegisterPetEvents() end
+  if w.powerEvents then P:RegisterPowerEvents() end
+  if w.look then P:SyncLooks() end
+  if w.headers or w.places or w.blizzard then P.ctx:Secure(function() flushSecure(w) end) end
+  if w.visibility then P:ApplyVisibility() end
+  if w.restyle then P:RestyleAll() elseif w.preview then P:FillPreview() end
+end
+
+-- Marks work for the next frame (one timer, however many marks).
+function P:Want(...)
+  self.pending = self.pending or {}
+  for i = 1, select("#", ...) do self.pending[select(i, ...)] = true end
+  if not self.flushTimer and self.ctx then self.flushTimer = self.ctx:After(0, flush) end
+end
+
+-- Set up for, or the role it stands for, changed: what the preset reaches (the power bar's events only if whether
+-- a power bar can show changed, P:RegisterPowerEvents).
+local function roleChanged(self) self:Want("powerEvents", "headers", "places", "restyle") end
+
+P.routes = {
+  cells = function(self) self:Want("restyle") end,
+  preview = function(self) self:Want("preview") end,
+  -- The edge's width differs by look (Bronze's is wider): the aura icons' places follow.
+  look = function(self) self:Want("look", "places", "restyle") end,
+  role = function(self)
+    self.role = self:SetupRole()
+    roleChanged(self)
+  end,
+  layout = function(self) self:Want("headers", "restyle") end,
+  pets = function(self) self:Want("petEvents", "headers", "restyle") end,
+  places = function(self) self:Want("places", "restyle") end,
   -- The power bar's room at the bottom moves the icons placed there too.
-  if what == "places" or what == "power" then ctx:Secure(function() P:PlaceAllAuras() end) end
-  self:RestyleAll()
+  power = function(self) self:Want("powerEvents", "places", "restyle") end,
+  visibility = function(self) self:Want("visibility") end,
+  blizzard = function(self) self:Want("blizzard") end,
+}
+
+-- The role you play changed (the group's, or the one picked): with Set up for: Your role, what follows it.
+function P:CheckRole()
+  local role = self:SetupRole()
+  if role == self.role then return end
+  self.role = role
+  roleChanged(self)
+end
+
+-- Looks: the style popover --------------------------------------------------------------------------------------
+-- The look is the plugin's setting (look); the host's style popover on any raid panel offers Model.HOST_LOOKS
+-- (Match theme is the host's own) and keeps a choice per panel. onLook writes the setting, and every panel's choice
+-- follows the setting (P:SyncLooks), so the popover's cards and the page's Look row say what the cells wear. A look
+-- hovered in the popover is drawn on every cell until the mouse leaves it (P.previewLook).
+function P:LookValue() return self.previewLook or self.ctx:Get("look") end
+
+function P:ApplyHostLook(look, preview)
+  local want = preview and (look or "theme") or nil
+  if want == self.previewLook then return end
+  self.previewLook = want
+  self:Want("restyle")
+end
+
+function P:PickLook(look) self.ctx:Set("look", look or "theme") end
+
+function P:SyncLooks()
+  local ctx = self.ctx
+  local look = ctx:Get("look")
+  local want = look ~= "theme" and look or nil
+  local ids = { Model.PANEL }
+  for id in pairs(self.groupPanels or {}) do ids[#ids + 1] = id end
+  for _, id in ipairs(ids) do
+    local entry = ctx:PanelStyle(id)
+    if (entry and entry.look) ~= want then
+      -- A copy: the host's stored entry stays as it was (it is the popover's Undo step).
+      local copy = {}
+      for k, v in pairs(entry or {}) do copy[k] = v end
+      copy.look = want
+      ctx:SetPanelStyle(id, copy)
+    end
+  end
+end
+
+-- The style fields every raid panel declares (a panel registered again takes all of them anew).
+local QUICK = { "size", "healthColor", "healthCustom", "bgAlpha", "dispel" }
+local function applyLook(_, look, _, preview) P:ApplyHostLook(look, preview) end
+local function onLook(look) P:PickLook(look) end
+function P:StyleSpec(spec)
+  spec.looks, spec.quick, spec.applyLook, spec.onLook = Model.HOST_LOOKS, QUICK, applyLook, onLook
+  return spec
 end

@@ -21,7 +21,7 @@ local K = LibStub("Keystone-1.0")
 -- they are on.
 function P:Layout(n)
   local ctx = self.ctx
-  local w, h, font = Model.CellSize(ctx:Get("cellWidth"), ctx:Get("cellHeight"), ctx:Get("fontSize"), n, ctx:Get("adapt"))
+  local w, h, font = Model.CellSize(ctx:Get("cellWidth"), ctx:Get("cellHeight"), ctx:Get("nameSize"), n, ctx:Get("adapt"))
   local grid = Model.Grid({ w = w, h = h, spacing = ctx:Get("spacing"), direction = ctx:Get("direction"),
     groups = Model.GROUPS, perGroup = Model.PER_GROUP, pets = ctx:Get("pets") and Model.PET_COLUMNS or 0 })
   return { w = w, h = h, font = font, grid = grid, band = Model.Band(n) }
@@ -157,13 +157,13 @@ end
 -- hidden). Made (or bound again) on every enable and on every layout change. Out of combat.
 function P:MakePanels()
   local ctx = self.ctx
-  ctx:Panel(Model.PANEL, {
+  -- A click in the mover opens the host's style popover (the looks and quick settings, P:StyleSpec).
+  ctx:Panel(Model.PANEL, self:StyleSpec({
     title = "Raid frames", chrome = false, secure = true,
     default = { point = "TOPLEFT", rel = "UIParent", relPoint = "TOPLEFT", x = 24, y = -260 },
     build = function(f) P:BuildPanel(f) end,
     size = function() return P:PanelSize() end,
-    onMoverClick = function() ctx:OpenSettings() end,
-  })
+  }))
   local per, pets = self:PerGroup(), ctx:Get("pets")
   local direction, spacing = ctx:Get("direction"), ctx:Get("spacing")
   ctx:SetPanelHidden(Model.PANEL, per)
@@ -174,13 +174,12 @@ function P:MakePanels()
     local want = per and (key ~= Model.PETS or pets) and true or false
     if want or self.groupPanels[id] then
       local default = Model.GroupPanelDefault(key, direction, spacing)
-      ctx:Panel(id, {
+      ctx:Panel(id, self:StyleSpec({
         title = key == Model.PETS and "Raid pets" or ("Raid group " .. key), chrome = false, secure = true,
         default = default,
         build = function(f) P:BuildGroupPanel(key, f) end,
         size = function() return P:PanelSize(key) end,
-        onMoverClick = function() ctx:OpenSettings() end,
-      })
+      }))
       self.groupPanels[id] = true
       ctx:SetPanelDefault(id, default)
       ctx:SetPanelHidden(id, not want)

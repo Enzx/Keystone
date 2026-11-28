@@ -1,5 +1,6 @@
 -- Keystone status bar: the pure parts (layout of the cells, the order setting, latency tiers, gold scope), so the
--- offline specs can cover them (Keystone/tests/specs/StatusBar.lua).
+-- offline specs can cover them (Keystone/tests/specs/StatusBar.lua). Whether the visibility rules may hide the bar in
+-- combat is the host's reading (ctx:RulesMayHide), not this file's.
 local _, S = ...
 local Pack = {}
 S.Pack = Pack
@@ -119,24 +120,6 @@ function Pack.ValidOrder(text, known)
   local ok, err = Pack.ParseOrder(text, known)
   if not ok then return false, err end
   return true
-end
-
--- True when the visibility rules (Layout's "[cond, ...] action; ..." syntax) may hide the bar in combat: a
--- "hide" clause that can apply in combat comes before any clause that is sure to apply there.
-function Pack.HidesInCombat(rules)
-  for clause in tostring(rules or ""):gmatch("[^;]+") do
-    local conds, action = clause:match("^%s*%[(.-)%]%s*(%a+)%s*$")
-    if not conds then conds, action = "", clause:match("^%s*(%a+)%s*$") end
-    action = action and action:lower()
-    local possible, sure = true, true
-    for c in conds:lower():gmatch("[^,%s]+") do
-      if c == "nocombat" then possible = false end
-      if c ~= "combat" then sure = false end
-    end
-    if possible and action == "hide" then return true end
-    if possible and sure and action then return false end
-  end
-  return false
 end
 
 -- Latency color tier: "good" below 100 ms, "fair" below 250, else "poor".

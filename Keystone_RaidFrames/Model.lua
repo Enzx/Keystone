@@ -259,10 +259,10 @@ Model.GRAYED = { Offline = true, Dead = true, Ghost = true, Resurrecting = true 
 
 -- Health text -----------------------------------------------------------------------------------------------------
 Model.HEALTH_TEXTS = {
-  { value = "off", text = "Off" },
   { value = "percent", text = "Percent" },
   { value = "missing", text = "Missing" },
   { value = "current", text = "Current" },
+  { value = "off", text = "Off" },
 }
 -- The text for readable health (hidden health goes through the game's own calls, Cell.lua): short(n) writes a
 -- number short, minus is the minus sign. Missing is empty while the member is at full health.
@@ -282,15 +282,8 @@ function Model.HealthText(mode, cur, maxV, short, minus)
 end
 
 -- Places on a cell ------------------------------------------------------------------------------------------------
--- Picked on the 3x3 grid (widget "spots"): the eight outer cells, and the middle where it makes sense.
-local SPOT_LIST = {
-  { value = "tl", text = "Top left" }, { value = "t", text = "Top" }, { value = "tr", text = "Top right" },
-  { value = "l", text = "Left" }, { value = "r", text = "Right" },
-  { value = "bl", text = "Bottom left" }, { value = "b", text = "Bottom" }, { value = "br", text = "Bottom right" },
-}
-Model.SPOTS = SPOT_LIST
-Model.SPOTS_MIDDLE = { { value = "middle", text = "Middle" } }
-for _, v in ipairs(SPOT_LIST) do Model.SPOTS_MIDDLE[#Model.SPOTS_MIDDLE + 1] = v end
+-- Picked on the 3x3 grid (widget "spots", the host's K.Spots(), Options.lua): the eight outer cells, and the middle
+-- where it makes sense.
 
 -- A spot's anchor point, and which way things at it line up: 1 to the right (left side), -1 to the left (right
 -- side), 0 centred; v: 1 top, -1 bottom, 0 the middle line.
@@ -353,9 +346,9 @@ end
 -- The centre debuff: Off, the debuffs you can remove (the game's "HARMFUL|RAID"), or any debuff ("HARMFUL"). Only
 -- these two filters are proven on this client; retail's IMPORTANT and RAID_IN_COMBAT are not used.
 Model.CENTRE_MODES = {
-  { value = "off", text = "Off" },
   { value = "mine", text = "Those you can remove" },
   { value = "any", text = "Any" },
+  { value = "off", text = "Off" },
 }
 Model.CENTRE_FILTER = { mine = "HARMFUL|RAID", any = "HARMFUL" }
 Model.BUFF_FILTER = "HELPFUL|PLAYER" -- your own buffs on the member (every one you cast)
@@ -363,13 +356,6 @@ Model.BUFF_FILTER = "HELPFUL|PLAYER" -- your own buffs on the member (every one 
 function Model.CentreShown(mode, d)
   if not d or mode == "off" or not Model.CENTRE_FILTER[mode] then return false end
   return mode == "any" or d.mine == true
-end
-
--- The light under the mouse: its alpha at the cell's top for a "Light strength (%)" (it is added to what is under
--- it, so a full 100 is the whole color).
-Model.HOVER_STRENGTH = 25
-function Model.HoverAlpha(percent)
-  return max(0, min(1, (tonumber(percent) or Model.HOVER_STRENGTH) / 100))
 end
 
 -- Raid marker index (1-8) to its square in the game's marker texture: left, right, top, bottom. nil otherwise.
@@ -382,9 +368,9 @@ end
 
 -- Power bar ------------------------------------------------------------------------------------------------------
 Model.POWER_MODES = {
-  { value = "off", text = "Off" },
   { value = "healers", text = "Healers only" },
   { value = "all", text = "Everyone" },
+  { value = "off", text = "Off" },
 }
 -- Whether a member with this assigned role gets a power bar.
 function Model.PowerShown(mode, role)
@@ -393,33 +379,45 @@ function Model.PowerShown(mode, role)
 end
 
 -- Role preset -------------------------------------------------------------------------------------------------------
--- "Set up for" changes what these settings default to while the player hasn't set them (their inherit()).
+-- "Set up for" changes what these settings default to while the player hasn't set them (their inherit()). "Your
+-- role" is the role you play (the host's: the group's assigned role, else the one picked for this character).
 Model.ROLES = {
+  { value = "role", text = "Your role" },
   { value = "healer", text = "Healer" },
   { value = "tank", text = "Tank" },
-  { value = "damage", text = "Damage dealer" },
+  { value = "damage", text = "Damage" },
 }
 Model.ROLE_DEFAULTS = {
   healer = { size = "large", power = "healers", centre = "mine", buffs = true },
   tank = { size = "small", power = "off", centre = "any", buffs = false },
   damage = { size = "small", power = "off", centre = "off", buffs = false },
 }
+-- The role a "Set up for" value stands for: "role" takes the role you play (playerRole: "tank", "healer", "damage"
+-- or nil), Damage when there is none.
+function Model.ResolveRole(setupFor, playerRole)
+  if setupFor == "role" then setupFor = playerRole end
+  if Model.ROLE_DEFAULTS[setupFor] then return setupFor end
+  return "damage"
+end
 function Model.RoleDefault(role, key)
   local d = Model.ROLE_DEFAULTS[role] or Model.ROLE_DEFAULTS.damage
   return d[key]
 end
 
 -- Looks -------------------------------------------------------------------------------------------------------------
--- Each look: outer (the edge's color: "border" the theme's subtle border, "black", or nil for none), inner (a
--- second line inside it: "bronze" or nil), bar ("theme": the theme's bar texture, "blizzard": the game's status
--- bar), track (the missing health's color: "theme", "dark", "bronze", "faint"), name ("white", or nil for the
--- theme's text color). Cell.lua reads these fields, never the look's name.
-Model.BRONZE = { outer = { 0, 0, 0 }, edge = { 0.66, 0.49, 0.28 }, track = { 0.06, 0.05, 0.04 } }
+-- Each look: outer (a 1 px edge's color: "border" the theme's subtle border, "black", or nil for none), bronze
+-- (the host's bronze box with its bevel, W.BronzeBox, in place of the edge), bar ("theme": the theme's bar texture,
+-- "blizzard": the game's status bar), track (the missing health's color: "theme", "dark", "bronze", "faint"), name
+-- ("white", or nil for the theme's text color), hint (the style popover's card; Match theme is the host's). Cell.lua
+-- reads these fields, never the look's name.
+Model.BRONZE_EDGE = 4 -- the bronze box's rings: black line, bronze edge and the bevel (W.BRONZE_RINGS)
 Model.LOOK_LIST = {
   { value = "theme", text = "Match theme", outer = "border", bar = "theme", track = "theme" },
-  { value = "blizzard", text = "Blizzard", outer = "black", bar = "blizzard", track = "dark", name = "white" },
-  { value = "bronze", text = "Bronze", outer = "black", inner = "bronze", bar = "theme", track = "bronze" },
-  { value = "minimal", text = "Minimal", bar = "theme", track = "faint" },
+  { value = "blizzard", text = "Blizzard", outer = "black", bar = "blizzard", track = "dark", name = "white",
+    hint = "the game's bar texture, a black edge and white names" },
+  { value = "bronze", text = "Bronze", bronze = true, bar = "theme", track = "bronze",
+    hint = "the action bars' bronze edge and bevel around each cell" },
+  { value = "minimal", text = "Minimal", bar = "theme", track = "faint", hint = "no edge, a faint track" },
 }
 Model.LOOKS = {}
 local LOOK_BY = {}
@@ -429,7 +427,25 @@ for i, l in ipairs(Model.LOOK_LIST) do
 end
 function Model.Look(value) return LOOK_BY[value] or LOOK_BY.theme end
 -- How many 1 px lines of edge a look draws: the cell's parts sit inside them.
-function Model.EdgeWidth(look) return (look.outer and 1 or 0) + (look.inner and 1 or 0) end
+function Model.EdgeWidth(look)
+  if look.bronze then return Model.BRONZE_EDGE end
+  return look.outer and 1 or 0
+end
+-- The game's status bar texture (X-Perl's raid bars use it on this client): the Blizzard look's bars.
+Model.BLIZZARD_BAR = "Interface\\TargetingFrame\\UI-StatusBar"
+-- A bar's texture (P:StyleCell): the texture value picked for it (a LibSharedMedia name, Health bar texture and
+-- Power bar texture), drawn when the client has it (resolve(value) -> file or nil), else the look's bar: the game's
+-- status bar texture for "blizzard", else the theme's (themeTexture).
+function Model.BarTexture(value, look, resolve, themeTexture)
+  local file = value ~= nil and value ~= "" and resolve and resolve(value) or nil
+  if file then return file end
+  return (look and look.bar == "blizzard") and Model.BLIZZARD_BAR or themeTexture
+end
+-- The looks the host's style popover offers besides its own Match theme (the panels' looks field).
+Model.HOST_LOOKS = {}
+for _, l in ipairs(Model.LOOK_LIST) do
+  if l.value ~= "theme" then Model.HOST_LOOKS[#Model.HOST_LOOKS + 1] = { key = l.value, label = l.text, hint = l.hint } end
+end
 
 -- Dispel type colors when the game's table is missing.
 Model.DISPEL_COLORS = {

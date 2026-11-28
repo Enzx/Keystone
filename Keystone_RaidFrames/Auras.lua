@@ -15,7 +15,6 @@ local K = LibStub("Keystone-1.0")
 
 local AURA = Model.AURA_UNITS -- the template's size; a container is scaled to its icons' size
 local CROP = 0.08
-local EDGE = 2 -- the dark edge (the centre debuff's in its type's color) around an icon, in icon units
 local SLACK = 0.5 -- a line's maximum size is a little over its icons', so a full line isn't wrapped by rounding
 local GROUP = { centre = "centre", buffs = "mine" }
 local FIELD = { centre = "centreAuras", buffs = "buffAuras" }
@@ -46,52 +45,14 @@ function P:StyleAuraIcon(button)
   button.Cooldown:SetDrawSwipe(swipe)
 end
 
--- Runs once per icon as the container makes it, before the game locks the icon away from addon code.
+-- Runs once per icon as the container makes it, before the game locks the icon away from addon code: the host's
+-- aura icon (W.SetupAuraIcon: the dark edge, the icon, the swipe in its holder; on the centre debuff the edge the
+-- game colors by the debuff's type and the stack count), taking no mouse (clicks and the tooltip stay the cell's).
+local CENTRE_ICON = { dispel = true, count = 14, mouse = false }
+local BUFF_ICON = { mouse = false }
 local function initIcon(button, kind)
-  button:EnableMouse(false) -- clicks and the tooltip stay the cell's
-  button.Edge = button:CreateTexture(nil, "BACKGROUND")
-  button.Edge:SetAllPoints()
-  button.Edge:SetColorTexture(0, 0, 0, 0.9)
-  button.Icon = button:CreateTexture(nil, "ARTWORK")
-  button.Icon:SetPoint("TOPLEFT", EDGE, -EDGE)
-  button.Icon:SetPoint("BOTTOMRIGHT", -EDGE, EDGE)
-  button.Icon:SetTexCoord(CROP, 1 - CROP, CROP, 1 - CROP)
-  if kind == "centre" then
-    -- The game colors this edge by the debuff's type (magic, curse, disease, poison, or none).
-    button.Dispel = button:CreateTexture(nil, "BORDER")
-    button.Dispel:SetAllPoints()
-    button.Dispel:SetTexture("Interface\\Buttons\\WHITE8X8")
-    button.Dispel:Hide()
-    button:AddDispelTypeTexture(button.Dispel, {
-      showWhenHarmful = true,
-      showWithoutDispelType = true,
-      style = Enum.CustomAuraButtonDispelTypeTextureStyle.PreserveAsset,
-    })
-  end
-  button.CooldownHolder = CreateFrame("Frame", nil, button)
-  button.CooldownHolder:SetAllPoints(button.Icon)
-  local cd = CreateFrame("Cooldown", nil, button.CooldownHolder, "CooldownFrameTemplate")
-  cd:SetAllPoints()
-  cd:SetReverse(true)
-  cd:SetDrawEdge(false)
-  cd:SetDrawBling(false)
-  cd:SetHideCountdownNumbers(true)
-  cd.noCooldownCount, cd.noOCC = true, true -- cooldown text addons: no numbers on a raid cell
-  button.Cooldown = cd
-  button:SetIcon(button.Icon)
-  button:SetDurationCooldown(cd)
-  if kind == "centre" then
-    -- The stack count, set by the game; its font before the container sees it.
-    local holder = CreateFrame("Frame", nil, button)
-    holder:SetAllPoints()
-    holder:SetFrameLevel(cd:GetFrameLevel() + 1)
-    button.Count = holder:CreateFontString(nil, "OVERLAY")
-    button.Count:SetPoint("BOTTOMRIGHT", -1, 2)
-    button.Count:SetJustifyH("RIGHT")
-    local path, flags = P.ctx:Theme():ElementFont("number", nil, true)
-    button.Count:SetFont(path, 14, flags)
-    button:SetApplicationCount(button.Count)
-  end
+  P.ctx:UI().SetupAuraIcon(button, kind == "centre" and CENTRE_ICON or BUFF_ICON)
+  if button.Cooldown then button.Cooldown.noCooldownCount, button.Cooldown.noOCC = true, true end
   P:StyleAuraIcon(button)
 end
 
@@ -153,7 +114,7 @@ local function placeAuras(f, ctx, places)
     local size = ctx:Get("buffSize")
     local s = size / AURA
     local w = Model.BuffBox(ctx:Get("buffCount"), size)
-    local _, side = Model.SpotPoint(ctx:Get("buffPlace"))
+    local _, side = Model.SpotPoint(ctx:Get("buffsPlace"))
     b:SetScale(s)
     b:ClearAllPoints()
     -- The line's box sits at its place; from a right-hand place the icons start at its right end.
@@ -164,9 +125,10 @@ local function placeAuras(f, ctx, places)
 end
 
 -- Size and place of a member cell's containers (P:IconPlaces). Out of combat only: callers go through ctx:Secure.
+-- The look's edge is read from the setting, not the cell's last style: a look change places them before it restyles.
 function P:PlaceAuras(f)
   if not (f.centreAuras or f.buffAuras) then return end
-  local ok, err = pcall(placeAuras, f, self.ctx, self:IconPlaces(f))
+  local ok, err = pcall(placeAuras, f, self.ctx, self:IconPlaces(f, Model.Look(self:LookValue())))
   if not ok and not self.auraPlaceFailed then
     self.auraPlaceFailed = true
     self.ctx:Log("WARN", "the centre debuff or your buffs couldn't be placed: " .. tostring(err))
@@ -277,7 +239,7 @@ function P:PlaceAuraSamples(f, places)
   f.buffBox:ClearAllPoints()
   f.buffBox:SetPoint(at.point, f, at.point, at.x, at.y)
   f.buffBox:SetSize(w, h)
-  local _, side = Model.SpotPoint(ctx:Get("buffPlace"))
+  local _, side = Model.SpotPoint(ctx:Get("buffsPlace"))
   local gap = Model.BuffGap(bs)
   for i, s in ipairs(f.buffSamples) do
     s:SetSize(bs, bs)
