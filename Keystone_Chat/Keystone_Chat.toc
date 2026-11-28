@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: Keystone - Chat
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\Chat
+## Notes: Chat that sorts itself: views with counts, the game's chat colors on a stripe and a chip, class and link icons, repeats and channel noise folded, short loot, money and XP lines, mentions and whisper conversations. Lines the game hides in instances show as the game gives them.
+## Version: 0.1.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: chat
+## X-Keystone-Version: 0.1.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Provides: chat.frame@1
+## X-Keystone-Priority: 70
+## X-Keystone-Conflicts: addon:Chattynator, addon:Prat-3.0
+## X-Keystone-Category: Chat
+## X-Keystone-Slash: chat
+
+Model.lua
+Chat.lua
+Sources.lua
+Lines.lua
+Panel.lua
+Tabs.lua
+Sample.lua
