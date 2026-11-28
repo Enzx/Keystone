@@ -155,8 +155,6 @@ P.options = {
     hint = "how much of the world it shows; or drag its corner in /ks move", refresh = "size" },
   { key = "scale", type = "range", label = "Map scale", min = 0.5, max = 2, step = 0.05, default = 1, percent = "fraction",
     hint = "the map with its icons and arrows, bigger or smaller", refresh = "size" },
-  { key = "buttonSize", type = "range", label = "Game button size", min = 14, max = 36, step = 1, default = 22,
-    hint = "the tracking, mail, calendar and other game buttons on the map's edge", refresh = "pieces" },
 
   K.Options.Header("Content"),
   { key = "zone", type = "toggle", label = "Zone name", default = true,
@@ -181,8 +179,9 @@ P.options = {
   { key = "resting", type = "toggle", label = "Resting", default = false, hint = "while you rest in an inn or a city",
     refresh = "texts" },
   textPlace("resting", "Resting", "tr"),
-  { key = "north", type = "toggle", label = "North marker", default = true, hint = "an N on the edge while the map turns with you",
-    refresh = "texts" },
+  -- Drawn only while the map turns: muted until Map rotation (under Zoom and rotation) is on.
+  { key = "north", type = "toggle", label = "North marker", default = true, hint = "an N on the map's edge where north is",
+    requires = "rotateMap", refresh = "texts" },
   -- Who pinged, the instance and resting lines, the north marker (one size bigger), the drawer's count and farm mode's
   -- line. Resting keeps the info color; a ping, its class color.
   K.Options.Text("text", { label = "Other texts", defaults = { size = 11 }, refresh = "fonts",
@@ -190,8 +189,13 @@ P.options = {
 
   K.Options.Header("Border"),
 }
--- After the Border section (the border of the player's own): the game's buttons (from pieceOptions), then the rest.
-local GAME_BUTTONS = { K.Options.Header("Game buttons") }
+-- After the Border section (the border of the player's own): the game's buttons (their size, then each button from
+-- pieceOptions), then the rest.
+local GAME_BUTTONS = {
+  K.Options.Header("Game buttons"),
+  { key = "buttonSize", type = "range", label = "Game button size", min = 14, max = 36, step = 1, default = 22,
+    hint = "the tracking, mail, calendar and other game buttons on the map's edge", refresh = "pieces" },
+}
 local LATER = {
   { key = "zoomButtons", type = "toggle", label = "Zoom buttons", default = false,
     hint = "the game's + and − while the mouse is over the map; the mouse wheel zooms either way", refresh = "zoom" },
@@ -243,9 +247,17 @@ local LATER = {
 
   K.Options.Header("Advanced"),
   { key = "leaveOut", type = "text", label = "Addon buttons left out", default = "", width = 420, validate = Model.ValidNames,
-    hint = "frame names of addon buttons the drawer and the bar leave alone, commas between", refresh = "buttons" },
+    hint = "frame names of addon buttons the drawer and the bar leave alone, commas between", requires = collecting(),
+    refresh = "buttons" },
 }
-for _, list in ipairs({ BORDER_OPTIONS, GAME_BUTTONS, pieceOptions(), LATER }) do
+-- The style popover's own headers (hidden from the page, which has its sections): its rows read Layout, Border and
+-- Content, as the page's sections do.
+local POPOVER_HEADERS = {
+  { key = "hLayout", type = "header", label = "Layout", hidden = true },
+  { key = "hBorder", type = "header", label = "Border", hidden = true },
+  { key = "hContent", type = "header", label = "Content", hidden = true },
+}
+for _, list in ipairs({ BORDER_OPTIONS, GAME_BUTTONS, pieceOptions(), LATER, POPOVER_HEADERS }) do
   for _, o in ipairs(list) do P.options[#P.options + 1] = o end
 end
 
@@ -259,8 +271,12 @@ local LOOKS = {
   { key = "bronze", label = "Bronze", hint = "WoW: Forever's action-bar style: a bronze edge" },
   { key = "minimal", label = "Minimal", hint = "the map alone, no frame" },
 }
-local QUICK = { "shape", "size", "scale", "fillTexture", "fillColor", "borderThickness", "innerLineSize",
-  "innerLineColor", "outerLineSize", "outerLineColor", "frameBorder", "shadowSize", "zone", "coords", "clock", "collect" }
+-- The popover's rows: the map's shape and size, the border a look sets (editing one makes it Custom), then what the
+-- map shows, each part under its header.
+local QUICK = { "hLayout", "shape", "size", "scale",
+  "hBorder", "fillTexture", "fillColor", "borderThickness", "innerLineSize", "innerLineColor", "outerLineSize",
+  "outerLineColor", "frameBorder", "shadowSize",
+  "hContent", "zone", "coords", "clock", "collect" }
 
 -- Whether the border was edited away from the look: any Border row set.
 function P:BorderEdited()

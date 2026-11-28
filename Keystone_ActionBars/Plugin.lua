@@ -13,7 +13,7 @@
 --   * AB.Plugin (P), AB.K (K), AB.LAB (LibActionButton-1.0, nil offline), AB.ctx (set in OnEnable, kept after).
 --
 -- Options
---   * AB.Parts = { look, content, buttons, arrangement, keys, clicks, visibility, advanced, hidden }: lists of options.
+--   * AB.Parts = { look, content, buttons, clicks, visibility, advanced, hidden }: lists of options.
 --     AB:Add(part, list, after) appends the list to a part, or puts it right after the option keyed `after` (looked
 --     for at the part's top level and in its groups) when there is one. Main.lua puts a header before each part that
 --     isn't empty, in that order ("Look" ... "Advanced", Model.PARTS), and the hidden list last (every option in it is

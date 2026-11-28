@@ -63,26 +63,35 @@ local SECONDS = function(list)
   return values
 end
 
+-- Sections (DESIGN-LANGUAGE §9.1): Look (the look, layout, spacing, each text with its color), Content (what it
+-- shows, the time, the filter tabs), Reading (what is merged, folded and made to stand out), then Clicks,
+-- Visibility, Advanced.
 P.options = {
   K.Options.Header("Look"),
   K.Options.Element(C.PANEL),
   { key = "layout", type = "select", label = "Layout", default = "one",
     values = { { value = "one", text = "One list" }, { value = "two", text = "Two columns" } },
-    hint = "two columns: what you do on the left, what you take on the right", refresh = "layout" },
+    hint = "Two columns: what you do on the left, what you take on the right", refresh = "layout" },
   { key = "lineHeight", type = "select", label = "Line height", default = "comfortable",
     values = { { value = "compact", text = "Compact" }, { value = "comfortable", text = "Comfortable" }, { value = "roomy", text = "Roomy" } },
     hint = "how many lines fit is the panel's height: size it in the mover", refresh = "layout" },
-  -- Names and spells; the amounts have their own block, drawn in the number face so digits don't jump.
+  -- Names and spells; the amounts have their own block, drawn in the number face so digits don't jump. Each text's
+  -- color sits right under its block.
   K.Options.Text("name", { label = "Name text", defaults = { size = 12 }, sizeRange = { min = 8, max = 20 }, refresh = "layout",
     hints = { size = "8 to 20" } }),
+  { key = "classNames", type = "toggle", label = "Names in class colors", default = true,
+    hint = "players in their class colors; creatures in the game's reaction colors either way", refresh = "redraw" },
   K.Options.Text("amount", { label = "Amount text", fields = { "font", "size", "style" }, defaults = { size = 12 },
     sizeRange = { min = 8, max = 20 }, refresh = "layout", hints = { font = "the number face unless you pick one" } }),
-  { key = "time", type = "select", label = "Time", default = "fight",
-    values = { { value = "fight", text = "Fight time" }, { value = "clock", text = "Clock" }, { value = "off", text = "Off" } },
-    hint = "Fight time: since the fight began (0:12); Clock: the time of day (14:05)", refresh = "layout" },
+  { key = "amountColor", type = "select", label = "Amount color", default = "school",
+    values = { { value = "school", text = "School" }, { value = "direction", text = "Direction" }, { value = "white", text = "White" } },
+    hint = "School: the game's spell school colors; Direction: the line's stripe color", refresh = "redraw" },
 
   K.Options.Header("Content"),
   { type = "group", label = "What it shows", children = showToggles },
+  { key = "time", type = "select", label = "Time", default = "fight",
+    values = { { value = "fight", text = "Fight time" }, { value = "clock", text = "Clock" }, { value = "off", text = "Off" } },
+    hint = "Fight time: since the fight began (0:12); Clock: the time of day (14:05)", refresh = "layout" },
   { key = "tabs", type = "toggle", label = "Filter tabs", default = true,
     hint = "All, Done, Taken, Healing and Key in the log's header", refresh = "layout" },
 
@@ -91,6 +100,9 @@ P.options = {
     hint = "the same spell on the same target within the merge window becomes one line with ×n", refresh = "redraw" },
   { key = "fold", type = "toggle", label = "Fold periodic ticks", default = true, disabled = fullOnly,
     hint = "a damage or healing over time becomes one line that counts up", refresh = "redraw" },
+  { key = "crits", type = "select", label = "Crits", default = "star",
+    values = { { value = "star", text = "Star and larger" }, { value = "larger", text = "Larger" }, { value = "off", text = "Off" } },
+    hint = "Star and larger: a star before a crit's amount, drawn 2 points larger; Larger: no star", refresh = "redraw" },
   { key = "bigHits", type = "toggle", label = "Big hits", default = true, disabled = needsAmounts,
     hint = "an amount almost twice the fight's average is drawn larger", refresh = "redraw" },
   { key = "bars", type = "toggle", label = "Amount bars", default = true, disabled = needsAmounts,
@@ -104,20 +116,11 @@ P.options = {
   { key = "recap", type = "toggle", label = "Death recap", default = true,
     hint = "when you die, the hits of the last seconds; it opens again from the death line", refresh = "redraw" },
 
-  K.Options.Header("Colors"),
-  { key = "amountColor", type = "select", label = "Amount color", default = "school",
-    values = { { value = "school", text = "School" }, { value = "direction", text = "Direction" }, { value = "white", text = "White" } },
-    hint = "School: the game's spell school colors; Direction: the line's stripe color", refresh = "redraw" },
-  { key = "classNames", type = "toggle", label = "Names in class colors", default = true,
-    hint = "creatures in the game's reaction colors either way", refresh = "redraw" },
-  { key = "crits", type = "select", label = "Crits", default = "star",
-    values = { { value = "star", text = "Star and larger" }, { value = "larger", text = "Larger" }, { value = "off", text = "Off" } },
-    refresh = "redraw" },
-
   K.Options.Header("Clicks"),
   { key = "clickPause", type = "toggle", label = "Left-click: pause the log", default = true,
     hint = "the lines stay where they are until you click again; a count shows what came meanwhile", refresh = "redraw" },
-  { key = "clickLink", type = "toggle", label = "Shift-click: link the line to chat", default = true, refresh = "redraw" },
+  { key = "clickLink", type = "toggle", label = "Shift-click: link the line to chat", default = true,
+    hint = "the line's text into the chat's input box", refresh = "redraw" },
   { key = "clickClear", type = "toggle", label = "Ctrl-click: clear the log", default = true, hint = "with Undo", refresh = "redraw" },
 
   K.Options.Header("Visibility"),
@@ -131,12 +134,12 @@ P.options = {
   K.Options.ResetPosition(C.PANEL),
 
   K.Options.Header("Advanced"),
-  { key = "sources", type = "execute", label = "Sources", buttonText = "Print to chat",
-    hint = "what this client gives the log here, from the last probe", func = function() P:PrintProbe() end },
   { key = "history", type = "range", label = "History kept", min = 100, max = 2000, step = 100, default = 500,
     hint = "lines; older ones are dropped", refresh = "history" },
   { key = "mergeWindow", type = "range", label = "Merge window", min = 1, max = 5, step = 0.5, default = 2.5,
     hint = "seconds between two hits that still merge", requires = "merge", refresh = "redraw" },
+  { key = "sources", type = "execute", label = "What this client gives", buttonText = "Print to chat",
+    hint = "the log's sources here, from the last probe", func = function() P:PrintProbe() end },
 }
 
 -- Whether the game hides the amounts of the hits on you here (Player events mode), from what arrived this session, or

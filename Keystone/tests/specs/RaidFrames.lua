@@ -507,7 +507,7 @@ KeystoneSpec("Raid frames: the options follow the settings rules, and changes ru
     end
   end
   walk(P.options)
-  T.eq(table.concat(sections, ","), "Look,Content,Layout,Highlights,Indicators,Visibility,Advanced", "the sections")
+  T.eq(table.concat(sections, ","), "Look,Content,Layout,Auras,Highlights,Indicators,Visibility,Advanced", "the sections")
   T.eq(table.concat(inVisibility, ","),
     "visibility,idleAlpha,rangeFade,rangeAlpha,showTooltip,tooltipCombat,hideBlizzard,reset", "the Visibility rows")
   for _, gone in ipairs({ "hlMouse", "heals", "iconRole", "placeRole", "iconLeader", "iconMarker", "iconReady", "buffPlace" }) do

@@ -73,7 +73,7 @@ function M.Direction(ev)
   return "other"
 end
 
--- Which "What it shows" toggle a line belongs to (Options.lua's Content group).
+-- Which "What it shows" toggle a line belongs to (CombatLog.lua's Content group).
 function M.Category(line)
   local ev, dir = line.ev, line.dir
   local kind = ev.kind

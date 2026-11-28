@@ -20,17 +20,12 @@ end
 -- preset adds "not in combat").
 local function noPanel() return not P.swingOn, "set Swing timer to On first" end
 
--- Sections follow the design language (DESIGN-LANGUAGE §9.1): Look, Content, Visibility, Advanced. refresh: the
--- route a change runs (P.routes, SwingTimer.lua).
+-- Sections follow the design language (DESIGN-LANGUAGE §9.1): Look, Content, Visibility, Advanced. Each bar's color
+-- sits right after the toggle that shows the bar, as its text block does (and as the unit frames' Cost shadow color
+-- after Cost of your cast). refresh: the route a change runs (P.routes, SwingTimer.lua).
 P.options = {
   K.Options.Header("Look"),
   K.Options.Element(C.SWING_PANEL, { disabled = noPanel }),
-  { key = "mainColor", type = "color", label = "Main hand color", theme = "color.accent",
-    disabled = needs("swingMain", "Main hand"), refresh = "look" },
-  { key = "offColor", type = "color", label = "Off hand color", theme = "color.info",
-    disabled = needs("swingOff", "Off hand"), refresh = "look" },
-  { key = "rangedColor", type = "color", label = "Ranged color", theme = "color.success",
-    disabled = needs("swingRanged", "Ranged"), refresh = "look" },
 
   K.Options.Header("Content"),
   { key = "swing", type = "select", label = "Swing timer", default = "auto",
@@ -38,9 +33,15 @@ P.options = {
     hint = "Automatic: melee classes and hunters, others the ranged bar with a wand or bow; On: every class",
     refresh = "lanes" },
   { key = "swingMain", type = "toggle", label = "Main hand", default = true, refresh = "lanes" },
+  { key = "mainColor", type = "color", label = "Main hand color", theme = "color.accent",
+    disabled = needs("swingMain", "Main hand"), refresh = "look" },
   { key = "swingOff", type = "toggle", label = "Off hand", default = true, hint = "when you dual wield", refresh = "lanes" },
+  { key = "offColor", type = "color", label = "Off hand color", theme = "color.info",
+    disabled = needs("swingOff", "Off hand"), refresh = "look" },
   { key = "swingRanged", type = "toggle", label = "Ranged", default = true, hint = "Auto Shot, wand Shoot, bows, guns and thrown",
     refresh = "lanes" },
+  { key = "rangedColor", type = "color", label = "Ranged color", theme = "color.success",
+    disabled = needs("swingRanged", "Ranged"), refresh = "look" },
   { key = "swingTime", type = "toggle", label = "Time left", default = true, hint = "seconds to the next swing on each bar",
     refresh = "options" },
   -- The time left's text block (timeFont, timeSize, timeStyle, timeColor), right after the toggle that shows it; its

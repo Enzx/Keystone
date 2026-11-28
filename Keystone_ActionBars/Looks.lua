@@ -35,11 +35,12 @@ local function textBlock(prefix, label, defaults)
     refresh = "texts",
     hints = { size = "in the button's own size: the text grows and shrinks with Button size" } })
 end
-AB:Add("content", {
-  textBlock("hotkey", "Hotkey text", { size = 14, color = "BFBFBF", place = "tr", justify = "RIGHT" }),
-  textBlock("count", "Count text", { size = 16, place = "br", justify = "RIGHT" }),
-  textBlock("macro", "Macro name text", { size = 10, place = "b", justify = "CENTER" }),
-}, "equipped")
+-- Each text's block right after the toggle that shows it (Content); the count, always shown, in Look (DESIGN-LANGUAGE
+-- §9.1).
+AB:Add("content", { textBlock("hotkey", "Hotkey text", { size = 14, color = "BFBFBF", place = "tr", justify = "RIGHT" }) },
+  "hotkeys")
+AB:Add("content", { textBlock("macro", "Macro name text", { size = 10, place = "b", justify = "CENTER" }) }, "macros")
+AB:Add("look", { textBlock("count", "Count text", { size = 16, place = "br", justify = "RIGHT" }) })
 
 -- Whether each text of a bar wears a drop shadow (the library sets fonts, not shadows): bar id -> { hotkey, count,
 -- macro }.

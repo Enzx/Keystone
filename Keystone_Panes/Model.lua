@@ -186,10 +186,11 @@ local KIND = {}
 for _, k in ipairs(Model.KINDS) do KIND[k.value] = k end
 Model.KIND = KIND
 
--- Each kind's values, by option key, in the order its settings show them.
+-- Each kind's values, by option key, in the order its settings show them: what it draws first, its opacity right
+-- after (as a background's follows its tint), then its fit, place, size and margin (settings review 2026-11-28).
 Model.FIELDS = {
   bg = { "bgTexture", "bgColor", "bgAlpha", "bgBorder", "bgBorderColor", "bgBorderAlpha", "bgBorderSize", "bgMargin" },
-  pic = { "picShows", "picTexture", "picFit", "picPlace", "picSize", "picMargin", "picAlpha" },
+  pic = { "picShows", "picTexture", "picAlpha", "picFit", "picPlace", "picSize", "picMargin" },
   corners = { "cnPair", "cnPlace", "cnSize", "cnAlpha" },
 }
 

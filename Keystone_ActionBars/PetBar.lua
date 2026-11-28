@@ -25,7 +25,6 @@ O.Declare("pet", {
   OPT.ClickThrough(),
   OPT.Header("hShow", "Visibility"),
   OPT.Visibility("pet", "hidden while you have no pet, whatever this says"),
-  OPT.Header("hAdvanced", "Advanced"),
   OPT.VisMacro("macro conditions such as [combat] show; hide; used instead of Show when set; still hidden without a pet"),
 })
 

@@ -25,8 +25,9 @@ local FLYOUTS = { { value = "UP", text = "Up" }, { value = "DOWN", text = "Down"
   { value = "RIGHT", text = "Right" } }
 AB.FLYOUTS = FLYOUTS
 
--- Look: each bar's look (a row per bar, opening its popover), then what every action bar shares. The Element rows of
--- the other bars with looks are added by their files (AB.Other.Register).
+-- Look: each bar's look (a row per bar, opening its popover), then what every action bar shares (the Count text, always
+-- shown, follows from Looks.lua). The Element rows of the other bars with looks are added by their files
+-- (AB.Other.Register).
 for _, def in ipairs(Model.BARS) do AB:AddLookRow(def.id) end
 AB:Add("look", {
   AB.LookRows,
@@ -34,9 +35,6 @@ AB:Add("look", {
     hint = "the action bars', unless a bar has its own; the pet, stance and totem bars keep their own", refresh = "layout" },
   { key = "spacing", type = "range", label = "Spacing", min = 0, max = 20, step = 1, default = 2,
     hint = "every bar's, unless a bar has its own", refresh = "layout" },
-  { key = "grid", type = "toggle", label = "Empty buttons", default = false, cvar = "alwaysShowActionBars",
-    inheritLabel = "the game's Always show action bars", hint = "empty slots stay drawn; the game's own setting",
-    refresh = "config" },
   { key = "alpha", type = "range", label = "Opacity", min = 0.1, max = 1, step = 0.05, default = 1,
     hint = "every bar's, unless a bar has its own", refresh = "alpha" },
 })
@@ -60,12 +58,19 @@ for _, def in ipairs(Model.EXTRA) do
     end }
 end
 
+-- Content: which bars, where the ones not moved sit, then what the buttons show (each text's block right after its
+-- toggle, from Looks.lua), in the order each bar's popover lists its own.
 AB:Add("content", {
   { type = "group", label = "Bars", children = toggles },
+  { key = "arrangement", type = "select", label = "Arrangement", default = "game", values = Model.ARRANGEMENTS,
+    hint = "where bars you haven't moved sit; Position (under Visibility) puts every bar there", refresh = "arrangement" },
   { key = "hotkeys", type = "toggle", label = "Hotkeys", default = true,
     hint = "the action bars'; the pet, stance and totem bars have their own, in their popovers", refresh = "config" },
   { key = "macros", type = "toggle", label = "Macro names", default = true, refresh = "config" },
   { key = "equipped", type = "toggle", label = "Equipped border", default = true, hint = "a green edge on items you wear",
+    refresh = "config" },
+  { key = "grid", type = "toggle", label = "Empty buttons", default = false, cvar = "alwaysShowActionBars",
+    inheritLabel = "the game's Always show action bars", hint = "empty slots stay drawn; the game's own setting",
     refresh = "config" },
   { key = "cooldownNumbers", type = "select", label = "Cooldown numbers", default = "game",
     values = { { value = "game", text = "As the game sets it" }, { value = "on", text = "On" }, { value = "off", text = "Off" } },
@@ -93,18 +98,13 @@ local resetIds = {}
 for i, id in ipairs(PANEL_IDS) do resetIds[i] = id end
 resetIds[#resetIds + 1] = { buttonText = "Reset positions" }
 
-AB:Add("arrangement", {
-  { key = "arrangement", type = "select", label = "Arrangement", default = "game", values = Model.ARRANGEMENTS,
-    hint = "where bars you haven't moved sit; Position (under Visibility) puts every bar there", refresh = "arrangement" },
-})
-
 AB:Add("clicks", {
   { key = "selfCast", type = "toggle", label = "Self-cast with a key", default = true,
     hint = "hold the self-cast key to cast a helpful spell on yourself", refresh = "clicks" },
   { key = "focusCast", type = "toggle", label = "Focus-cast with a key", default = false, refresh = "clicks" },
   { key = "rightSelf", type = "toggle", label = "Right-click: cast on yourself", default = false, refresh = "clicks" },
   { key = "clickThrough", type = "toggle", label = "Clicks pass through", default = false,
-    hint = "the buttons take no clicks, their keys still work; every bar's, unless a bar has its own", refresh = "clicks" },
+    hint = "the buttons take no clicks; their keys still work; every bar's, unless a bar has its own", refresh = "clicks" },
 })
 
 AB:Add("visibility", {
@@ -149,10 +149,10 @@ local function barOptions(def)
     OPT.ClickThrough(),
     OPT.Header("hShow", "Visibility"),
     OPT.Visibility(id),
+    OPT.VisMacro("macro conditions such as [nopet] hide; show; used instead of Show when set"),
     OPT.Header("hAdvanced", "Advanced"),
     OPT.Offset(),
     OPT.Flyout(FLYOUTS),
-    OPT.VisMacro("macro conditions such as [nopet] hide; show; used instead of Show when set"),
   }
   QUICK[id] = AB.BarKeys(id, list)
   return list

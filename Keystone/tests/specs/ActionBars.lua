@@ -433,6 +433,12 @@ KeystoneSpec("Action bars: a Look row per bar, Show muted by a Visibility macro"
   local at = {}
   for i, k in ipairs(q) do at[k] = i end
   T.ok(at.bar2_alpha < at.bar2_hContent, "a bar's Opacity sits with its layout")
+  T.eq(at.bar2_visMacro, at.bar2_visibility + 1, "the Visibility macro right after the Show it replaces")
+  for _, id in ipairs({ "pet", "stance", "totem" }) do
+    local oq, oat = AB.Other.QUICK[id], {}
+    for i, k in ipairs(oq) do oat[k] = i end
+    T.eq(oat[id .. "_visMacro"], oat[id .. "_visibility"] + 1, id .. ": the Visibility macro right after Show")
+  end
 end)
 
 KeystoneSpec("Action bars: hints, reasons and choices read the house's way", function(T, ns)

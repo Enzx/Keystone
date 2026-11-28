@@ -23,7 +23,6 @@ O.Declare("stance", {
   OPT.ClickThrough(),
   OPT.Header("hShow", "Visibility"),
   OPT.Visibility("stance"),
-  OPT.Header("hAdvanced", "Advanced"),
   OPT.VisMacro(),
 })
 

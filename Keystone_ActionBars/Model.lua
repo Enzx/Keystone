@@ -451,10 +451,11 @@ end
 Model.ROUTES = { "layout", "buttons", "config", "alpha", "clicks", "visibility", "bars", "arrangement",
   "paging", "targets", "modclick", "texts", "pet", "stance", "totem", "bags", "micro", "queue" }
 
--- The settings page's parts (AB.Parts), in the house's order, with the header each starts with.
+-- The settings page's parts (AB.Parts), in the house's order, with the header each starts with. Buttons is the
+-- plugin's own section: how the buttons answer (range and power tints, lock, key press, key bindings). The
+-- arrangement sits under Content with the bars it places, Key bindings under Buttons (settings review 2026-11-28).
 Model.PARTS = {
   { key = "look", label = "Look" }, { key = "content", label = "Content" }, { key = "buttons", label = "Buttons" },
-  { key = "arrangement", label = "Arrangement" }, { key = "keys", label = "Key bindings" },
   { key = "clicks", label = "Clicks" },
   { key = "visibility", label = "Visibility" }, { key = "advanced", label = "Advanced" },
 }

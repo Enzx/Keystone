@@ -48,24 +48,14 @@ local function embeddedAlone(_, get)
   return P.embedded ~= nil and not get("infoEnabled"), "turn on Info line first: the bar follows the Status Bar's"
 end
 
--- Sections follow the design language (DESIGN-LANGUAGE §9.1): Look, Content, the bar's own (Resting, Info line,
--- Statistics, Feedback), Clicks, Visibility. refresh: the route a change runs (P.routes, at the end of the file);
--- an option without one redraws nothing (it is read when it is used).
+-- Sections follow the design language (DESIGN-LANGUAGE §9.1): Look, Content, the bar's own (Info line, Statistics,
+-- Feedback), Clicks, Visibility. Each fill's color and opacity sit under the toggle that shows it, as a text's block
+-- does. refresh: the route a change runs (P.routes, at the end of the file); an option without one redraws nothing
+-- (it is read when it is used).
 P.options = {
   K.Options.Header("Look"),
   K.Options.Element("xp.bar"),
-  -- The bar's texts: the level, the side text, the percent and the bar text (one size smaller). Each keeps its own
-  -- color until one is picked; the figures keep the number font.
-  K.Options.Text("text", { label = "Text", sizeRange = { min = 8, max = 20 }, refresh = "look",
-    hints = { font = "the words; the figures keep the number font", size = "level, side text and the text on the bar; 8 to 20" },
-    over = { color = { inheritLabel = "each text's own" } } }),
   { key = "color", type = "color", label = "XP color", theme = "color.accent", refresh = "look" },
-  { key = "questColor", type = "color", label = "Quest color", default = "FFB32E", refresh = "look" },
-  { key = "questAlpha", type = "range", label = "Quest opacity", min = 0.1, max = 1, step = 0.05, default = 0.45,
-    requires = "showQuestXP", refresh = "look" },
-  { key = "restedColor", type = "color", label = "Rested color", default = "3894FF", refresh = "look" },
-  { key = "restedAlpha", type = "range", label = "Rested opacity", min = 0.1, max = 1, step = 0.05, default = 0.3,
-    requires = "showRested", refresh = "look" },
   { key = "showSegments", type = "toggle", label = "Segments", default = true, hint = "20 parts, like the default bar",
     refresh = "look" },
   { key = "lineThickness", type = "range", label = "Line thickness", min = 1, max = 8, step = 1, default = 3,
@@ -73,30 +63,44 @@ P.options = {
     refresh = "look" },
   { key = "shadedFill", type = "toggle", label = "Shaded fill", default = true, hint = "a shadow along the bottom of the fill",
     disabled = function() return P.blizzardLook, "Blizzard's bar art has its own shading" end, refresh = "look" },
-  { key = "animate", type = "toggle", label = "Animations", default = true, hint = "the fill glides and flashes on gains",
-    refresh = "fills" },
+  -- The bar's texts: the level, the side text, the percent and the bar text (one size smaller). Each keeps its own
+  -- color until one is picked; the figures keep the number font.
+  K.Options.Text("text", { label = "Text", sizeRange = { min = 8, max = 20 }, refresh = "look",
+    hints = { font = "the words; the figures keep the number font", size = "level, side text and the text on the bar; 8 to 20" },
+    over = { color = { inheritLabel = "each text's own" } } }),
 
   K.Options.Header("Content"),
+  -- The fills ahead of the XP, each with its color and opacity (the color also writes Quests and Rested in the
+  -- texts, so it stays live while the fill is off).
+  { key = "showQuestXP", type = "toggle", label = "Quest XP", default = true, hint = "completed quests in your log",
+    refresh = "fills" },
+  { key = "questColor", type = "color", label = "Quest color", default = "FFB32E", hint = "the fill and the Quests reading",
+    refresh = "look" },
+  { key = "questAlpha", type = "range", label = "Quest opacity", min = 0.1, max = 1, step = 0.05, default = 0.45,
+    requires = "showQuestXP", refresh = "look" },
+  { key = "showRested", type = "toggle", label = "Rested XP", default = true, refresh = "fills" },
+  { key = "restedColor", type = "color", label = "Rested color", default = "3894FF", hint = "the fill and the Rested reading",
+    refresh = "look" },
+  { key = "restedAlpha", type = "range", label = "Rested opacity", min = 0.1, max = 1, step = 0.05, default = 0.3,
+    requires = "showRested", refresh = "look" },
+  -- The texts around and on the bar.
+  { key = "showLevel", type = "toggle", label = "Level", default = true, hint = "\"Lv 23\" to the left of the bar",
+    refresh = "layout" },
   { key = "text", type = "select", label = "Side text", default = "cur",
     values = { { value = "cur", text = "Current / max" }, { value = "pct", text = "Percent" },
                { value = "left", text = "Remaining" }, { value = "none", text = "Off" } },
     hint = "the figures to the right of the bar", refresh = "layout" },
-  { key = "showLevel", type = "toggle", label = "Level", default = true, hint = "\"Lv 23\" to the left of the bar",
-    refresh = "layout" },
   { key = "showPercent", type = "toggle", label = "Percent on the bar", default = false,
     hint = "in the middle of the fill; gives way to the bar text", refresh = "texts" },
-  { key = "showQuestXP", type = "toggle", label = "Quest XP", default = true, hint = "completed quests in your log",
-    refresh = "fills" },
-  { key = "showRested", type = "toggle", label = "Rested XP", default = true, refresh = "fills" },
   { key = "barText", type = "select", label = "Bar text", default = "hover",
     values = { { value = "hover", text = "On mouseover" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } },
     hint = "a line of the readings below, written over the bar", refresh = "barText" },
   { type = "group", label = "Bar text shows", children = K.Options.ItemToggles(ITEMS, "bar", barOn,
     { requires = { key = "barText", isNot = "never", reason = "set Bar text to On mouseover first" }, refresh = "barText" }) },
-
-  K.Options.Header("Resting"),
-  { key = "restIcon", type = "toggle", label = "Zzz while resting", default = true, refresh = "resting" },
-  { key = "restGlow", type = "toggle", label = "Golden glow while resting", default = true, refresh = "resting" },
+  { type = "group", label = "Resting", children = {
+    { key = "restIcon", type = "toggle", label = "Zzz while resting", default = true, refresh = "resting" },
+    { key = "restGlow", type = "toggle", label = "Golden glow while resting", default = true, refresh = "resting" },
+  } },
 
   K.Options.Header("Info line"),
   { key = "infoEnabled", type = "toggle", label = "Info line", default = true,
@@ -114,7 +118,10 @@ P.options = {
   { key = "resetSession", type = "execute", label = "Session", buttonText = "Reset session",
     func = function(ctx) P:ResetSession(ctx) end, hint = "with an Undo on the toast; /ks xp reset does the same" },
 
+  -- What moves when XP comes in.
   K.Options.Header("Feedback"),
+  { key = "animate", type = "toggle", label = "Animations", default = true, hint = "the fill glides and flashes on gains",
+    refresh = "fills" },
   { key = "deltas", type = "toggle", label = "XP gain badges", default = true,
     hint = "\"+1,240 XP\" over the bar for each gain; quick gains add up in one" },
   { key = "badgePlace", type = "select", label = "Badge place", default = "fill",
@@ -128,14 +135,17 @@ P.options = {
   { key = "clickReset", type = "toggle", label = "Ctrl-click: reset session", default = true,
     hint = "with an Undo on the toast" },
 
+  -- The fixed rows (DESIGN-LANGUAGE §9.1); Hide at max level, a condition on showing, sits after Idle opacity, where
+  -- an element with range fading has it.
   K.Options.Header("Visibility"),
   K.Options.Visibility("show", { disabled = embeddedAlone, refresh = "visibility" }),
   K.Options.IdleOpacity({ disabled = embeddedAlone, refresh = "visibility" }),
+  { key = "hideAtMax", type = "toggle", label = "Hide at max level", default = true,
+    hint = "the bar and its info line, inside the status bar too", refresh = "maxLevel" },
   K.Options.Tooltip(),
   K.Options.TooltipCombat(),
   { key = "hideBlizzard", type = "toggle", label = "Hide Blizzard's XP bar", default = true,
     hint = "its frame too, while it shows XP; the game's reputation bar stays", refresh = "blizzard" },
-  { key = "hideAtMax", type = "toggle", label = "Hide at max level", default = true, refresh = "maxLevel" },
   K.Options.ResetPosition("xp.bar", "xp.info", { disabled = embeddedAlone }),
 }
 

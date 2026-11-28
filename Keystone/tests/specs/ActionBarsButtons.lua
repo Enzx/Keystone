@@ -200,29 +200,30 @@ KeystoneSpec("Action bar looks and keys: options and hooks", function(T, ns)
   end
   walk(P.options)
   local function at(key) for i, k in ipairs(order) do if k == key then return i end end end
-  -- The three text blocks in Content, after Equipped border and before Cooldown numbers (§4.12).
+  -- The three text blocks (§4.12): Hotkey text right after Hotkeys, Macro name text right after Macro names (each
+  -- before the next toggle), Count text, always shown, in Look after Opacity.
   local blocks = { hotkey = { 14, "BFBFBF", "tr", "RIGHT" }, count = { 16, nil, "br", "RIGHT" },
     macro = { 10, nil, "b", "CENTER" } }
+  local after = { hotkey = { "hotkeys", "macros" }, macro = { "macros", "equipped" }, count = { "alpha", "arrangement" } }
   for prefix, d in pairs(blocks) do
     for _, f in ipairs({ "Font", "Size", "Style", "Color", "Place", "Justify" }) do
       local o = byKey[prefix .. f]
       T.ok(o ~= nil and o.refresh == "texts", prefix .. f .. " (route texts)")
-      T.ok(at(prefix .. f) > at("equipped") and at(prefix .. f) < at("cooldownNumbers"), prefix .. f .. " in its place")
+      local from, to = after[prefix][1], after[prefix][2]
+      T.ok(at(prefix .. f) > at(from) and at(prefix .. f) < at(to), prefix .. f .. " in its place")
     end
     T.eq({ byKey[prefix .. "Size"].default, byKey[prefix .. "Color"].default, byKey[prefix .. "Place"].default,
       byKey[prefix .. "Justify"].default }, d, prefix .. " defaults")
     T.eq({ byKey[prefix .. "Size"].min, byKey[prefix .. "Size"].max }, { 6, 32 }, "the text block's own range")
   end
   T.eq(byKey.countColor.theme, "color.text", "the count's color is the theme's text color")
-  -- Cast on key press right after Lock buttons; Start binding under Key bindings.
+  -- Cast on key press right after Lock buttons, Start binding right after it (under Buttons).
   T.eq(at("keyDown"), at("lock") + 1)
+  T.eq(at("bindKeys"), at("keyDown") + 1)
   T.eq({ byKey.keyDown.refresh, byKey.keyDown.type, byKey.keyDown.cvar }, { nil, "toggle", "ActionButtonUseKeyDown" },
     "the game's setting: the host shows, writes and restores it")
   T.eq(byKey.keyDown.inherit, nil)
   T.eq({ byKey.bindKeys.type, byKey.bindKeys.buttonText }, { "execute", "Start binding" })
-  local keysHeader
-  for i, o in ipairs(P.options) do if o.type == "header" and o.label == "Key bindings" then keysHeader = i end end
-  T.ok(keysHeader and P.options[keysHeader + 1].key == "bindKeys", "under its own header")
   -- Hooks the foundation calls.
   T.ok(type(AB.Text) == "function" and type(AB.Routes.texts) == "function")
   T.eq(AB.Routes.cvar, nil, "no route of its own for the game's settings")

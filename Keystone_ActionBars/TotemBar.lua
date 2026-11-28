@@ -27,7 +27,6 @@ O.Declare("totem", {
   OPT.ClickThrough(),
   OPT.Header("hShow", "Visibility"),
   OPT.Visibility("totem"),
-  OPT.Header("hAdvanced", "Advanced"),
   OPT.VisMacro(),
 })
 

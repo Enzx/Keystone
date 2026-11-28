@@ -73,10 +73,10 @@ add(K.Options.Border("bg", { flat = true, fields = { "texture", "color", "alpha"
   over = { color = { disabled = noBorder }, alpha = { disabled = noBorder }, size = { default = D.bgBorderSize } } }))
 add({ { key = "bgMargin", type = "range", label = "Margin", min = 0, max = 80, step = 1, default = D.bgMargin,
   hint = "from the pane's edge: 0 fills it, about 12 sits inside a frame" } })
--- A picture: what it shows, the picture, its fit, place, size, margin and opacity.
+-- A picture: what it shows, the picture, its opacity, fit, place, size and margin (the rows: Model.FIELDS.pic).
 add({ { key = "picShows", type = "select", label = "Shows", default = D.picShows, values = function() return P:ShowsValues() end } })
 add(children(K.Options.Texture("pic", { kind = "background", label = "Picture", sources = { "media", "game", "window" },
-  none = false, fields = { "texture", "fit", "alpha" }, fit = true,
+  none = false, fields = { "texture", "alpha", "fit" }, fit = true,
   hints = { texture = "game art, Media, or a picture picked from a window", fit = "Fit: all of it; Cover: fills the area, cut to its shape; Stretch: out of shape" },
   over = { texture = { disabled = isMap }, fit = { disabled = false }, alpha = { min = 0.05 } } })))
 add({

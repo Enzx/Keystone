@@ -20,10 +20,11 @@ AB:Add("buttons", {
     hint = "when the key goes down, not when it comes up; needs Lock buttons; the game's own setting" },
 }, "lock")
 
-AB:Add("keys", {
+-- Key bindings right after Cast on key press: the keys' settings together, under Buttons.
+AB:Add("buttons", {
   { key = "bindKeys", type = "execute", label = "Key bindings", buttonText = "Start binding",
     hint = "hover a button and press a key; Escape clears it; also /ks bars keys", func = function() Keys.Start() end },
-})
+}, "keyDown")
 
 -- Buttons and their bindings --------------------------------------------------------------------------------------------
 local enabled = false

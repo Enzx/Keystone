@@ -99,7 +99,8 @@ for _, o in ipairs(SHOWS) do
   if o.key == "show_xpRate" or o.key == "show_xpTime" then o.disabled = noXPBar end
 end
 
--- Sections follow the design language (DESIGN-LANGUAGE §9.1): Look, Content, the XP bar, Clicks, Visibility.
+-- Sections follow the design language (DESIGN-LANGUAGE §9.1): Look, Content, the XP bar, Clicks, Visibility. Rows
+-- that follow the readings (a reading's own settings, the clicks) come in the readings' order (ITEMS).
 -- refresh: the route a change runs (P.routes, at the end of the file); an option without one is read when used.
 P.options = {
   K.Options.Header("Look"),
@@ -109,19 +110,19 @@ P.options = {
     hint = "full width along that edge, or drag it there in /ks move; Off: it floats, as wide as its readings",
     refresh = "span" },
   { key = "height", type = "range", label = "Height", min = 16, max = 40, step = 1, default = 22, refresh = "look" },
-  -- The cells' text: the readings and their labels (the labels keep their muted color).
-  K.Options.Text("text", { label = "Text", sizeRange = { min = 8, max = 20 }, refresh = "look",
-    hints = { size = "8 to 20, to fit the bar", color = "the readings; labels stay muted, status colors stay theirs" } }),
-  { key = "icons", type = "toggle", label = "Icons", default = true, refresh = "look" },
-  { key = "labels", type = "toggle", label = "Labels", default = false, hint = "short names before the values",
-    refresh = "look" },
-  { key = "statusColors", type = "toggle", label = "Status colors", default = true,
-    hint = "readings that need a look stand out: latency, durability, ammo, bags, the hearthstone", refresh = "cells" },
   K.Options.BackgroundOpacity({ refresh = "look",
     disabled = function()
       if P.look == "minimal" then return true, "Minimal has no background" end
       return P.advanced ~= nil and P.advanced.background ~= nil, "its own background is set: Advanced, in the mover"
     end }),
+  { key = "icons", type = "toggle", label = "Icons", default = true, refresh = "look" },
+  { key = "labels", type = "toggle", label = "Labels", default = false, hint = "short names before the values",
+    refresh = "look" },
+  { key = "statusColors", type = "toggle", label = "Status colors", default = true,
+    hint = "readings that need a look stand out: latency, durability, ammo, bags, the hearthstone", refresh = "cells" },
+  -- The cells' text: the readings and their labels (the labels keep their muted color).
+  K.Options.Text("text", { label = "Text", sizeRange = { min = 8, max = 20 }, refresh = "look",
+    hints = { size = "8 to 20, to fit the bar", color = "the readings; labels stay muted, status colors stay theirs" } }),
 
   K.Options.Header("Content"),
   { key = "order", type = "text", widget = "order", label = "Order", default = S.DEFAULT_ORDER, items = ORDER_ITEMS,
@@ -129,18 +130,22 @@ P.options = {
     validate = function(v) return Pack.ValidOrder(v, KNOWN) end,
     hint = "Up and Down move a reading; Left from the bar's start, Right towards its end", refresh = "cells" },
   { type = "group", label = "Shows", children = SHOWS },
-  { key = "clock", type = "select", label = "Clock", default = "local",
-    values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } }, requires = "show_time",
-    refresh = "cells" },
-  { key = "clock24", type = "toggle", label = "24-hour clock", default = true, requires = "show_time", refresh = "cells" },
-  { key = "goldScope", type = "select", label = "Gold counts", default = "all",
-    values = { { value = "all", text = "All characters" }, { value = "faction", text = "This faction" }, { value = "self", text = "This character" } },
-    requires = "show_gold", refresh = "gold" },
-  { key = "bagsFormat", type = "select", label = "Bag slots", default = "free",
-    values = { { value = "free", text = "Free" }, { value = "both", text = "Free / total" } }, requires = "show_bags",
-    refresh = "cells" },
-  { key = "ammoWarn", type = "range", label = "Ammo low below", min = 0, max = 2000, step = 50, default = 200,
-    requires = "show_ammo", disabled = needsStatusColors, refresh = "cells" },
+  -- Each reading's own settings, in the readings' order; muted while that reading is off.
+  { type = "group", label = "Readings", children = {
+    { key = "goldScope", type = "select", label = "Gold counts", default = "all",
+      values = { { value = "all", text = "All characters" }, { value = "faction", text = "This faction" }, { value = "self", text = "This character" } },
+      requires = "show_gold", refresh = "gold" },
+    { key = "bagsFormat", type = "select", label = "Bag slots", default = "free",
+      values = { { value = "free", text = "Free" }, { value = "both", text = "Free / total" } }, requires = "show_bags",
+      refresh = "cells" },
+    { key = "ammoWarn", type = "range", label = "Ammunition low below", min = 0, max = 2000, step = 50, default = 200,
+      hint = "below this many the count stands out in the warning color",
+      requires = "show_ammo", disabled = needsStatusColors, refresh = "cells" },
+    { key = "clock", type = "select", label = "Clock", default = "local",
+      values = { { value = "local", text = "Local time" }, { value = "realm", text = "Realm time" } }, requires = "show_time",
+      refresh = "cells" },
+    { key = "clock24", type = "toggle", label = "24-hour clock", default = true, requires = "show_time", refresh = "cells" },
+  } },
 
   K.Options.Header("XP bar"),
   { key = "showXP", type = "toggle", label = "XP bar in the status bar", default = true,
@@ -152,16 +157,16 @@ P.options = {
     requires = "showXP", disabled = fillsBetween, refresh = "look" },
 
   K.Options.Header("Clicks"),
-  { key = "clickMap", type = "toggle", label = "Coordinates: open the world map", default = true, requires = "show_coords",
-    refresh = "clicks" },
-  { key = "clickClock", type = "toggle", label = "Time: open the stopwatch", default = true, hint = "shift-click: open the calendar",
-    requires = "show_time", refresh = "clicks" },
   { key = "clickHearth", type = "toggle", label = "Hearthstone: use the hearthstone", default = true, requires = "show_hearth",
+    refresh = "clicks" },
+  { key = "clickMap", type = "toggle", label = "Coordinates: open the world map", default = true, requires = "show_coords",
     refresh = "clicks" },
   { key = "clickReload", type = "toggle", label = "Frame rate: reload the interface", default = false, requires = "show_fps",
     hint = "asks first" },
   { key = "clickMute", type = "toggle", label = "Volume: turn all sound off or on", default = true, requires = "show_volume",
     hint = "wheel: change the volume" },
+  { key = "clickClock", type = "toggle", label = "Time: open the stopwatch", default = true, hint = "shift-click: open the calendar",
+    requires = "show_time", refresh = "clicks" },
 
   K.Options.Header("Visibility"),
   K.Options.Visibility("show", { refresh = "visibility" }),
