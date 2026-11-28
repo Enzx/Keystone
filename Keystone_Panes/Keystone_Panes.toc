@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: Keystone - Panes
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\Panes
+## Notes: Decorative panes drawn in the mover as backgrounds for other elements: free or along a screen edge, each a stack of layers (backgrounds, pictures and maps, gryphons at the corners); elements dropped inside move with them.
+## Version: 0.2.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: ui.panes
+## X-Keystone-Version: 0.2.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Category: Interface
+## X-Keystone-Slash: panes
+
+Model.lua
+Draw.lua
+Panes.lua
+Editor.lua

@@ -1,0 +1,36 @@
+## Interface: 16001
+## Title: Keystone - Action Bars
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\ActionBars
+## Notes: The game's action bars in Keystone panels: thirteen bars placed and sized in the mover, each with its look, layout and paging in its popover; Show rules that hold in combat; Hotkey, Count and Macro name texts; Key bindings (hover a button, press a key); the Pet, Stance and Totem bars, the Bag bar, the Micro menu and the Group finder eye.
+## Version: 0.1.0
+## Dependencies: Keystone
+## OptionalDeps: Masque
+## LoadOnDemand: 1
+## X-Keystone-Id: action.bars
+## X-Keystone-Version: 0.1.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Conflicts: addon:Bartender4, addon:Dominos, addon:ElvUI, addon:Neuron, addon:ButtonForge
+## X-Keystone-Category: Interface
+## X-Keystone-Slash: bars
+
+Libs\LibButtonGlow-1.0\LibButtonGlow-1.0.lua
+Libs\LibActionButton-1.0\LibActionButton-1.0.lua
+
+Model.lua
+PagingModel.lua
+ButtonModel.lua
+OtherModel.lua
+Plugin.lua
+Blizzard.lua
+Bars.lua
+Paging.lua
+PagingEditor.lua
+Looks.lua
+Keys.lua
+OtherBars.lua
+PetBar.lua
+StanceBar.lua
+TotemBar.lua
+BagBar.lua
+MicroMenu.lua
+Main.lua

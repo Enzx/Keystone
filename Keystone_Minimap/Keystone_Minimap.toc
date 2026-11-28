@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: Keystone - Minimap
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\Minimap
+## Notes: The game's minimap in a Keystone panel: moved and sized in the mover, round or square, looks and a border of your own, zone name, clock and coordinates on its edge, the game's buttons placed or hidden, addon buttons in a drawer or a bar, zoom out after a wait, cursor coordinates, who pinged, farm mode.
+## Version: 0.1.0
+## Dependencies: Keystone
+## LoadOnDemand: 1
+## X-Keystone-Id: minimap
+## X-Keystone-Version: 0.1.0
+## X-Keystone-Api: ^1.0
+## X-Keystone-Conflicts: addon:Mappy, addon:SexyMap, addon:BasicMinimap, addon:Chinchilla, addon:FarmHud
+## X-Keystone-Category: Interface
+## X-Keystone-Slash: minimap
+
+Model.lua
+Minimap.lua
+Blizzard.lua
+Look.lua
+Texts.lua
+Buttons.lua
+Farm.lua
