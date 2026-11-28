@@ -401,30 +401,49 @@ local function inPart(field, part)
 end
 
 -- The settings a part lists for a frame, in declaration order: the options whose part field names it (a part, or a
--- list of them) and whose frames field lets the frame list it (Model.ForFrame).
+-- list of them) and whose frames field lets the frame list it (Model.ForFrame; partFrames[part], when given, in
+-- place of frames for that part). Three fields move a setting from its place in the declaration: lead = true puts
+-- it first (the part's main switch, "Target frame"), after = "<key>" right after that setting when the part lists
+-- it (the sizes, Model.SIZE_OPTS, which are declared apart: "Value text size" after "Value text font"), else at
+-- the end. A header (type "header": a hidden one with a key heads its rows in the editor only) with no row after
+-- it before the next header is left out. Also returns the headers' keys, as a set.
 function M.EditorPartKeys(lists, part, def, scope)
-  local keys = {}
+  local keys, lead, later, heads = {}, {}, {}, {}
   local function walk(list)
     for _, o in ipairs(list) do
       if o.type == "group" then walk(o.children)
-      elseif o.key and not o.copy and inPart(o.part, part) and M.ForFrame(o.frames, def, scope) then
-        keys[#keys + 1] = o.key
+      elseif o.key and not o.copy and inPart(o.part, part)
+          and M.ForFrame(o.partFrames and o.partFrames[part] or o.frames, def, scope) then
+        if o.type == "header" then heads[o.key] = true end
+        if o.lead then lead[#lead + 1] = o.key
+        elseif o.after then later[#later + 1] = o
+        else keys[#keys + 1] = o.key end
       end
     end
   end
   for _, list in ipairs(lists) do walk(list) end
-  return keys
+  for _, o in ipairs(later) do
+    local at
+    for i, k in ipairs(keys) do if k == o.after then at = i end end
+    if at then table.insert(keys, at + 1, o.key) else keys[#keys + 1] = o.key end
+  end
+  for i = #lead, 1, -1 do table.insert(keys, 1, lead[i]) end
+  local out = {}
+  for i, k in ipairs(keys) do
+    if not heads[k] or (keys[i + 1] and not heads[keys[i + 1]]) then out[#out + 1] = k end
+  end
+  return out, heads
 end
 
 -- A frame's parts with their settings: { key, label, region, spot, keys }, leaving out parts with nothing to set
--- and those has(part) says the frame lacks (the frame part is always there).
+-- (a header alone is nothing) and those has(part) says the frame lacks (the frame part is always there).
 function M.EditorParts(lists, def, scope, has)
   local out = {}
   for _, p in ipairs(M.EDITOR_PARTS) do
     if p.key == "frame" or not has or has(p) then
-      local keys = M.EditorPartKeys(lists, p.key, def, scope)
+      local keys, heads = M.EditorPartKeys(lists, p.key, def, scope)
       local rows = 0
-      for _, k in ipairs(keys) do if not k:find("^auraHead") then rows = rows + 1 end end
+      for _, k in ipairs(keys) do if not heads[k] then rows = rows + 1 end end
       if rows > 0 then
         out[#out + 1] = { key = p.key, label = p.label, region = p.region, spot = p.spot, keys = keys }
       end
@@ -433,10 +452,10 @@ function M.EditorParts(lists, def, scope, has)
   return out
 end
 
--- Part fields a declaration may name: every editor part. Model.OptionProblems also wants a part for every own
--- option, so the editor reaches all of them.
+-- Part fields a declaration may name: every editor part; an after field names another option. Model.OptionProblems
+-- also wants a part for every own option, so the editor reaches all of them.
 function M.PartProblems(lists)
-  local problems = {}
+  local problems, known = {}, {}
   local function check(o)
     local field = o.part
     if field == nil then
@@ -447,12 +466,16 @@ function M.PartProblems(lists)
     for _, p in ipairs(list) do
       if not M.EDITOR_PART[p] then problems[#problems + 1] = o.key .. ": no editor part " .. tostring(p) end
     end
-  end
-  local function walk(list)
-    for _, o in ipairs(list) do
-      if o.type == "group" then walk(o.children) elseif o.key and not o.copy then check(o) end
+    if o.after ~= nil and not known[o.after] then
+      problems[#problems + 1] = o.key .. ": after " .. tostring(o.after) .. ", which no option is"
     end
   end
-  for _, list in ipairs(lists) do walk(list) end
+  local function walk(list, fn)
+    for _, o in ipairs(list) do
+      if o.type == "group" then walk(o.children, fn) elseif o.key and not o.copy then fn(o) end
+    end
+  end
+  for _, list in ipairs(lists) do walk(list, function(o) known[o.key] = true end) end
+  for _, list in ipairs(lists) do walk(list, check) end
   return problems
 end

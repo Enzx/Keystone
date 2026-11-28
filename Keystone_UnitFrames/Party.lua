@@ -77,8 +77,9 @@ function P:LayoutParty()
   local w, h = panel:GetWidth(), panel:GetHeight()
   if not w or w <= 0 or not h or h <= 0 then return end
   local ids = Model.PartyIds(P:Get("partySelf"))
+  -- A look that sizes its frames places them at their sizes (false: it can't here, the panel is split instead).
   local partyLayout = self:LookOf(Model.PARTY_BY_ID.party1).partyLayout
-  if partyLayout then return partyLayout(self, ids) end
+  if partyLayout and partyLayout(self, ids) ~= false then return end
   local slots = Model.PartySlots(w, h, #ids, P:Get("partyLayout"), P:Get("partySpacing"))
   local pets, targets = P:Get("partyPets"), P:Get("partyTargets")
   local function place(f, s, part)
@@ -366,13 +367,17 @@ function P:ToggleTestParty()
     sub = on and "Until you close the settings window and the mover" or nil, kind = "info", priority = "low" })
 end
 
--- Party in the Tiles look ----------------------------------------------------------------------------------------
--- Members at their style's size, their targets to the right and their pets under them (Model.PartyTiles); the
--- panel takes the size of them all.
+-- Party in the looks that size their frames ---------------------------------------------------------------------
+-- Tiles, Match theme, Bronze and Minimal: members at their sizes, their targets to the right and their pets under
+-- them (Model.PartyTiles); the panel takes the size of them all. Blizzard's bar art keeps the panel's own size,
+-- split among the members.
 local function totalOf(self, b)
   if not b then return nil end
-  local g = self:TilesGeometry(b)
-  return { g.total.w, g.total.h }
+  local size = self:LookOf(b.def).frameSize
+  local w, h
+  if size then w, h = size(self, b) end
+  if not w then return nil end
+  return { w, h }
 end
 
 function P:PartyParts()
@@ -393,14 +398,14 @@ function P:PartySize()
   if size then return size(self) end
 end
 
-Model.LOOK.tiles.partySize = function(self)
+Model.LOOK_BASE.partySize = function(self)
   local slots, W, H = self:PartyParts()
   if slots then return W, H end
 end
 
 function P:LayoutPartyTiles(ids)
   local slots = self:PartyParts()
-  if not slots then return end
+  if not slots then return false end
   local holder = self.partyHolder
   local function place(f, r)
     f:ClearAllPoints()
@@ -421,12 +426,25 @@ function P:LayoutPartyTiles(ids)
   end
   for _, a in pairs(self.partyAuras) do self:ConfigurePartyDebuffs(a) end
 end
-Model.LOOK.tiles.partyLayout = P.LayoutPartyTiles
+Model.LOOK_BASE.partyLayout = P.LayoutPartyTiles
 
 -- The party panel's grip was let go: the party's look takes the new width (in the looks that size the panel).
 function P:PartySized(w)
   local sized = self:LookOf(Model.PARTY_BY_ID.party1).partySized
   if sized then sized(self, w) end
+end
+
+-- The new width becomes the members' bars width: the width less what the member's frame adds to its bars.
+Model.LOOK_BASE.partySized = function(self, w)
+  local slots, _, _, member, target = self:PartyParts()
+  local b = self.buttons.party1
+  if not slots or not b then return end
+  local n = #slots
+  local slotW = w
+  if P:Get("partyLayout") == "horizontal" then slotW = (w - (n - 1) * P:Get("partySpacing")) / n end
+  local memberW = slotW - (target and (4 + target[1]) or 0)
+  local width = math.max(70, math.min(320, math.floor(self:Sizes(b.def).width + (memberW - member[1]) + 0.5)))
+  self.ctx:Set(Model.KindKey("party", "width"), width)
 end
 
 -- Tiles: the new width becomes the members' bars width.

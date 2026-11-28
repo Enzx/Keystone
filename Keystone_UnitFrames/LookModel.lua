@@ -9,7 +9,9 @@ local floor, max, min = math.floor, math.max, math.min
 -- Layout -----------------------------------------------------------------------------------------------------
 -- The inside of a w x h frame. opts.portrait: "LEFT", "RIGHT" or nil; opts.power: draw a power bar;
 -- opts.pad: inset from the frame edge; opts.gap: between portrait and bars (2); opts.powerH: a fixed power bar
--- height instead of a share. Returns offsets and sizes from the frame's top left (y counts down).
+-- height instead of a share; opts.healthH: the health bar's height too (the frame's Health height and Power
+-- height, 0 for no power bar: the frame is sized to them, Model.BarsFrameSize). Returns offsets and sizes from the
+-- frame's top left (y counts down).
 function Model.Geometry(w, h, opts)
   opts = opts or {}
   local pad = opts.pad or 2
@@ -28,7 +30,10 @@ function Model.Geometry(w, h, opts)
     end
   end
   g.barX, g.barW = x0, max(4, x1 - x0)
-  if opts.power then
+  if opts.healthH then
+    g.healthH = max(2, opts.healthH)
+    g.powerH = opts.power and max(0, opts.powerH or 0) or 0
+  elseif opts.power then
     local share = h >= 32 and 0.3 or 0.22
     g.powerH = opts.powerH or max(3, floor(inner * share + 0.5))
     g.healthH = max(4, inner - g.powerH - 1)
@@ -39,6 +44,14 @@ function Model.Geometry(w, h, opts)
   g.healthY = pad
   g.powerY = pad + g.healthH + 1
   return g
+end
+
+-- The frame size that holds sizes s (width: the bars', hpH, ppH) in a look with this pad and portrait gap: the bars,
+-- the power bar under the health with a pixel between (none at power height 0), and a square portrait as tall as both.
+function Model.BarsFrameSize(s, pad, gap, portrait)
+  local inner = max(2, s.hpH) + ((s.ppH or 0) > 0 and s.ppH + 1 or 0)
+  local w = s.width + pad * 2 + (portrait and (inner + gap) or 0)
+  return w, inner + pad * 2
 end
 
 -- Looks ------------------------------------------------------------------------------------------------------
@@ -121,11 +134,16 @@ Model.BLIZZARD_GOLD = { 1, 0.82, 0 }
 Model.LOOK_BASE = {
   pieces = {},
   geometry = function(w, h, side, o)
-    return Model.Geometry(w, h, { portrait = side, power = true, pad = o.themePad or 2 })
+    local s = o.sizes
+    return Model.Geometry(w, h, { portrait = side, power = true, pad = o.themePad or 2,
+      healthH = s and s.hpH, powerH = s and s.ppH })
   end,
   gameFont = false, levelAtNameSize = false, pipsOverFrame = false,
   castBarArt = false, castFrame = { "surface0", "borderSubtle" }, castOnName = false, castPad = 0,
   auraEdge = { 0, 0, 0, 0.9 },
+  -- The bars' inset and the portrait's gap when the frame is sized from its sizes (Frames.lua: frameSize):
+  -- "theme" is the theme's bar frame inset (o.themePad).
+  barPad = "theme", barGap = 2,
 }
 local BRONZE = Model.BRONZE
 local LOOK_LIST = {
@@ -151,18 +169,24 @@ local LOOK_LIST = {
     castWithoutArt = "theme", castBarArt = true },
   -- Bronze: its own edges and bevels (Model.BRONZE).
   { value = "bronze", text = "Bronze", pieces = { bevel = true, track = "bronze" },
-    geometry = function(w, h, side)
+    geometry = function(w, h, side, o)
       -- One pixel of track between the portrait's bronze edge and the bars.
-      return Model.Geometry(w, h, { portrait = side, power = true, pad = BRONZE.pad, gap = BRONZE.pad + 1 })
+      local s = o and o.sizes
+      return Model.Geometry(w, h, { portrait = side, power = true, pad = BRONZE.pad, gap = BRONZE.pad + 1,
+        healthH = s and s.hpH, powerH = s and s.ppH })
     end,
+    barPad = BRONZE.pad, barGap = BRONZE.pad + 1,
     pips = { empty = BRONZE.track, full = BRONZE.light },
     castFrame = { "transparent" }, castInset = BRONZE.pad,
     auraEdge = { BRONZE.edge[1], BRONZE.edge[2], BRONZE.edge[3], 1 } },
   -- Minimal: bars only, a thin power line.
   { value = "minimal", text = "Minimal", pieces = { portrait = false, track = "faint" },
-    geometry = function(w, h)
+    geometry = function(w, h, _, o)
+      local s = o and o.sizes
+      if s then return Model.Geometry(w, h, { power = true, pad = 0, healthH = s.hpH, powerH = s.ppH }) end
       return Model.Geometry(w, h, { power = true, pad = 0, powerH = Model.MinimalPowerH(h) })
     end,
+    barPad = 0,
     castFrame = { "surface0", nil, 0.5 }, castInset = 0, auraEdge = { 0, 0, 0, 0.6 } },
 }
 Model.LOOK = {}

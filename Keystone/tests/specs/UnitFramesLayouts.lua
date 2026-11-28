@@ -266,15 +266,37 @@ KeystoneSpec("Unit frames: the editor's parts from the option declarations", fun
     end
     return table.concat(out, " ")
   end
-  T.eq(parts("player"), "frame:look,width,iconSize health:healthColor,hpH,valueSize power:ppH name:nameSize "
+  T.eq(parts("player"), "frame:look,width,iconSize health:healthColor,hpH,valueSize power:ppH,valueSize name:nameSize "
     .. "portrait:portrait class:classIconPlace cast:castPlace,castH buffs:auraHeadText,auraTimeShown "
-    .. "debuffs:auraHeadText,auraTimeShown", "declaration order, sizes after; a header alone is no part")
-  T.eq(parts("pet"), "frame:look,width,iconSize health:healthColor,hpH,valueSize power:ppH name:nameSize class:classIconPlace",
+    .. "debuffs:auraHeadText,auraTimeShown", "declaration order, each size after the setting it names (else last); a header alone is no part")
+  T.eq(parts("pet"), "frame:look,width,iconSize health:healthColor,hpH,valueSize power:ppH,valueSize name:nameSize class:classIconPlace",
     "a small frame: no portrait, cast bar or auras")
-  T.eq(parts("party"), "frame:look,width,iconSize health:healthColor,hpH,valueSize power:ppH name:nameSize "
+  T.eq(parts("party"), "frame:look,width,iconSize health:healthColor,hpH,valueSize power:ppH,valueSize name:nameSize "
     .. "class:classIconPlace debuffs:auraParty", "the party's debuffs")
   T.eq(parts("player", function(p) return p.key ~= "portrait" end):find("portrait"), nil, "parts the frame lacks")
-  T.eq(#M.PartProblems({ options, M.SIZE_OPTS }), 0)
+  for _, problem in ipairs(M.PartProblems({ options, M.SIZE_OPTS })) do
+    T.ok(problem:find(": after ", 1, true), "only the sizes' places, which this short list lacks: " .. problem)
+  end
+  -- The main switch first, a setting placed after another, a part's own frames, a header with nothing under it.
+  local moved = {
+    { key = "look", part = "frame" },
+    { key = "showPlayer", part = "frame", lead = true, frames = { "player" } },
+    { key = "headParty", type = "header", part = "frame", frames = { "party" } },
+    { key = "partySpacing", part = "frame", frames = { "party" } },
+    { key = "headShow", type = "header", part = "frame" },
+    { key = "visibility", part = "frame" },
+    { key = "headMore", type = "header", part = "frame" },
+    { key = "filter", part = { "buffs", "debuffs" }, frames = { "big", "party" }, partFrames = { buffs = { "big" } } },
+    { key = "size", part = "frame", after = "look" },
+  }
+  local function keysOf(scope, part)
+    return table.concat((M.EditorPartKeys({ moved }, part, M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope)), ",")
+  end
+  T.eq(keysOf("player", "frame"), "showPlayer,look,size,headShow,visibility", "lead first, after in place, empty headers out")
+  T.eq(keysOf("party", "frame"), "look,size,headParty,partySpacing,headShow,visibility")
+  T.eq({ keysOf("party", "buffs"), keysOf("party", "debuffs"), keysOf("pet", "debuffs") }, { "", "filter", "" },
+    "partFrames narrows one part")
+  T.eq(M.PartProblems({ { { key = "z", part = "frame", after = "nothing" } } }), { "z: after nothing, which no option is" })
   local problems = table.concat(M.PartProblems({ { { key = "a", own = true }, { key = "b", part = "tail" } } }), "; ")
   T.ok(problems:find("a: own, but in no editor part", 1, true), problems)
   T.ok(problems:find("b: no editor part tail", 1, true), problems)

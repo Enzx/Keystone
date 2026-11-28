@@ -420,7 +420,8 @@ function P:LayoutBars(b, p)
   b.name:SetJustifyH("LEFT")
   b.hp:SetJustifyH("RIGHT")
   local side = self:Side(def)
-  local g = Model.LookGeometry(p, w, h, { side = side, themePad = Theme:FrameInset("bar") + 1, art = artOf(def) })
+  local g = Model.LookGeometry(p, w, h, { side = side, themePad = Theme:FrameInset("bar") + 1, art = artOf(def),
+    sizes = self:Sizes(def) })
   b.geometry = g
   local portrait = g.portrait
 
@@ -513,6 +514,37 @@ function P:LayoutBars(b, p)
   self:PlaceIcons(b, { side = side, core = { x = 0, y = 0, w = w, h = h } }, false)
 end
 Model.LOOK_BASE.layout = P.LayoutBars
+
+-- Match theme, Bronze and Minimal (and Blizzard where the client lacks its art) are sized from the frame's sizes,
+-- as Tiles is: Bars width, Health height and Power height set the panel, and the mover's grip changes the bars
+-- width. Blizzard's art keeps its own proportions: the panel's own size there.
+local function barsLayout(self, b)
+  local p = b.pieces or self:Pieces(b)
+  if p.art then return nil end
+  local look = self:LookOf(b.def)
+  local pad = look.barPad == "theme" and (self.ctx:Theme():FrameInset("bar") + 1) or look.barPad or 2
+  return pad, look.barGap or 2, p.portrait and b.portrait ~= nil
+end
+
+Model.LOOK_BASE.frameSize = function(self, b)
+  local pad, gap, portrait = barsLayout(self, b)
+  if not pad then return nil end
+  return Model.BarsFrameSize(self:Sizes(b.def), pad, gap, portrait)
+end
+
+-- The grip was let go: the new width less the frame's own parts becomes the bars width (the frame's own if it has
+-- one, else its kind's, as Tiles does).
+Model.LOOK_BASE.frameSized = function(self, b, w)
+  local pad, gap, portrait = barsLayout(self, b)
+  if not pad then return end
+  local def = b.def
+  local s = self:Sizes(def)
+  local fw = Model.BarsFrameSize(s, pad, gap, portrait)
+  local width = math.max(70, math.min(320, math.floor(s.width + (w - fw) + 0.5)))
+  local scope, kind = Model.ScopeOf(def), Model.KindOf(def)
+  local own = not def.party and Model.OwnKey(scope, "width")
+  if own and self.ctx:GetStored(own) ~= nil then self.ctx:Set(own, width) else self.ctx:Set(Model.KindKey(kind, "width"), width) end
+end
 
 -- Track behind the bars (Model.TRACKS): the theme's, Bronze's dark one, a dark one inside Blizzard's art, a faint
 -- one in Minimal.

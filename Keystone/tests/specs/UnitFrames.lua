@@ -819,7 +819,8 @@ KeystoneSpec("Unit frames: the options follow the settings rules, and changes ru
   for i, k in ipairs(order) do ix[k] = i end
   T.eq(ix.healthCustom, ix.healthColor + 1, "the custom color right under its select")
   T.eq(ix.healthTemplate, ix.healthText + 1, "the template right under Health text")
-  T.eq(ix.valueFont, ix.healthTemplate + 1, "the value text's block after the text that turns it on")
+  T.eq(ix.powerText, ix.healthTemplate + 1, "Power text right after the health texts")
+  T.eq(ix.valueFont, ix.powerText + 1, "the value text's block after the texts it writes")
   T.eq(byKey.nameFont.section, "Look", "the always-shown names' text in Look")
   -- Bar textures and the bar background: per frame, each in its part, unset by default (the look's).
   for key, want in pairs({ healthTexture = { "Health bar texture", "health", "Look" },
@@ -831,11 +832,12 @@ KeystoneSpec("Unit frames: the options follow the settings rules, and changes ru
     T.eq(copy and { copy.type, copy.kind, copy.copy }, { "texture", "statusbar", true }, key .. ": the target's own copy")
   end
   T.eq(type(byKey.castTexture.disabled), "function", "Cast bar texture is muted while no cast bar is on")
+  T.eq(M.PartProblems({ P.options, M.SIZE_OPTS }), {}, "every part field, own option and after field is right")
   T.eq({ byKey.barTrack.label, byKey.barTrack.default, byKey.barTrack.part, byKey.barTrack.own, #byKey.barTrack.values },
-    { "Bar background", "dark", "health", true, 2 })
+    { "Bar background", "dark", { "health", "power" }, true, 2 })
   T.eq({ byKey.barTrack.values[1].text, byKey.barTrack.values[2].text }, { "Dark", "Bar texture, dimmed" })
   T.eq({ byKey.barTrackAlpha.label, byKey.barTrackAlpha.default, byKey.barTrackAlpha.part, byKey.barTrackAlpha.own },
-    { "Bar background opacity", 0.25, "health", true })
+    { "Bar background opacity", 0.25, { "health", "power" }, true })
   T.eq(byKey.barTrackAlpha.requires,
     { key = "barTrack", is = "dimmed", reason = "set Bar background to Bar texture, dimmed first" })
   T.eq(byKey["party.barTrackAlpha"].requires.key, "party.barTrack", "a frame's copy follows the frame's own background")
@@ -848,8 +850,47 @@ KeystoneSpec("Unit frames: the options follow the settings rules, and changes ru
   for _, part in ipairs(M.EditorParts({ P.options, M.SIZE_OPTS }, M.BY_ID.target, "target")) do
     for _, k in ipairs(part.keys) do partKeys[k] = part.key end
   end
-  T.eq({ partKeys.healthTexture, partKeys.barTrack, partKeys.barTrackAlpha, partKeys.powerTexture, partKeys.castTexture },
-    { "health", "health", "health", "power", "cast" }, "the editor's parts list them")
+  local inParts = {}
+  for _, part in ipairs(M.EditorParts({ P.options, M.SIZE_OPTS }, M.BY_ID.target, "target")) do
+    for _, k in ipairs(part.keys) do inParts[k] = (inParts[k] and inParts[k] .. "," or "") .. part.key end
+  end
+  T.eq({ inParts.healthTexture, inParts.barTrack, inParts.barTrackAlpha, inParts.powerTexture, inParts.castTexture },
+    { "health", "health,power", "health,power", "power", "cast" }, "the editor's parts list them")
+  T.eq({ inParts.valueFont, inParts.valueSize }, { "health,power", "health,power" }, "the value text with both bars")
+  -- Each frame's parts: only what the frame has; the frame's switch leads its Frame part; sizes sit by what they
+  -- size; a part's headers only over rows.
+  local function partsOf(scope)
+    local out = {}
+    for _, part in ipairs(M.EditorParts({ P.options, M.SIZE_OPTS }, M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope)) do
+      out[part.key] = part.keys
+    end
+    return out
+  end
+  for _, scope in ipairs({ "party", "pet", "targettarget", "focustarget" }) do
+    local p = partsOf(scope)
+    T.eq(p.cast, nil, scope .. ": no cast bar part")
+    T.eq(p.buffs, nil, scope .. ": no buffs part")
+  end
+  T.eq(partsOf("pet").debuffs, nil, "a small frame has no aura rows")
+  T.ok(partsOf("party").debuffs ~= nil, "the party's debuffs")
+  for scope, switch in pairs({ target = "showTarget", pet = "showPet", party = "showParty" }) do
+    T.eq(partsOf(scope).frame[1], switch, scope .. ": the frame's switch first")
+  end
+  local function after(keys, a, b)
+    for i, k in ipairs(keys or {}) do if k == a then return keys[i + 1] == b end end
+    return false
+  end
+  local tp = partsOf("target")
+  T.ok(after(tp.health, "valueFont", "valueSize") and after(tp.power, "valueFont", "valueSize")
+    and after(tp.name, "nameFont", "nameSize") and after(tp.cast, "castPlace", "castH") and after(tp.frame, "look", "width"),
+    "each size by what it sizes")
+  for key, keys in pairs(tp) do
+    for i, k in ipairs(keys) do
+      if byKey[k] and byKey[k].type == "header" then
+        T.ok(keys[i + 1] and not (byKey[keys[i + 1]] and byKey[keys[i + 1]].type == "header"), key .. ": " .. k .. " heads a row")
+      end
+    end
+  end
   -- The editor's Buffs part, by declaration: the kind's own, then the texts under their header, then Advanced.
   local keys
   for _, part in ipairs(M.EditorParts({ P.options, M.SIZE_OPTS }, M.BY_ID.target, "target")) do

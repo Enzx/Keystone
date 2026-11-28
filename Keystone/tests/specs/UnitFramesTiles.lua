@@ -233,8 +233,8 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
     end
     return ""
   end
-  T.eq(part("player", "frame"), "look,sideColumn,width,iconSize", "declaration order, then the sizes")
-  T.eq(part("party", "frame"), "look,partySpacing,sideColumn,width,iconSize", "the party's own")
+  T.eq(part("player", "frame"), "look,width,iconSize,sideColumn", "declaration order, each size after the setting it names")
+  T.eq(part("party", "frame"), "look,width,iconSize,partySpacing,sideColumn", "the party's own")
   T.eq(part("target", "cast"), "castPlace,castH")
   T.eq(part("pet", "cast"), "", "a frame without a cast bar")
   T.eq(part("player", "buffs"), "auraHead,auraBuffs", "a header heads its part")

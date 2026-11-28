@@ -396,20 +396,30 @@ Model.STYLE = {
   small = { width = 110, hpH = 12, ppH = 3, nameSize = 11, valueSize = 10, iconSize = 16, castH = 10 },
 }
 -- The sizes, with the same per-frame fields as the plugin's options (see P.options): every size re-applies the
--- look; the frame editor lists each in its part. The texts' sizes are capped by the frame (the Tiles' boxes hold
--- them), so their range is their own, not the text block's.
+-- look; the frame editor lists each in its part, right after the setting its after field names (a text's size in
+-- its text block, after the font). The texts' sizes are capped by the frame (the Tiles' boxes hold them), so their
+-- range is their own, not the text block's.
+-- The bar heights don't apply where Blizzard's art draws the frame: its art keeps its own proportions.
+local function blizzardHeights(ctx, get)
+  local look = (get and get("look")) or (ctx and ctx.Get and ctx:Get("look"))
+  if look == "blizzard" then return true, "Blizzard's art sets its bar heights" end
+  return false
+end
 Model.SIZE_OPTS = {
-  { key = "width", part = "frame", label = "Bars width", min = 70, max = 320, step = 1, hint = "or drag the frame's right edge in the frame editor",
+  { key = "width", part = "frame", after = "look", label = "Bars width", min = 70, max = 320, step = 1, hint = "or drag the frame's right edge in the frame editor",
     restyle = true },
-  { key = "hpH", part = "health", label = "Health height", min = 6, max = 40, step = 1, restyle = true },
-  { key = "ppH", part = "power", label = "Power height", min = 0, max = 20, step = 1, hint = "0 hides the power bar",
+  { key = "hpH", part = "health", after = "barTrackAlpha", label = "Health height", min = 6, max = 40, step = 1, restyle = true,
+    disabled = blizzardHeights },
+  { key = "ppH", part = "power", after = "barTrackAlpha", label = "Power height", min = 0, max = 20, step = 1, hint = "0 hides the power bar; 2 or 3: a thin line",
+    restyle = true, disabled = blizzardHeights },
+  { key = "nameSize", part = "name", after = "nameFont", label = "Name text size", min = 8, max = 18, step = 1, hint = "up to 18: the name's box holds no more",
     restyle = true },
-  { key = "nameSize", part = "name", label = "Name text size", min = 8, max = 18, step = 1, hint = "up to 18: the name's box holds no more",
+  { key = "valueSize", part = { "health", "power" }, after = "valueFont", label = "Value text size", min = 8, max = 16, step = 1, hint = "up to 16: the bars hold no more",
     restyle = true },
-  { key = "valueSize", part = "health", label = "Value text size", min = 8, max = 16, step = 1, hint = "up to 16: the bars hold no more",
+  { key = "iconSize", part = "frame", after = "width", label = "Icon size", min = 10, max = 32, step = 1,
+    hint = "the class, faction, role, leader and raid marker icons and the combat icon; combo points follow it",
     restyle = true },
-  { key = "iconSize", part = "frame", label = "Icon size", min = 10, max = 32, step = 1, restyle = true },
-  { key = "castH", part = "cast", label = "Cast bar height", min = 8, max = 26, step = 1, hint = "below or above the frame",
+  { key = "castH", part = "cast", after = "castPlace", label = "Cast bar height", min = 8, max = 26, step = 1, hint = "below or above the frame",
     restyle = true, frames = { "cast" } },
 }
 Model.SIZE_KEY = {}

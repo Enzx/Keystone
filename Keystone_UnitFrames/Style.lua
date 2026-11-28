@@ -48,7 +48,7 @@ collectFollows(P.options)
 -- A size for a kind when "All frames" hasn't changed it: the kind's default.
 local function sizeOption(key, so, inherit, label)
   return { key = key, type = "range", label = so.label, min = so.min, max = so.max, step = so.step, hint = so.hint,
-    hidden = true, copy = true, inherit = inherit, inheritLabel = label, part = so.part }
+    hidden = true, copy = true, inherit = inherit, inheritLabel = label, part = so.part, disabled = so.disabled }
 end
 
 -- The same keys as a set.
