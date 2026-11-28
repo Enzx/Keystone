@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Status Bar
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\StatusBar
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## Notes: A row of readings along a screen edge: hearthstone, zone, coordinates, gold, free bag slots, durability, ammunition, latency, frame rate, volume, time; can hold the XP bar.
 ## Version: 0.1.0
 ## Dependencies: Keystone

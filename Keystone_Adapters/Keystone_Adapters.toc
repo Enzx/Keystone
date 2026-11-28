@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Adapters
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\Adapters
+## IconTexture: Interface\Icons\INV_Misc_Wrench_01
 ## Notes: Wraps third-party addons (Prat-3.0, Chattynator, Questie) and the default chat as Keystone capabilities.
 ## Version: 0.1.0
 ## Dependencies: Keystone

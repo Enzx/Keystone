@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Media
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\Media
+## IconTexture: Interface\Icons\INV_Feather_05
 ## Notes: Default media pack for Keystone (fonts). Missing font files fall back to the client's fonts.
 ## Version: 0.1.0
 ## Dependencies: Keystone

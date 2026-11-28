@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Raid Frames
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\RaidFrames
+## IconTexture: Interface\Icons\Spell_Holy_PrayerOfHealing
 ## Notes: Raid frames by raid group, role or class, with pets, set up for your role: Class color, Health text, Incoming heals, Shields, Debuff highlight, Centre debuff, Your buffs, Aggro, Fade out of range, Role icon, Leader and assist, Raid marker and Ready check, a Test raid, one panel or one per group, placed in Keystone's mover.
 ## Version: 0.2.0
 ## Dependencies: Keystone

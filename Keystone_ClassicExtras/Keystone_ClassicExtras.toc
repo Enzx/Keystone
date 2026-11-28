@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Classic Extras
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\ClassicExtras
+## IconTexture: Interface\Icons\INV_Misc_PocketWatch_01
 ## Notes: A swing timer for main hand, off hand and ranged.
 ## Version: 0.3.0
 ## Dependencies: Keystone

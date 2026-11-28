@@ -15,4 +15,4 @@ The first public release, for the WoW: Forever client (interface 16001).
 - **Status Bar 0.1.0:** a row of readings along a screen edge that can hold the XP bar.
 - **Unit Frames 0.5.0:** player, target, target of target, focus, pet and party frames in five looks (the Tiles look after X-Perl's tiled frames), the frame editor and switching layouts, cast bars with a border of your own and cast effects (spark, landing burst, interrupt flash), auras, and the elite and rare mark in every look (the big dragon or a small one, sized and placed as you like).
 - **XP Bar 0.1.0:** the XP bar with quest and rested XP, XP per hour and time to level.
-- Icons for Keystone and every plugin in the addon list.
+- An icon for Keystone and every plugin in the addon list, from the game's own icons.

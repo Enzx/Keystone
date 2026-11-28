@@ -1,7 +1,5 @@
 # Keystone
 
-![Keystone and its plugins](.github/images/icons.png)
-
 Keystone is a plugin-based interface suite for WoW: Forever. The core addon loads plugins on demand, resolves what each plugin needs from the others, wraps supported third-party addons, and gives every plugin the same themes, settings pages, mover and feedback. Each part of the interface is its own plugin, so you turn on only what you use.
 
 **Status:** beta. Built and tested on the WoW: Forever client (interface 16001). Other clients are untested.
@@ -39,7 +37,7 @@ Keystone looks best with Inter and JetBrains Mono, both under the SIL Open Font 
 ## Credits
 
 - **X-Perl UnitFrames** by Zek (GPL v3). The Unit Frames plugin's Tiles look closely follows X-Perl's tiled unit frames: separate bordered tiles for the name, the bars, the portrait and the level. Keystone draws that look with its own code; no X-Perl code or art is used.
-- **Blizzard Entertainment.** Some looks and effects (the Blizzard look, cast effects, elite dragons) use the game client's own textures and atlases at run time. None of the game's art is shipped here.
+- **Blizzard Entertainment.** The addon list icons are the game's own icons, and some looks and effects (the Blizzard look, cast effects, elite dragons) use the game client's own textures and atlases. All of them are read from the client at run time; none of the game's art is shipped here.
 - **Bundled libraries**, each under its own license:
     - LibStub (public domain)
     - CallbackHandler-1.0 (BSD)
@@ -56,7 +54,7 @@ The offline checks (specs, Lua syntax, TOCs, globals, bar textures) run with Pyt
 python Keystone/tools/check.py
 ```
 
-`Keystone/tools/bars.py` draws the bar textures and `Keystone/tools/icons.py` the addon icons (needs Pillow). `Keystone_Dev` holds the in-game self-tests (`/ks selftest`) and is left out of release packages.
+`Keystone/tools/bars.py` draws the bar textures. `Keystone_Dev` holds the in-game self-tests (`/ks selftest`) and is left out of release packages.
 
 ## License
 

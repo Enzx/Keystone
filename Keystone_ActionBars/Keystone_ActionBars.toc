@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Action Bars
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\ActionBars
+## IconTexture: Interface\Icons\INV_Gauntlets_04
 ## Notes: The game's action bars in Keystone panels: thirteen bars placed and sized in the mover, each with its look, layout and paging in its popover; Show rules that hold in combat; Hotkey, Count and Macro name texts; Key bindings (hover a button, press a key); the Pet, Stance and Totem bars, the Bag bar, the Micro menu and the Group finder eye.
 ## Version: 0.1.0
 ## Dependencies: Keystone

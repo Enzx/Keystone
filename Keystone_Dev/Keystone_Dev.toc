@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone - Dev
-## IconTexture: Interface\AddOns\Keystone\Media\Icons\Dev
+## IconTexture: Interface\Icons\Trade_Engineering
 ## Notes: Self-tests for Keystone (/ks selftest): unit specs, resolver scenarios and a plugin leak test.
 ## Version: 0.1.0
 ## Dependencies: Keystone
