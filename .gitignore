@@ -3,6 +3,11 @@
 /*
 !/.gitignore
 !/.gitattributes
+!/.github/
+!/.pkgmeta
+!/README.md
+!/CHANGELOG.md
+!/LICENSE
 !/Keystone/
 !/Keystone_*/
 

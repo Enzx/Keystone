@@ -1,0 +1,31 @@
+# Release package (BigWigsMods/packager): every Keystone addon as its own folder in one zip.
+package-as: Keystone
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+move-folders:
+  Keystone/Keystone: Keystone
+  Keystone/Keystone_ActionBars: Keystone_ActionBars
+  Keystone/Keystone_Adapters: Keystone_Adapters
+  Keystone/Keystone_Chat: Keystone_Chat
+  Keystone/Keystone_ClassicExtras: Keystone_ClassicExtras
+  Keystone/Keystone_CombatLog: Keystone_CombatLog
+  Keystone/Keystone_Media: Keystone_Media
+  Keystone/Keystone_Minimap: Keystone_Minimap
+  Keystone/Keystone_Panes: Keystone_Panes
+  Keystone/Keystone_RaidFrames: Keystone_RaidFrames
+  Keystone/Keystone_StatusBar: Keystone_StatusBar
+  Keystone/Keystone_UnitFrames: Keystone_UnitFrames
+  Keystone/Keystone_XPBar: Keystone_XPBar
+
+# Development-only files stay out of the package.
+ignore:
+  - .github
+  - Keystone_Dev
+  - Keystone/docs
+  - Keystone/tests
+  - Keystone/tools
+  - Keystone/.luacheckrc
+  - Keystone/.pkgmeta

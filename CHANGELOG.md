@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.1.0 beta (2026-11-28)
+
+The first public release, for the WoW: Forever client (interface 16001).
+
+- **Keystone 0.1.0:** the core. Load-on-demand plugins, the capability resolver, adapters for third-party addons, themes, the settings pages, the mover, feedback toasts and `/ks report`.
+- **Action Bars 0.1.0:** thirteen bars in Keystone panels with their own looks, layouts, paging and show rules; key bindings by hovering a button; pet, stance, totem and bag bars, micro menu.
+- **Chat 0.1.0:** views and your own tabs (top or bottom, inside or outside the box; counts, badges or no alerts, mutable per tab), a Guild tab while you're in a guild, every joined channel in the filters, channel colors on a stripe and a short chip with your own labels, grouped lines under one unbroken stripe, time dividers, class and link icons, folded repeats and channel noise, mentions and whisper conversations, a customizable input box.
+- **Classic Extras 0.3.0:** a swing timer for main hand, off hand and ranged.
+- **Combat Log 0.1.0:** an on-screen log of the fight, a summary after it and a recap when you die.
+- **Minimap 0.1.0:** the minimap in a Keystone panel with its own looks, readings, button placement and an addon button drawer.
+- **Panes 0.2.0:** decorative layered backgrounds placed in the mover.
+- **Raid Frames 0.2.0:** raid frames by group, role or class, with heals, shields, debuffs, aggro, range fade and a test raid.
+- **Status Bar 0.1.0:** a row of readings along a screen edge that can hold the XP bar.
+- **Unit Frames 0.5.0:** player, target, target of target, focus, pet and party frames in five looks (the Tiles look after X-Perl's tiled frames), the frame editor and switching layouts, cast bars with a border of your own and cast effects (spark, landing burst, interrupt flash), auras, and the elite and rare mark in every look (the big dragon or a small one, sized and placed as you like).
+- **XP Bar 0.1.0:** the XP bar with quest and rested XP, XP per hour and time to level.
+- Icons for Keystone and every plugin in the addon list.
