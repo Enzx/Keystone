@@ -77,8 +77,8 @@ local function backdropColors(o)
     o:SetBackdropBorderColor(0, 0, 0, 0)
     return
   end
-  if o._ksArt then
-    o:SetBackdropColor(0, 0, 0, 0) -- panel art covers the background
+  if o._ksArt or style.noBg then
+    o:SetBackdropColor(0, 0, 0, 0) -- panel art covers the background, or there is none
   elseif style.tintBg or transparent then
     o:SetBackdropColor(Theme:C(o._bg, o._bgAlpha))
   else
@@ -86,7 +86,7 @@ local function backdropColors(o)
     local a = o._bgAlpha == "panel" and (Theme:UI().alpha or 0.94) or (type(o._bgAlpha) == "number" and o._bgAlpha or 1)
     o:SetBackdropColor(1, 1, 1, a)
   end
-  if not o._border then
+  if not o._border or style.noBorder then
     o:SetBackdropBorderColor(0, 0, 0, 0)
   elseif style.tintBorder then
     o:SetBackdropBorderColor(Theme:C(o._border))
@@ -174,18 +174,20 @@ function W.Divider(parent)
 end
 
 -- Tooltips -----------------------------------------------------------------------------------------
+-- A control's tooltip: its title and one wrapped line, drawn by the tooltip builder (UI/Tooltip.lua) in the theme's
+-- tooltip roles, to the right of the control. Set again to change the text; title nil shows none.
 function W.Tip(frame, title, text)
   frame._tipTitle, frame._tipText = title, text
   if frame._ksTip then return end
   frame._ksTip = true
   frame:HookScript("OnEnter", function(self)
     if not self._tipTitle then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(self._tipTitle, 1, 1, 1)
-    if self._tipText and self._tipText ~= "" then GameTooltip:AddLine(self._tipText, 0.64, 0.66, 0.71, true) end
-    GameTooltip:Show()
+    local tip = ns.Tooltip:New(self, { anchor = "right" })
+    tip:Title(self._tipTitle)
+    if self._tipText and self._tipText ~= "" then tip:Line(self._tipText, "label", true) end
+    tip:Show()
   end)
-  frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  frame:HookScript("OnLeave", function(self) ns.Tooltip.Hide(self) end)
 end
 
 -- A panel's frame, shadow and art drawn again after a flag they read changed.
@@ -204,9 +206,11 @@ function W.SetEmbedded(f, on)
 end
 
 -- A panel's own shell (an element's look and its Advanced choices, UI/Elements.lua): shell = { frameless = true }
--- draws no frame (the element brings its own look); background and border (LibSharedMedia names) replace the
--- theme's and the player's Appearance choices for this panel, and show a frame even where it would be frameless.
--- nil gives the panel back to the theme.
+-- draws no frame (the element brings its own look); background and border replace the theme's and the player's
+-- Appearance choices for this panel, and show a frame even where it would be frameless. They are texture values
+-- (Media.ParseTexture): a LibSharedMedia name as before, ":none", and for the background a picture (drawn as the
+-- panel's art), for the border ":line" or one of the game's frames ("layout:Dialog"). nil gives the panel back to
+-- the theme.
 function W.SetShell(f, shell)
   if shell and not (shell.frameless or shell.background or shell.border) then shell = nil end
   local old = f._ksShell
@@ -258,9 +262,18 @@ function W.Panel(parent, opts)
     return opts.bare and not Theme:FrameStyle(kind).pixel
   end
   -- A frame too small for the layout's corners (Theme.LayoutFits) wears the theme's plain frame style instead.
+  -- A shell with its own background or border wears the frame its border names (bare panels too), else none.
   local function window()
-    if f._nineBroken or opts.bare or f._ksEmbedded then return nil end
-    local layout, geom = Theme:PanelLayout(kind, titled)
+    if f._nineBroken or f._ksEmbedded then return nil end
+    local shell = f._ksShell
+    local layout, geom
+    if shell and (shell.background or shell.border) then
+      layout = frameStyle(f).layout
+      geom = layout and Theme.WINDOWS[layout]
+    else
+      if opts.bare then return nil end
+      layout, geom = Theme:PanelLayout(kind, titled)
+    end
     if geom and not Theme.LayoutFits(geom, f:GetWidth(), f:GetHeight()) then return nil end
     return geom, layout
   end
@@ -317,14 +330,22 @@ function W.Panel(parent, opts)
       tex:SetPoint("BOTTOMRIGHT", -r, b)
     end
     local spec = kind == "panel" and not opts.bare and not f._ksEmbedded and Theme:PanelArt()
+    -- A shell's own picture as its background (an element's Advanced choice).
+    local shell = f._ksShell
+    if shell and shell.background and not f._ksEmbedded then
+      local st = frameStyle(f)
+      if st.picture then spec = st.picture elseif st.noBg then spec = nil end
+    end
     local shown = spec and Media:ApplyArt(o, spec) or false
     if shown then
       o:SetVertexColor(1, 1, 1)
       o:SetAlpha(Theme:UI().alpha or 0.94)
     end
     o:SetShown(shown)
-    local fs = Theme:FrameStyle(kind)
-    if fs.tintBg or fs.bgFile == WHITE then
+    local fs = frameStyle(f)
+    if fs.noBg then
+      fill:SetColorTexture(0, 0, 0, 0)
+    elseif fs.tintBg or fs.bgFile == WHITE then
       fill:SetColorTexture(Theme:C("surface1", "panel"))
     else
       fill:SetTexture(fs.bgFile, "REPEAT", "REPEAT")
@@ -915,8 +936,7 @@ function W.Dot(parent, size)
 end
 
 -- Segmented control ---------------------------------------------------------------------------------------------
--- items = { {value=, text=} }; onSelect(value) after a click. SetSelected is the old name of SetValue, kept for
--- the unit frames' settings panel (Keystone_UnitFrames/FrameSettings.lua).
+-- items = { {value=, text=} }; onSelect(value) after a click.
 function W.Segmented(parent, items, onSelect)
   local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
   W.Backdrop(f, "surface3", "borderStrong")
@@ -949,7 +969,12 @@ function W.Segmented(parent, items, onSelect)
     for _, b in ipairs(self.buttons) do b:SetSelected(b.value == value) end
   end
   function f:GetValue() return self.value end
-  f.SetSelected = f.SetValue
+  -- Same method as every other control: the choices don't take clicks, and the control dims.
+  function f:SetEnabled(on)
+    on = on and true or false
+    for _, b in ipairs(self.buttons) do b:SetEnabled(on) end
+    self:SetAlpha(on and 1 or DISABLED_ALPHA)
+  end
   return f
 end
 
@@ -1060,7 +1085,10 @@ local function nativeDropdown(parent, getItems, onSelect)
   if not d or not d.SetupMenu then return nil end
   d._native = true
   d:SetupMenu(function(_, root)
-    for _, item in ipairs(getItems()) do
+    local items = getItems()
+    -- A long list scrolls (20 entries in view), as Keystone's own menu does past 12, instead of running off the screen.
+    if #items > 20 and root.SetScrollMode then root:SetScrollMode(20 * 20) end
+    for _, item in ipairs(items) do
       local value = item.value
       root:CreateRadio(item.text or tostring(value),
         function() return d.value == value end,
@@ -1144,7 +1172,69 @@ W.BRONZE = {
   outer = { 0, 0, 0 }, edge = { 0.66, 0.49, 0.28 }, light = { 0.93, 0.78, 0.5 }, dark = { 0.24, 0.16, 0.08 },
   track = { 0.06, 0.05, 0.04, 0.95 }, pad = 4,
 }
+-- The rings from the outside in: the color's key in W.BRONZE, its inset in pixels, and a shift that moves only its top
+-- left corner in (the dark ring shifted over the light one leaves the light on the top and left: the bevel).
 local BRONZE_RINGS = { { "outer", 0 }, { "edge", 1 }, { "light", 3 }, { "dark", 3, 1 }, { "track", 4 } }
+W.BRONZE_RINGS = BRONZE_RINGS
+
+-- Bronze on any frame (a bar, a button, a cell, a square or round minimap): one texture per ring, drawn by
+-- W.PlaceBronze. opts: round (each ring masked to a circle), track (false: no dark track ring, the frame's own content
+-- fills the middle), parent (where the textures go; default the frame), layer (default BACKGROUND), sublevel (the
+-- outer ring's; the others follow it; default -7). Returns the box: box:SetShown(on); box:SetTrackAlpha(alpha) colors
+-- the track ring again at that opacity (nil: W.BRONZE.track's; colors only, nothing moves: fine in combat);
+-- W.PlaceBronze(box, inset, px, opts) places and colors it again (after a size or scale change, it follows the frame
+-- by its anchors anyway).
+function W.BronzeBox(frame, opts)
+  opts = opts or {}
+  local parent = opts.parent or frame
+  local box = { frame = frame, rings = {}, round = opts.round and true or false }
+  local sub = opts.sublevel or -7
+  for _, ring in ipairs(BRONZE_RINGS) do
+    if ring[1] ~= "track" or opts.track ~= false then
+      local t = parent:CreateTexture(nil, opts.layer or "BACKGROUND", nil, math.min(7, sub + #box.rings))
+      if box.round then
+        local mask = parent:CreateMaskTexture()
+        mask:SetTexture(Media.CIRCLE_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(t)
+        t:AddMaskTexture(mask)
+      end
+      box.rings[#box.rings + 1] = { tex = t, ring = ring }
+    end
+  end
+  function box:SetShown(on)
+    for _, r in ipairs(self.rings) do r.tex:SetShown(on and true or false) end
+  end
+  function box:SetTrackAlpha(alpha)
+    self.trackAlpha = alpha
+    local c = W.BRONZE.track
+    for _, r in ipairs(self.rings) do
+      if r.ring[1] == "track" then r.tex:SetColorTexture(c[1], c[2], c[3], alpha or c[4] or 1) end
+    end
+  end
+  W.PlaceBronze(box, 0)
+  return box
+end
+
+-- Places a bronze box's rings on its frame: inset moves them all in from the frame's edge (negative: out past it, as
+-- round minimaps draw them around the map), px is the size of one of the rings' pixels (a button's scale). Both in
+-- the frame's units; defaults 0 and 1. opts.trackAlpha: the track ring's opacity from now on (as box:SetTrackAlpha;
+-- unset, the one set last, else W.BRONZE.track's).
+function W.PlaceBronze(box, inset, px, opts)
+  inset, px = inset or 0, px or 1
+  if opts and opts.trackAlpha ~= nil then box.trackAlpha = opts.trackAlpha end
+  local B = W.BRONZE
+  for _, r in ipairs(box.rings) do
+    local t, ring = r.tex, r.ring
+    local c = B[ring[1]]
+    local n, shift = (inset + ring[2]) * px, (ring[3] or 0) * px
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT", box.frame, "TOPLEFT", n + shift, -(n + shift))
+    t:SetPoint("BOTTOMRIGHT", box.frame, "BOTTOMRIGHT", -n, n)
+    local a = c[4] or 1
+    if ring[1] == "track" and box.trackAlpha ~= nil then a = box.trackAlpha end
+    t:SetColorTexture(c[1], c[2], c[3], a)
+  end
+end
 
 -- The mode a bar draws in for a look on this client: "blizzard", "bronze", "minimal" or "theme". Pure but for the
 -- client checks passed in: themeBlizzard (the theme's bars wear the art), hasArt (the client has it).
@@ -1165,8 +1255,8 @@ function W.StatusBar(parent)
   bar:SetValue(0)
   local artBg = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
   artBg:SetAllPoints()
-  -- Bronze rings and the minimal look's track, made the first time a look needs them.
-  local rings, faint
+  -- Bronze rings (W.BronzeBox) and the minimal look's track, made the first time a look needs them.
+  local bronze, faint
   -- The frame art goes over the fill: on a child frame above the bar.
   local over = CreateFrame("Frame", nil, holder)
   over:SetAllPoints()
@@ -1282,19 +1372,7 @@ function W.StatusBar(parent)
   end
 
   local function placeRings()
-    if not rings then
-      rings = {}
-      for i = 1, #BRONZE_RINGS do rings[i] = holder:CreateTexture(nil, "BACKGROUND", nil, i - 8) end
-    end
-    local B = W.BRONZE
-    for i, ring in ipairs(BRONZE_RINGS) do
-      local t, inset, shift = rings[i], ring[2], ring[3] or 0
-      local c = B[ring[1]]
-      t:ClearAllPoints()
-      t:SetPoint("TOPLEFT", holder, "TOPLEFT", inset + shift, -(inset + shift))
-      t:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -inset, inset)
-      t:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
-    end
+    if not bronze then bronze = W.BronzeBox(holder) else W.PlaceBronze(bronze, 0) end
   end
 
   -- Runs after the backdrop's own style (same object, registered later), and again on SetLook.
@@ -1307,7 +1385,7 @@ function W.StatusBar(parent)
     artBg:SetShown(mode == "blizzard")
     artFrame:SetShown(mode == "blizzard")
     if mode == "bronze" then placeRings() end
-    for _, t in ipairs(rings or {}) do t:SetShown(mode == "bronze") end
+    if bronze then bronze:SetShown(mode == "bronze") end
     if mode == "minimal" and not faint then
       faint = holder:CreateTexture(nil, "BACKGROUND", nil, -8)
       faint:SetAllPoints()
@@ -1365,6 +1443,119 @@ function W.StatusBar(parent)
   return holder
 end
 
+-- Places, auras and the light under the mouse: shared by the elements that draw them ----------------------------------
+-- The 3x3 place picker's values (widget = "spots", OptionsGen.SpotCells): K.Spots (Core/Util.lua, pure, there at a
+-- plugin's file load), the eight outer cells and the element's own middle cell when given. A new list each call.
+function W.SPOTS(middle) return ns.Util.Spots(middle) end
+
+-- An aura icon's parts, made once as the client's aura container makes the icon (inside the container's
+-- initializeFrame, before the game locks the icon away from addon code: nothing here reads an aura or a theme
+-- binding). From the back: a dark edge (Edge), the icon cropped square (Icon), the dispel color the game paints by
+-- the debuff's type (Dispel), the swipe in its own holder (CooldownHolder, Cooldown) so its alpha can hide it, and the
+-- texts on holders above the swipe (TextHolder with Count, CountdownHolder with Countdown) in the number face.
+-- style: edge (the dark edge in icon units, default 2), crop (default 0.08), dispel (true: the dispel texture),
+-- count (true or a font size, default 14: the stack count), countdown (true or a font size, default 12: a time-left
+-- text the caller fills), mouse (false: the icon takes no mouse; clicks and the tooltip stay the frame's).
+-- Returns the button. The caller adds what only it has (SetTooltipAnchorPoint, SetCancelAuraButtons, its sizes).
+function W.SetupAuraIcon(button, style)
+  style = style or {}
+  local edge, crop = style.edge or 2, style.crop or 0.08
+  if style.mouse == false then button:EnableMouse(false) end
+  button.Edge = button:CreateTexture(nil, "BACKGROUND")
+  button.Edge:SetAllPoints()
+  button.Edge:SetColorTexture(0, 0, 0, 0.9)
+  button.Icon = button:CreateTexture(nil, "ARTWORK")
+  button.Icon:SetPoint("TOPLEFT", edge, -edge)
+  button.Icon:SetPoint("BOTTOMRIGHT", -edge, edge)
+  button.Icon:SetTexCoord(crop, 1 - crop, crop, 1 - crop)
+  if style.dispel and button.AddDispelTypeTexture then
+    button.Dispel = button:CreateTexture(nil, "BORDER")
+    button.Dispel:SetAllPoints()
+    button.Dispel:SetTexture(WHITE)
+    button.Dispel:Hide()
+    local styles = Enum and Enum.CustomAuraButtonDispelTypeTextureStyle
+    button:AddDispelTypeTexture(button.Dispel, {
+      showWhenHarmful = true,
+      showWithoutDispelType = true,
+      style = styles and styles.PreserveAsset or nil,
+    })
+  end
+  button.CooldownHolder = CreateFrame("Frame", nil, button)
+  button.CooldownHolder:SetAllPoints(button.Icon)
+  local cd = CreateFrame("Cooldown", nil, button.CooldownHolder, "CooldownFrameTemplate")
+  cd:SetAllPoints()
+  cd:SetReverse(true)
+  cd:SetDrawEdge(false)
+  cd:SetDrawBling(false)
+  cd:SetHideCountdownNumbers(true)
+  cd.noCooldownCount, cd.noOCC = true, true -- cooldown text addons: Keystone shows its own time left, or none
+  button.Cooldown = cd
+  if button.SetIcon then button:SetIcon(button.Icon) end
+  if button.SetDurationCooldown then button:SetDurationCooldown(cd) end
+  local level = cd:GetFrameLevel() + 1
+  local path, flags = Theme:ElementFont("number", nil, true)
+  if style.count then
+    button.TextHolder = CreateFrame("Frame", nil, button)
+    button.TextHolder:SetAllPoints()
+    button.TextHolder:SetFrameLevel(level)
+    button.Count = button.TextHolder:CreateFontString(nil, "OVERLAY")
+    button.Count:SetPoint("BOTTOMRIGHT", -1, 2)
+    button.Count:SetJustifyH("RIGHT")
+    -- The font before the container sees the text: it sets the stack count as soon as it has the font string.
+    button.Count:SetFont(path, type(style.count) == "number" and style.count or 14, flags)
+    if button.SetApplicationCount then button:SetApplicationCount(button.Count) end
+  end
+  if style.countdown then
+    button.CountdownHolder = CreateFrame("Frame", nil, button)
+    button.CountdownHolder:SetAllPoints()
+    button.CountdownHolder:SetFrameLevel(level)
+    button.Countdown = button.CountdownHolder:CreateFontString(nil, "OVERLAY")
+    button.Countdown:SetPoint("TOP", 0, -2)
+    button.Countdown:SetFont(path, type(style.countdown) == "number" and style.countdown or 12, flags)
+  end
+  return button
+end
+
+-- The light under the mouse (K.Options.HoverLight): the frame lit from its top, fading out towards its bottom, added
+-- to what is under it. Call it when the mouse comes (on = true) and goes (false), and again after the settings
+-- changed. get(key) reads the plugin's values (the settings, or a store's); opts.prefix is the preset's prefix (its
+-- keys are Presets.Keys("hover", prefix): hoverLight, hoverStrength, hoverColor by default), opts.parent the frame
+-- the light is drawn on (default the frame itself: put it on a frame above the bars), opts.layer its layer (default
+-- BACKGROUND, under that frame's texts). The strength is the gradient's own top alpha (a gradient sets the corner
+-- colors, alpha included, so SetAlpha wouldn't dim it): a 0-1 share (a percent above 1 is read as one).
+-- Returns the light (a texture), made on the first call.
+function W.HoverLight(frame, get, on, opts)
+  opts = opts or {}
+  local light = frame._ksHoverLight
+  if not light then
+    light = (opts.parent or frame):CreateTexture(nil, opts.layer or "BACKGROUND")
+    light:SetAllPoints(frame)
+    light:SetTexture(WHITE)
+    light:SetBlendMode("ADD")
+    light:Hide()
+    frame._ksHoverLight = light
+  end
+  local keys = ns.Presets.Keys("hover", opts.prefix or "hover")
+  on = on and get(keys.on) ~= false
+  if on then
+    local strength = tonumber(get(keys.strength)) or 0.25
+    if strength > 1 then strength = strength / 100 end
+    strength = math.max(0, math.min(1, strength))
+    local color = get(keys.color) or "FFFFFF"
+    if light.strength ~= strength or light.color ~= color then
+      light.strength, light.color = strength, color
+      local r, g, b = Util.HexToRGB(color)
+      if CreateColor and light.SetGradient then
+        light:SetGradient("VERTICAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, strength))
+      else
+        light:SetVertexColor(r, g, b, strength / 2) -- no gradients: an even light of the same total
+      end
+    end
+  end
+  light:SetShown(on and true or false)
+  return light
+end
+
 -- Section label --------------------------------------------------------------------------------------------------------
 function W.SectionLabel(parent, text)
   local fs = W.Text(parent, "small", "textMuted")
@@ -1374,9 +1565,11 @@ end
 
 -- Section header: a title with a line running to the right, like the options window's sections.
 -- Blizzard controls: GameFontNormalMed1 (gold) and the Options_HorizontalDivider atlas; else Keystone's.
+-- W.SECTION_H is its height (an expander's too), for the pages that place one by hand.
+W.SECTION_H = 26
 function W.Section(parent, text)
   local h = CreateFrame("Frame", nil, parent)
-  h:SetHeight(26)
+  h:SetHeight(W.SECTION_H)
   local title, line
   if native() then
     title = h:CreateFontString(nil, "OVERLAY")
@@ -1405,7 +1598,7 @@ end
 -- Expander: a section header that opens and closes the content under it. onToggle(expanded).
 function W.Expander(parent, text, onToggle)
   local b = CreateFrame("Button", nil, parent)
-  b:SetHeight(26)
+  b:SetHeight(W.SECTION_H)
   local arrow = b:CreateTexture(nil, "ARTWORK")
   arrow:SetTexture(Media.ARROW)
   arrow:SetSize(14, 14)

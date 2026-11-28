@@ -73,7 +73,7 @@ KeystoneSpec("Leak test: toggle a plugin 100 times", function(T, ns)
   local after = ctx:Counts()
   T.eq(after, {
     listeners = 0, timers = 0, jobs = 0, provided = 0, hooks = 0, hooksInstalled = 2, themed = 0,
-    panelsShown = 0, secureQueued = 0,
+    panelsShown = 0, secureQueued = 0, commands = 0,
   }, "nothing left after disable")
   T.ok(not ns.Registry:Has("dev.sandbox.cap"), "provider removed")
   P.probe:Hide()
@@ -100,7 +100,17 @@ KeystoneSpec("A declared capability with a contract must be provided", function(
   R:DefineContract("dev.sandbox.strict", { methods = { "Ping" } })
   local disables = S.disables
   L:AddVirtual({ id = id, title = S.title, version = "1.0.0", provides = { { name = "dev.sandbox.strict", spec = "1" } } })
-  L:Rebuild()
+  -- The failure is logged, as it should be; the test keeps that line out of the player's log (and the report).
+  local Telemetry, heard = ns.Telemetry, 0
+  local log = Telemetry.Log
+  Telemetry.Log = function(self, level, source, msg, ...)
+    if source == id then heard = heard + 1 return end
+    return log(self, level, source, msg, ...)
+  end
+  local ok, err = pcall(L.Rebuild, L)
+  Telemetry.Log = log
+  assert(ok, err)
+  T.ok(heard > 0, "the failure is logged")
   T.eq(L.plan.nodes[id].state, "failed", "the node failed")
   T.ok(L.failed[id] and L.failed[id]:find("dev.sandbox.strict@1", 1, true), "the reason names the capability")
   T.eq(S.disables, disables + 1, "OnDisable ran once to undo OnEnable")

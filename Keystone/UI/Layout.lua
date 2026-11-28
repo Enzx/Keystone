@@ -22,11 +22,45 @@ function Layout.ParseVisibility(s)
   return rules
 end
 
+-- The kind of instance you are in: "party" (a dungeon), "raid", "pvp" (a battleground), or "none". This client has
+-- no arenas (their units carry battleground flag carriers), so "arena" is not one of the conditions.
+local function instanceType()
+  local inInstance, kind = IsInInstance()
+  if not inInstance or not Util.Readable(kind) then return "none" end
+  return kind
+end
+
+-- The role you play (Layout.PlayerRole): the group's assigned role for you, else the one picked for this
+-- character (/ks role, or a plugin's editor: ctx:SetPlayerRole). Classic has no specs, so nothing is guessed
+-- from talents.
+local GROUP_ROLE = { TANK = "tank", HEALER = "healer", DAMAGER = "damage" }
+Layout.ROLES = { "tank", "healer", "damage" }
+function Layout.PickedRole()
+  local char = Storage.char
+  local r = char and char.role
+  if r == "tank" or r == "healer" or r == "damage" then return r end
+  return nil
+end
+function Layout.PlayerRole()
+  local assigned = UnitGroupRolesAssigned and UnitGroupRolesAssigned("player")
+  if assigned ~= nil and Util.Readable(assigned) and GROUP_ROLE[assigned] then return GROUP_ROLE[assigned], "group" end
+  local picked = Layout.PickedRole()
+  if picked then return picked, "picked" end
+  return nil
+end
+
 local KNOWN = {
   combat = function() return InCombatLockdown() or UnitAffectingCombat("player") end,
   group = function() return IsInGroup() end,
+  party = function() return IsInGroup() and not IsInRaid() end,
   raid = function() return IsInRaid() end,
   instance = function() local inInstance = IsInInstance() return inInstance end,
+  ["instance:dungeon"] = function() return instanceType() == "party" end,
+  ["instance:raid"] = function() return instanceType() == "raid" end,
+  ["instance:battleground"] = function() return instanceType() == "pvp" end,
+  ["role:tank"] = function() return Layout.PlayerRole() == "tank" end,
+  ["role:healer"] = function() return Layout.PlayerRole() == "healer" end,
+  ["role:damage"] = function() return Layout.PlayerRole() == "damage" end,
   mounted = function() return IsMounted() end,
   resting = function() return IsResting() end,
   target = function() return UnitExists("target") end,
@@ -66,6 +100,13 @@ Layout.VISIBILITY_CONDITIONS = {
   { key = "instance", label = "In an instance" },
   { key = "resting", label = "Resting" },
   { key = "mounted", label = "Mounted" },
+  { key = "party", label = "In a party" },
+  { key = "instance:dungeon", label = "In a dungeon" },
+  { key = "instance:raid", label = "In a raid instance" },
+  { key = "instance:battleground", label = "In a battleground" },
+  { key = "role:tank", label = "Tank role" },
+  { key = "role:healer", label = "Healer role" },
+  { key = "role:damage", label = "Damage role" },
   { key = "target", label = "With a target" },
   { key = "mouseover", label = "Mouse over it" },
   { key = "mod:alt", label = "Alt held" },
@@ -134,6 +175,51 @@ function Layout.VisibilityPick(rule)
   return { mode = picked[1], conds = conds, fade = picked[2] }
 end
 
+-- Whether a visibility rule may take an action ("hide", "fade" or "show") while a condition holds (one of the rule
+-- language's, such as "combat" or "nocombat"; nil: nothing known about the moment). The clauses are read in order:
+-- one that can apply then with that action answers yes; one sure to apply then (no conditions, or only that one)
+-- ends the reading; past the last clause the element shows. Pure: a rule string, or ParseVisibility's clauses. An
+-- unreadable rule may do nothing. ctx:RulesMayHide(rule, cond) is MayApply(rule, "hide", cond): the status bar puts
+-- its click areas away before combat when its rule may hide it there.
+function Layout.MayApply(rule, action, cond)
+  local rules = type(rule) == "table" and rule or Layout.ParseVisibility(rule)
+  if type(rules) ~= "table" then return false end
+  action = type(action) == "string" and action:lower() or action
+  cond = type(cond) == "string" and cond:lower() or nil
+  local negated = cond and (cond:sub(1, 2) == "no" and cond:sub(3) or ("no" .. cond))
+  for _, r in ipairs(rules) do
+    local possible, sure = true, true
+    for _, c in ipairs(r.conds or {}) do
+      if c == negated then possible = false end
+      if c ~= cond then sure = false end
+    end
+    if possible and r.action == action then return true end
+    if possible and sure then return false end
+  end
+  return action == "show"
+end
+
+-- One condition of the rule language, for a plugin's own rules (ctx:Condition): "combat", "nogroup",
+-- "instance:dungeon", "role:healer". Unknown names, and "mouseover" (a panel's), are false.
+function Layout.Condition(c)
+  if type(c) ~= "string" then return false end
+  local negate = false
+  if c:sub(1, 2) == "no" and KNOWN[c:sub(3)] then negate, c = true, c:sub(3) end
+  local fn = KNOWN[c]
+  if not fn then return false end
+  local v = fn() and true or false
+  if negate then return not v end
+  return v
+end
+
+-- Picks this character's role (nil: none) and tells the panels and plugins (KS_ROLE_CHANGED).
+function Layout:SetPickedRole(role)
+  if role ~= "tank" and role ~= "healer" and role ~= "damage" then role = nil end
+  if Storage.char then Storage.char.role = role end
+  self:EvaluateAll()
+  Bus:Send("KS_ROLE_CHANGED", role)
+end
+
 local function condTrue(c, p)
   local negate = false
   if c:sub(1, 2) == "no" and (KNOWN[c:sub(3)] or c:sub(3) == "mouseover") then negate, c = true, c:sub(3) end
@@ -156,9 +242,11 @@ function Layout:Evaluate(p)
     p.alphaTarget = nil
     return
   end
-  if self.moving then
+  -- In the mover, and while the panel's plugin shows its panels for an editor of its own (ctx:ShowPanels).
+  if self.moving or (p.ctx and p.ctx.panelsShown) then
     p.frame:Show()
     p.frame:SetAlpha(1)
+    p.alphaTarget = nil
     return
   end
   local action = "show"
@@ -169,9 +257,9 @@ function Layout:Evaluate(p)
     end
     if ok then action = r.action break end
   end
-  -- Secure panels (unit frames) can't be shown or hidden in combat: there "hide" fades them out instead,
-  -- and the next evaluation after combat (PLAYER_REGEN_ENABLED) hides them for real.
-  local locked = p.secure and InCombatLockdown()
+  -- Secure panels (unit frames), and panels a secure one hangs from, can't be shown or hidden in combat: there
+  -- "hide" fades them out instead, and the next evaluation after combat (PLAYER_REGEN_ENABLED) hides them for real.
+  local locked = InCombatLockdown() and self:IsSecure(p)
   if action == "hide" then
     if not locked then
       p.frame:Hide()
@@ -235,6 +323,44 @@ local function resolveRel(id, rel, depth)
   return p.frame
 end
 
+-- Panels that secure panels hang from (pure, for the specs). layout: id -> position (saved or default), secure: a set
+-- of the secure panels' ids. Returns the set of every panel a secure panel is anchored to, directly or through
+-- others: the game treats such a frame as protected too, so it can't be moved, sized, shown or hidden in combat (a
+-- pane holding unit frames, or the XP bar with a unit frame docked to it).
+function Layout.SecureHolders(layout, secure)
+  local out = {}
+  for id in pairs(secure) do
+    local pos = layout[id]
+    local cur, steps = pos and pos.rel, 0
+    while cur and cur ~= "UIParent" and cur ~= id and not out[cur] and steps < 16 do
+      out[cur] = true
+      steps = steps + 1
+      local nxt = layout[cur]
+      cur = nxt and nxt.rel
+    end
+  end
+  return out
+end
+
+-- Whether the host treats a panel as secure now: its own spec, or a secure panel hangs from it. Worked out at most
+-- once a frame (a fight evaluates every panel on each event).
+function Layout:IsSecure(p)
+  if p.secure then return true end
+  local now = GetTime()
+  if self.secureAt ~= now or not self.secureSet then
+    local secure = {}
+    for id, o in pairs(self.panels) do
+      if o.secure then secure[id] = true end
+    end
+    self.secureSet = next(secure) and Layout.SecureHolders(self:Effective(), secure) or {}
+    self.secureAt = now
+  end
+  return self.secureSet[p.id] == true
+end
+
+-- Forgets the worked-out set (a dock or attach changed in this frame).
+function Layout:SecureChanged() self.secureSet = nil end
+
 -- A secure panel (unit frames) can't be moved or resized in combat: the change waits for PLAYER_REGEN_ENABLED
 -- (Layout:FlushLocked). asked: the player made the change (Layout:ResetPosition), and is told once per fight that it
 -- will happen then; placements a plugin causes wait silently.
@@ -265,7 +391,8 @@ end
 
 -- asked: the player made the change (Reset everything): a secure panel in combat says it moves after combat.
 function Layout:ApplyPosition(p, asked)
-  if p.secure and InCombatLockdown() then self:DeferLocked(p, asked) return end
+  self:SecureChanged()
+  if InCombatLockdown() and self:IsSecure(p) then self:DeferLocked(p, asked) return end
   local f, spec = p.frame, p.spec
   local pos = Storage.profile.layout[p.id] or {}
   local def = spec.default or {}
@@ -280,11 +407,23 @@ function Layout:ApplyPosition(p, asked)
     f:SetScale(1)
     f:SetAllPoints(p.host)
   elseif p.span then
-    -- Full width along the top or bottom edge; only the height is the panel's own.
+    -- Full width along the top or bottom edge, or full height along the left or right one; only the thickness is
+    -- the panel's own (the saved size, or what the owner's size() says).
     f:SetScale(pos.scale or 1)
-    f:SetPoint(p.span .. "LEFT", UIParent, p.span .. "LEFT", 0, 0)
-    f:SetPoint(p.span .. "RIGHT", UIParent, p.span .. "RIGHT", 0, 0)
-    f:SetHeight(pos.h or def.h or 24)
+    local sw, sh
+    if spec.size then
+      local ok, w, h = pcall(spec.size)
+      if ok then sw, sh = w, h end
+    end
+    if p.span == "LEFT" or p.span == "RIGHT" then
+      f:SetPoint("TOP" .. p.span, UIParent, "TOP" .. p.span, 0, 0)
+      f:SetPoint("BOTTOM" .. p.span, UIParent, "BOTTOM" .. p.span, 0, 0)
+      f:SetWidth(sw or pos.w or def.w or 24)
+    else
+      f:SetPoint(p.span .. "LEFT", UIParent, p.span .. "LEFT", 0, 0)
+      f:SetPoint(p.span .. "RIGHT", UIParent, p.span .. "RIGHT", 0, 0)
+      f:SetHeight(sh or pos.h or def.h or 24)
+    end
   else
     local point = pos.point or def.point or "CENTER"
     f:SetPoint(point, resolveRel(p.id, pos.rel or def.rel), pos.relPoint or def.relPoint or point, pos.x or def.x or 0, pos.y or def.y or 0)
@@ -299,8 +438,9 @@ function Layout:ApplyPosition(p, asked)
   if spec.onResize then ns.Guard:Try(p.ctx, "onResize", spec.onResize, f, f:GetWidth(), f:GetHeight()) end
 end
 
--- Save frame position relative to UIParent using the nearest of 9 anchor points.
-function Layout:SavePosition(p)
+-- Save frame position relative to UIParent using the nearest of 9 anchor points. exact: keep the place to the pixel
+-- (a panel let go of by the one it was attached to), not snapped to the grid.
+function Layout:SavePosition(p, exact)
   local f = p.frame
   local scale = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
   local cx, cy = f:GetCenter()
@@ -315,7 +455,7 @@ function Layout:SavePosition(p)
   if hpos == "LEFT" then x = cx - w / 2 elseif hpos == "RIGHT" then x = cx + w / 2 - sw else x = cx - sw / 2 end
   if vpos == "BOTTOM" then y = cy - h / 2 elseif vpos == "TOP" then y = cy + h / 2 - sh else y = cy - sh / 2 end
   x, y = x / scale, y / scale
-  local snap = IsShiftKeyDown() and 1 or self.SNAP
+  local snap = (exact or IsShiftKeyDown()) and 1 or self.SNAP
   x, y = Util.Round(x, snap), Util.Round(y, snap)
   local old = Storage.profile.layout[p.id] or {}
   Storage.profile.layout[p.id] = {
@@ -334,8 +474,17 @@ end
 --       onSized(w, h) (the mover's grip was let go: the owner turns the new size into its settings),
 --       onMoverClick() (left-click on the panel in mover mode: the owner opens its settings there),
 --       looks, quick, advanced, applyLook(frame, look, advanced) (the element's looks and style popover,
---       UI/Elements.lua; without onMoverClick, a click in the mover opens the host's style popover)
-local STYLE_FIELDS = { "looks", "quick", "advanced", "applyLook" }
+--       UI/Elements.lua; without onMoverClick, a click in the mover opens the host's style popover),
+--       actions = { { label, hint, run(id), enabled(id) }, ... } (buttons at the top of that popover),
+--       holds (other panels dropped inside it in the mover are attached to it and move with it: a pane),
+--       spanEdges = "all" (a full-width panel may also run down the left or right edge, ctx:SetPanelSpan),
+--       moverOutline (the mover marks it with an outline only, so its own look stays in view while it is placed)
+-- The fields a panel's spec brings again with every enable (re-registered: a plugin turned off and on, a pane made
+-- again): they close over that enable's state, and a field the new spec leaves out is dropped rather than kept from
+-- the last one.
+local STYLE_FIELDS = { "looks", "quick", "advanced", "advancedArt", "applyLook", "actions", "editor", "edited", "onLook",
+  "onSized", "onResize", "onMoverClick" }
+Layout.STYLE_FIELDS = STYLE_FIELDS
 
 function Layout:CreatePanel(ctx, id, spec)
   local p = self.panels[id]
@@ -345,12 +494,16 @@ function Layout:CreatePanel(ctx, id, spec)
     -- The style fields come with every enable (their functions close over this enable's state).
     if spec then
       for _, k in ipairs(STYLE_FIELDS) do p.spec[k] = spec[k] end
+      for _, k in ipairs({ "size", "onSpanEdge", "title" }) do
+        if spec[k] ~= nil then p.spec[k] = spec[k] end
+      end
     end
     -- In combat a secure panel is shown by the evaluation after combat (PLAYER_REGEN_ENABLED).
-    if not p.secure or not InCombatLockdown() then p.frame:Show() end
+    if not InCombatLockdown() or not self:IsSecure(p) then p.frame:Show() end
     self:ApplyPosition(p)
     self:Evaluate(p)
     if ns.Elements then ns.Elements:Apply(id) end
+    self:ShowMoverIfMoving(p)
     return p.frame
   end
   spec = spec or {}
@@ -401,7 +554,19 @@ function Layout:CreatePanel(ctx, id, spec)
   elseif not mouse then
     f:EnableMouse(false)
   end
+  self:ShowMoverIfMoving(p)
   return f
+end
+
+-- A panel made or brought back while the mover is on gets its mover at once (a pane drawn in the mover).
+function Layout:ShowMoverIfMoving(p)
+  if self.moving and not p.hidden and not p.host and p.mover then
+    p.frame:Show()
+    p.frame:SetAlpha(1)
+    p.alphaTarget = nil
+    self:UpdateMoverLabel(p)
+    p.mover:Show()
+  end
 end
 
 function Layout:SetVisibility(id, visibility, fade)
@@ -421,36 +586,44 @@ function Layout:HideOwned(ctx)
   for _, p in pairs(self.panels) do
     if p.ctx == ctx then
       p.hidden = true
-      if not p.secure or not InCombatLockdown() then p.frame:Hide() end
+      if p.mover then p.mover:Hide() end
+      if not InCombatLockdown() or not self:IsSecure(p) then p.frame:Hide() end
+      self:ClosePopoverOn(p.id)
     end
   end
+  self:SetMoverTools(ctx, nil)
+  if self.drawing and self.drawing.ctx == ctx then self:CancelDraw() end
 end
 
--- Takes one panel off the screen and out of the mover (a unit frame the user turned off), or brings it back.
--- Secure panels change only out of combat; callers queue through ctx:Secure.
+-- The style popover goes with the panel it edits.
+function Layout:ClosePopoverOn(id)
+  local pop = ns.StylePopover
+  if pop and pop:IsShown() and pop.id == id then pop:Close() end
+end
+
+-- Takes one panel off the screen and out of the mover (a unit frame the user turned off, a pane deleted), or brings
+-- it back. Secure panels change only out of combat; callers queue through ctx:Secure.
 function Layout:SetHidden(id, hidden)
   local p = self.panels[id]
   if not p then return end
   p.hidden = hidden and true or false
   if hidden then
     if p.mover then p.mover:Hide() end
-    if not p.secure or not InCombatLockdown() then p.frame:Hide() end
+    if not InCombatLockdown() or not self:IsSecure(p) then p.frame:Hide() end
+    self:ClosePopoverOn(id)
     return
   end
   p.alphaTarget = nil
-  if not p.secure or not InCombatLockdown() then p.frame:Show() end
+  if not InCombatLockdown() or not self:IsSecure(p) then p.frame:Show() end
   self:ApplyPosition(p)
   self:Evaluate(p)
-  if self.moving and not p.host and p.mover then
-    self:UpdateMoverLabel(p)
-    p.mover:Show()
-  end
+  self:ShowMoverIfMoving(p)
 end
 
 -- Returns false when the reset waits for combat to end (a secure panel keeps its place until then).
 function Layout:ResetPosition(id)
   local p = self.panels[id]
-  if p and p.secure and InCombatLockdown() then
+  if p and InCombatLockdown() and self:IsSecure(p) then
     p.pendingReset = true
     self:DeferLocked(p, true)
     return false
@@ -476,6 +649,7 @@ function Layout:SetDefault(id, default)
   local p = self.panels[id]
   if not p then return end
   p.spec.default = default
+  self:SecureChanged()
   if not Storage.profile.layout[id] then self:ApplyPosition(p) end
 end
 
@@ -486,11 +660,25 @@ function Layout.SpanEdge(centerY, screenHeight)
   return centerY >= screenHeight / 2 and "TOP" or "BOTTOM"
 end
 
--- edge: "TOP", "BOTTOM", or nil to go back to the saved position.
+-- A panel that may span any edge (spec.spanEdges = "all", a pane) goes to the edge nearest its centre; a tie goes to
+-- the top or bottom. Pure, for the specs.
+function Layout.NearestEdge(cx, cy, sw, sh)
+  local d = { TOP = sh - cy, BOTTOM = cy, LEFT = cx, RIGHT = sw - cx }
+  local best = cy >= sh / 2 and "TOP" or "BOTTOM"
+  for _, e in ipairs({ "LEFT", "RIGHT" }) do
+    if d[e] < d[best] then best = e end
+  end
+  return best
+end
+
+local SPAN_EDGES = { TOP = true, BOTTOM = true, LEFT = true, RIGHT = true }
+
+-- edge: "TOP", "BOTTOM" ("LEFT", "RIGHT" for a panel with spanEdges = "all"), or nil to go back to the saved position.
 function Layout:SetSpan(id, edge)
   local p = self.panels[id]
   if not p then return end
-  p.span = (edge == "TOP" or edge == "BOTTOM") and edge or nil
+  local sides = p.spec.spanEdges == "all"
+  p.span = SPAN_EDGES[edge] and (sides or edge == "TOP" or edge == "BOTTOM") and edge or nil
   self:ApplyPosition(p)
   self:UpdateMoverLabel(p)
 end
@@ -504,7 +692,7 @@ end
 function Layout:Embed(id, host)
   local p = self.panels[id]
   if not p or not host then return false end
-  if p.secure and InCombatLockdown() then
+  if InCombatLockdown() and self:IsSecure(p) then
     p.pendingHost = host
     self:DeferLocked(p)
     return true
@@ -526,7 +714,7 @@ end
 function Layout:Release(id)
   local p = self.panels[id]
   if not p then return end
-  if p.secure and InCombatLockdown() then
+  if InCombatLockdown() and self:IsSecure(p) then
     -- Embedded now: released after combat. Only waiting to be embedded: that wait is called off.
     if p.host then
       p.pendingHost = false
@@ -693,9 +881,12 @@ function Layout:FindDock(p)
   -- Panels docked by default (a unit frame's cast bar, the pet frame) count as docked too: a panel must never
   -- dock to one that already hangs from it.
   local layout, others = self:Effective(), {}
+  local cx, cy = (rect.l + rect.r) / 2, (rect.t + rect.b) / 2
   for id, o in pairs(self.panels) do
     if id ~= p.id and not o.hidden and not o.host and o.frame:IsShown() and not Layout.AnchoredTo(layout, id, p.id) then
-      others[id] = self:Rect(o.frame)
+      local r = self:Rect(o.frame)
+      -- A pane the panel is dropped inside takes it as an attachment, not by its edges.
+      if r and not (o.spec.holds and Layout.Inside(cx, cy, r)) then others[id] = r end
     end
   end
   return Layout.DockCandidate(rect, others, scale)
@@ -716,14 +907,221 @@ function Layout:Dock(p)
   return true
 end
 
+-- Attaching (pure part) -----------------------------------------------------------------------------------------------
+-- A panel that holds others (spec.holds: a pane) takes a panel dropped inside it: the panel's place is saved relative
+-- to the holder's top left corner, so it moves with the holder as a group. Rects as for docking.
+function Layout.Inside(x, y, r)
+  return x >= r.l and x <= r.r and y >= r.b and y <= r.t
+end
+
+-- c: rect of the dropped panel; holders: { { id, rect }, ... } front to back (the one drawn on top first); scale: the
+-- dropped panel's scale relative to UIParent. Returns the position record for the first holder its centre is inside,
+-- or nil. An attached place is TOPLEFT to TOPLEFT, which docking never saves, so it can be told apart.
+function Layout.AttachCandidate(c, holders, scale)
+  scale = scale or 1
+  local cx, cy = (c.l + c.r) / 2, (c.t + c.b) / 2
+  for _, h in ipairs(holders or {}) do
+    if Layout.Inside(cx, cy, h.rect) then
+      return { point = "TOPLEFT", rel = h.id, relPoint = "TOPLEFT",
+        x = Util.Round((c.l - h.rect.l) / scale, 1), y = Util.Round((c.t - h.rect.t) / scale, 1) }
+    end
+  end
+  return nil
+end
+
+-- Whether a position record is an attachment to a holder (TOPLEFT to TOPLEFT on a panel that holds others).
+function Layout.IsAttachment(pos, holds)
+  return type(pos) == "table" and type(pos.rel) == "string" and pos.rel ~= "UIParent" and holds(pos.rel) == true
+    and pos.point == "TOPLEFT" and (pos.relPoint or "TOPLEFT") == "TOPLEFT"
+end
+
+-- The ids whose place hangs directly from `id` (docked or attached), sorted. Pure.
+function Layout.ChildrenOf(layout, id)
+  local out = {}
+  for other, pos in pairs(layout) do
+    if other ~= id and type(pos) == "table" and pos.rel == id then out[#out + 1] = other end
+  end
+  table.sort(out)
+  return out
+end
+
+-- Attaching (in game) -------------------------------------------------------------------------------------------------
+local STRATA_RANK = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+
+-- The holders on screen, front to back, leaving out `p` itself and any that hang from it (that would be a loop).
+function Layout:Holders(p)
+  local layout, list = self:Effective(), {}
+  for id, o in pairs(self.panels) do
+    if o.spec.holds and (not p or (id ~= p.id and not Layout.AnchoredTo(layout, id, p.id)))
+      and not o.hidden and not o.host and o.frame:IsShown() then
+      local r = self:Rect(o.frame)
+      if r then
+        list[#list + 1] = { id = id, rect = r, rank = STRATA_RANK[o.frame:GetFrameStrata()] or 3, level = o.frame:GetFrameLevel() }
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.rank ~= b.rank then return a.rank > b.rank end
+    if a.level ~= b.level then return a.level > b.level end
+    return a.id < b.id
+  end)
+  return list
+end
+
+-- Where `p` would be attached if dropped now (nil: inside no holder, Shift held, or it spans an edge).
+function Layout:FindHolder(p)
+  if IsShiftKeyDown() or p.span then return nil end
+  local rect, scale = self:Rect(p.frame)
+  if not rect then return nil end
+  return Layout.AttachCandidate(rect, self:Holders(p), scale)
+end
+
+-- The topmost holder a screen rect's centre is inside (a pane drawn inside another), or nil.
+function Layout:HolderAt(rect)
+  local cand = rect and Layout.AttachCandidate(rect, self:Holders(nil), 1)
+  return cand and cand.rel or nil
+end
+
+local function savedOrDefault(p)
+  return Storage.profile.layout[p.id] or p.spec.default
+end
+
+-- The holder `id` is attached to, or nil.
+function Layout:HolderOf(id)
+  local p = self.panels[id]
+  local pos = p and savedOrDefault(p)
+  local function holds(rel) return self.panels[rel] ~= nil and self.panels[rel].spec.holds == true end
+  return Layout.IsAttachment(pos, holds) and pos.rel or nil
+end
+
+local function savePlace(p, pos)
+  local old = Storage.profile.layout[p.id] or {}
+  Storage.profile.layout[p.id] = {
+    point = pos.point, rel = pos.rel, relPoint = pos.relPoint, x = pos.x, y = pos.y,
+    w = p.spec.resizable and p.frame:GetWidth() or old.w, h = p.spec.resizable and p.frame:GetHeight() or old.h,
+    scale = old.scale,
+  }
+end
+
+-- Attaches a panel to a holder where it is now (it keeps its place on the screen). Returns true when attached.
+function Layout:Attach(id, toId)
+  local p, h = self.panels[id], self.panels[toId]
+  if not p or not h or not h.spec.holds or id == toId or p.span or p.host then return false end
+  if Layout.Loops(self:Effective(), id, toId) then return false end
+  local rect, scale = self:Rect(p.frame)
+  local hr = self:Rect(h.frame)
+  if not rect or not hr then return false end
+  savePlace(p, { point = "TOPLEFT", rel = toId, relPoint = "TOPLEFT",
+    x = Util.Round((rect.l - hr.l) / scale, 1), y = Util.Round((rect.t - hr.t) / scale, 1) })
+  self:ApplyPosition(p)
+  self:UpdateMoverLabel(p)
+  return true
+end
+
+-- Dropped in the mover: attached to the holder under its centre, if any. Returns true when attached.
+function Layout:AttachDrop(p)
+  local cand = self:FindHolder(p)
+  if not cand then return false end
+  savePlace(p, cand)
+  self:ApplyPosition(p)
+  self:UpdateMoverLabel(p)
+  return true
+end
+
+-- The panels that hang directly from `id` (docked to it or attached to it), from their saved or default places.
+function Layout:Children(id)
+  return Layout.ChildrenOf(self:Effective(), id)
+end
+
+-- Lets go of every panel hanging from `id`: each keeps its place on the screen, saved relative to the screen. Secure
+-- ones in combat move nowhere and keep their new anchor for after combat (ApplyPosition waits). Returns the ids.
+function Layout:Detach(id)
+  local ids = self:Children(id)
+  for _, child in ipairs(ids) do
+    local c = self.panels[child]
+    if c then
+      self:SavePosition(c, true)
+      self:UpdateMoverLabel(c)
+    end
+  end
+  return ids
+end
+
+-- Forgetting a panel a plugin removes at runtime (a deleted pane): its saved place and its element style go, and the
+-- panels hanging from it are let go where they are. Returns a record for Remember (Undo), or nil and a reason when it
+-- can't now (it holds a secure panel in combat).
+function Layout:Forget(id)
+  local p = self.panels[id]
+  if p and InCombatLockdown() and self:IsSecure(p) then return nil, "it holds unit frames, and they can't move in combat" end
+  local elements = Storage.profile.elements
+  local record = {
+    id = id, pos = Util.DeepCopy(Storage.profile.layout[id]),
+    element = elements and Util.DeepCopy(elements[id]), children = {},
+  }
+  for _, child in ipairs(self:Children(id)) do
+    record.children[child] = Storage.profile.layout[child] and Util.DeepCopy(Storage.profile.layout[child]) or false
+    local c = self.panels[child]
+    if c then
+      self:SavePosition(c, true)
+      self:UpdateMoverLabel(c)
+    end
+  end
+  Storage.profile.layout[id] = nil
+  if elements then elements[id] = nil end
+  self:SecureChanged()
+  -- The style popover's pages and sections for it go too.
+  if ns.StylePopover and ns.StylePopover.Drop then ns.StylePopover:Drop(id) end
+  return record
+end
+
+-- Puts back what Forget took (after the panel was made again): its place, its style, and the panels that hung from it.
+function Layout:Remember(record)
+  if type(record) ~= "table" or not record.id then return end
+  local id = record.id
+  Storage.profile.layout[id] = Util.DeepCopy(record.pos)
+  if Storage.profile.elements then Storage.profile.elements[id] = Util.DeepCopy(record.element) end
+  local p = self.panels[id]
+  if p then self:ApplyPosition(p) end
+  for child, pos in pairs(record.children or {}) do
+    Storage.profile.layout[child] = pos and Util.DeepCopy(pos) or nil
+    local c = self.panels[child]
+    if c then
+      self:ApplyPosition(c)
+      self:UpdateMoverLabel(c)
+    end
+  end
+  if p and ns.Elements then ns.Elements:Apply(id) end
+  if p then self:UpdateMoverLabel(p) end
+end
+
+-- A panel's frame level, with its mover kept above it (panes keep their stacking order this way).
+function Layout:SetLevel(id, level)
+  local p = self.panels[id]
+  if not p or type(level) ~= "number" then return end
+  p.frame:SetFrameLevel(level)
+  if p.mover then p.mover:SetFrameLevel(level + 20) end
+end
+
 function Layout:UpdateMoverLabel(p)
   if not p.mover then return end
   local pos = Storage.profile.layout[p.id]
   local rel = pos and pos.rel ~= "UIParent" and pos.rel
   local parent = rel and self.panels[rel]
-  local where = p.span and ("  ·  full width, " .. p.span:lower() .. " edge")
-    or (parent and ("  ·  docked to " .. (parent.spec.title or rel))) or ""
-  p.mover.idText:SetText(p.id .. where)
+  local holder = self:HolderOf(p.id)
+  local where
+  if p.span then
+    local side = p.span == "LEFT" or p.span == "RIGHT"
+    where = "  ·  " .. (side and "full height, " or "full width, ") .. p.span:lower() .. " edge"
+  elseif holder then
+    local h = self.panels[holder]
+    where = "  ·  attached to " .. ((h and h.spec.title) or holder)
+  else
+    where = parent and ("  ·  docked to " .. (parent.spec.title or rel)) or ""
+  end
+  p.mover.idText:SetText((where:gsub("^  ·  ", "")))
+  p.mover:SetFrameLevel(p.frame:GetFrameLevel() + 20)
+  -- A panel along an edge takes its thickness from its owner's settings: no grip there.
+  if p.mover.grip then p.mover.grip:SetShown(not p.span) end
 end
 
 function Layout:ShowDockHint(cand)
@@ -747,6 +1145,17 @@ function Layout:ShowDockHint(cand)
   hint:Show()
 end
 
+function Layout:ShowAttachHint(id)
+  local hint = self.attachHint
+  if not hint then return end
+  local o = id and self.panels[id]
+  if not o then hint:Hide() return end
+  hint:ClearAllPoints()
+  hint:SetPoint("TOPLEFT", o.frame, "TOPLEFT", -2, 2)
+  hint:SetPoint("BOTTOMRIGHT", o.frame, "BOTTOMRIGHT", 2, -2)
+  hint:Show()
+end
+
 -- Mover mode -----------------------------------------------------------------------------------------------------------
 function Layout:CreateMover(p)
   local f = p.frame
@@ -756,13 +1165,14 @@ function Layout:CreateMover(p)
   m:Hide()
   m:RegisterForDrag("LeftButton")
   m:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  W.Backdrop(m, "accentMuted", "accent", nil, "flat")
+  W.Backdrop(m, p.spec.moverOutline and "transparent" or "accentMuted", "accent", nil, "flat")
   local name = W.Text(m, "body", "text")
   name:SetPoint("CENTER", 0, 5)
   name:SetText(p.spec.title or p.id)
+  -- Where it is held (docked to, attached to, along an edge); the panel's id only in the tooltip, with Shift.
   local idText = W.Text(m, "small", "text2")
   idText:SetPoint("TOP", name, "BOTTOM", 0, -2)
-  idText:SetText(p.id)
+  idText:SetText("")
   m.idText = idText
   m:SetScript("OnEnter", function() Layout.hovered = p end)
   m:SetScript("OnDragStart", function()
@@ -779,18 +1189,25 @@ function Layout:CreateMover(p)
     Layout.guideV:Hide()
     Layout.guideH:Hide()
     Layout.dockHint:Hide()
+    Layout:ShowAttachHint(nil)
     if p.span then
-      -- Full width: snap to the nearer edge and tell the owner (it keeps the edge as a setting).
-      local _, cy = f:GetCenter()
+      -- Full width: snap to the nearer edge and tell the owner (it keeps the edge as a setting). A panel that may
+      -- span any edge goes to the nearest of the four.
+      local cx, cy = f:GetCenter()
       local scale = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
-      local edge = Layout.SpanEdge((cy or 0) * scale, UIParent:GetHeight())
+      local edge
+      if p.spec.spanEdges == "all" then
+        edge = Layout.NearestEdge((cx or 0) * scale, (cy or 0) * scale, UIParent:GetWidth(), UIParent:GetHeight())
+      else
+        edge = Layout.SpanEdge((cy or 0) * scale, UIParent:GetHeight())
+      end
       p.span = edge
       if p.spec.onSpanEdge then ns.Guard:Try(p.ctx, "onSpanEdge", p.spec.onSpanEdge, edge) end
       Layout:ApplyPosition(p)
       Layout:UpdateMoverLabel(p)
-    elseif not Layout:Dock(p) then
+    elseif not Layout:Dock(p) and not Layout:AttachDrop(p) then
       Layout:SnapToCenter(p)
-      Layout:SavePosition(p) -- also undocks: the position is saved relative to the screen again
+      Layout:SavePosition(p) -- also undocks and detaches: the position is saved relative to the screen again
       Layout:UpdateMoverLabel(p)
     end
   end)
@@ -811,14 +1228,17 @@ function Layout:CreateMover(p)
   end)
   -- Read when the tip shows: the style fields can arrive after the mover is made (a panel enabled again).
   m:HookScript("OnEnter", function()
-    local click = (p.spec.onMoverClick and "Click for its settings. ")
-      or (ns.Elements.HasStyle(p.spec) and "Click for its look and settings. ") or ""
-    GameTooltip:SetOwner(m, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(p.spec.title or p.id, 1, 1, 1)
-    GameTooltip:AddLine(click .. "Drag to move; drop next to another panel's edge to dock it there. Arrow keys nudge 1 px (Shift: 10). Shift+drop: no snapping or docking. Right-click resets.", 0.64, 0.66, 0.71, true)
-    GameTooltip:Show()
+    local tip = ns.Tooltip:New(m, { anchor = "right" })
+    tip:Title(p.spec.title or p.id)
+    tip:Line("Drop it next to another panel's edge to dock it there, or inside a pane to attach it; arrow keys nudge it 1 px (Shift: 10)", "label", true)
+    tip:Line("Shift+drop: no snapping, docking or attaching", "hint", true)
+    if IsShiftKeyDown() then tip:Line("Panel id: " .. p.id, "hint") end
+    if p.spec.onMoverClick then tip:Hint("LeftButton", nil, "Its settings")
+    elseif ns.Elements.HasStyle(p.spec) then tip:Hint("LeftButton", nil, "Its look and settings") end
+    tip:Hint("RightButton", nil, "Reset its position")
+    tip:Show()
   end)
-  m:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  m:HookScript("OnLeave", function() ns.Tooltip.Hide(m) end)
   if p.spec.resizable then
     local grip = CreateFrame("Button", nil, m)
     grip:SetSize(12, 12)
@@ -866,6 +1286,158 @@ function Layout:SnapToCenter(p)
   end
 end
 
+-- Drawing a rectangle (pure part) -------------------------------------------------------------------------------------
+-- The two corners of a drag (UIParent units, y up) as a rect { l, r, t, b }: edges snapped to a grid step (1: none)
+-- and kept on a screen sw x sh; nil when it is smaller than min (default 16) either way, so a click draws nothing.
+function Layout.DrawnRect(x1, y1, x2, y2, sw, sh, snap, min)
+  snap, min = snap or 1, min or 16
+  local function clamp(v, hi) return math.max(0, math.min(hi, v)) end
+  local function grid(v) return math.floor(v / snap + 0.5) * snap end
+  local l, r = clamp(grid(math.min(x1, x2)), sw), clamp(grid(math.max(x1, x2)), sw)
+  local b, t = clamp(grid(math.min(y1, y2)), sh), clamp(grid(math.max(y1, y2)), sh)
+  if r - l < min or t - b < min then return nil end
+  return { l = l, r = r, t = t, b = b }
+end
+
+-- Drawing a rectangle (in game) ---------------------------------------------------------------------------------------
+-- In the mover a plugin can ask the player to drag out a rectangle on the screen (ctx:DrawRect: the panes plugin's
+-- "Draw a pane"). The screen takes the mouse until the drag ends; a right click or Escape stops it.
+local function cursor()
+  local x, y = GetCursorPosition()
+  local s = UIParent:GetEffectiveScale()
+  return x / s, y / s
+end
+
+function Layout:BuildDraw()
+  local d = CreateFrame("Frame", nil, UIParent)
+  d:SetAllPoints(UIParent)
+  d:SetFrameStrata("FULLSCREEN")
+  d:EnableMouse(true)
+  d:Hide()
+  local box = CreateFrame("Frame", nil, d, "BackdropTemplate")
+  W.Backdrop(box, "accentMuted", "accent", nil, "flat")
+  box:Hide()
+  local tip = W.Text(d, "body", "text")
+  tip:SetPoint("TOP", UIParent, "TOP", 0, -140)
+  tip:SetText("Drag out a rectangle  ·  Shift: no grid  ·  right-click or Esc stops")
+  local function rectNow()
+    if not d.startX then return nil end
+    local x, y = cursor()
+    return Layout.DrawnRect(d.startX, d.startY, x, y, UIParent:GetWidth(), UIParent:GetHeight(),
+      IsShiftKeyDown() and 1 or Layout.SNAP)
+  end
+  d:SetScript("OnMouseDown", function(_, button)
+    if button ~= "LeftButton" then Layout:CancelDraw() return end
+    d.startX, d.startY = cursor()
+  end)
+  d:SetScript("OnUpdate", function()
+    local r = rectNow()
+    if not r then box:Hide() return end
+    box:ClearAllPoints()
+    box:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", r.l, r.b)
+    box:SetSize(r.r - r.l, r.t - r.b)
+    box:Show()
+  end)
+  d:SetScript("OnMouseUp", function(_, button)
+    if button ~= "LeftButton" or not d.startX then return end
+    local r = rectNow()
+    local job = Layout.drawing
+    Layout:CancelDraw()
+    if r and job then ns.Guard:Try(job.ctx, "draw", job.onDone, r) end
+  end)
+  self.drawFrame, self.drawBox = d, box
+  return d
+end
+
+-- Returns false when it can't start (the mover is off, or combat).
+function Layout:DrawRect(ctx, onDone)
+  if not self.moving or InCombatLockdown() or type(onDone) ~= "function" then return false end
+  self:CancelDraw()
+  local d = self.drawFrame or self:BuildDraw()
+  d.startX, d.startY = nil, nil
+  self.drawBox:Hide()
+  self.drawing = { ctx = ctx, onDone = onDone }
+  d:Show()
+  return true
+end
+
+function Layout:CancelDraw()
+  self.drawing = nil
+  if self.drawFrame then
+    self.drawFrame.startX, self.drawFrame.startY = nil, nil
+    self.drawFrame:Hide()
+  end
+end
+
+-- Mover tools -------------------------------------------------------------------------------------------------------
+-- Buttons a plugin adds to the mover's hint bar, in a row of their own under the hints: the panes plugin's "Draw a
+-- pane" and edge panes. group = { label = "Panes", tools = { { label, hint, run = fn }, ... } }; nil takes the
+-- plugin's away (teardown does too). One group per plugin, in the order they were added.
+local TOOL_ROW = 30
+-- The hint bar: its first row's height, the room left of the hints and right of the buttons, and its least width.
+local HINT_ROW, HINT_PAD, HINT_MIN_W = 36, 12, 360
+
+function Layout:SetMoverTools(ctx, group)
+  self.tools = self.tools or {}
+  self.toolOrder = self.toolOrder or {}
+  local key = ctx or "core"
+  if self.tools[key] == nil and group == nil then return end
+  if group and self.tools[key] == nil then self.toolOrder[#self.toolOrder + 1] = key end
+  if not group then
+    for i, k in ipairs(self.toolOrder) do
+      if k == key then table.remove(self.toolOrder, i) break end
+    end
+  end
+  self.tools[key] = group
+  self:LayoutTools()
+end
+
+function Layout:LayoutTools()
+  local bar = self.hintBar
+  if not bar then return end
+  bar.toolButtons = bar.toolButtons or {}
+  bar.toolLabels = bar.toolLabels or {}
+  for _, b in ipairs(bar.toolButtons) do b:Hide() end
+  for _, l in ipairs(bar.toolLabels) do l:Hide() end
+  local nb, nl, x = 0, 0, 12
+  for _, key in ipairs(self.toolOrder or {}) do
+    local group = self.tools[key]
+    if group then
+      nl = nl + 1
+      local label = bar.toolLabels[nl] or W.Text(bar.toolRow, "body", "text2")
+      bar.toolLabels[nl] = label
+      label:ClearAllPoints()
+      label:SetPoint("LEFT", bar.toolRow, "LEFT", x, 0)
+      label:SetText((group.label or "Tools") .. ":")
+      label:Show()
+      x = x + label:GetStringWidth() + 8
+      for _, t in ipairs(group.tools or {}) do
+        nb = nb + 1
+        local b = bar.toolButtons[nb]
+        if not b then
+          b = W.Button(bar.toolRow, "", "ghost", function(btn)
+            if btn.run then ns.Guard:Try(btn.owner ~= "core" and btn.owner or nil, "mover tool", btn.run) end
+          end)
+          bar.toolButtons[nb] = b
+        end
+        b.run, b.owner = t.run, key
+        b:SetLabel(t.label or "?")
+        W.Tip(b, t.label, t.hint)
+        b:ClearAllPoints()
+        b:SetPoint("LEFT", bar.toolRow, "LEFT", x, 0)
+        b:Show()
+        x = x + b:GetWidth() + 6
+      end
+      x = x + 14
+    end
+  end
+  bar.toolRow:SetShown(nb > 0)
+  -- As wide as its widest row (the hints with Done and Cancel, or the tools), as tall as its rows.
+  local first = bar.hint:GetStringWidth() + HINT_PAD + bar.done:GetWidth() + bar.cancel:GetWidth() + 6 + 8 + HINT_PAD
+  bar:SetWidth(math.ceil(math.max(first, nb > 0 and (x + HINT_PAD) or 0, HINT_MIN_W)))
+  bar:SetHeight(HINT_ROW + (nb > 0 and TOOL_ROW or 0))
+end
+
 function Layout:InitMover()
   local gv = UIParent:CreateTexture(nil, "OVERLAY")
   gv:SetWidth(1)
@@ -891,7 +1463,10 @@ function Layout:InitMover()
     local scale = p.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
     gv:SetShown(math.abs(cx * scale - UIParent:GetWidth() / 2) < Layout.GUIDE)
     gh:SetShown(math.abs(cy * scale - UIParent:GetHeight() / 2) < Layout.GUIDE)
-    Layout:ShowDockHint(Layout:FindDock(p))
+    local dock = Layout:FindDock(p)
+    Layout:ShowDockHint(dock)
+    local attach = not dock and Layout:FindHolder(p)
+    Layout:ShowAttachHint(attach and attach.rel or nil)
   end)
   self.guideDriver = driver
 
@@ -903,6 +1478,11 @@ function Layout:InitMover()
   dockHint:Hide()
   Theme:Style(dockHint, function(o) o:SetColorTexture(Theme:C("accent")) end)
   self.dockHint = dockHint
+  -- Attach hint: an accent outline round the pane the dragged panel would be attached to.
+  local attachHint = CreateFrame("Frame", nil, hintHolder, "BackdropTemplate")
+  attachHint:Hide()
+  W.Backdrop(attachHint, "transparent", "accent", nil, "flat")
+  self.attachHint = attachHint
 
   -- Grid
   local grid = CreateFrame("Frame", nil, UIParent)
@@ -926,19 +1506,32 @@ function Layout:InitMover()
     t:SetPoint("RIGHT", grid, "BOTTOMRIGHT", 0, y)
   end
 
-  -- Hint bar
-  local bar = W.Panel(UIParent, { title = false, width = 720, height = 36, strata = "FULLSCREEN_DIALOG" })
+  -- Hint bar: the hints and Done / Cancel on the first row, plugins' mover tools on a second one (SetMoverTools).
+  local bar = W.Panel(UIParent, { title = false, width = 720, height = HINT_ROW, strata = "FULLSCREEN_DIALOG" })
   bar:SetPoint("TOP", 0, -40)
   bar:Hide()
   bar.body:Hide()
-  local hint = W.Text(bar, "body", "text2")
-  hint:SetPoint("LEFT", 12, 0)
+  local row = CreateFrame("Frame", nil, bar)
+  row:SetPoint("TOPLEFT")
+  row:SetPoint("TOPRIGHT")
+  row:SetHeight(HINT_ROW)
+  local hint = W.Text(row, "body", "text2")
+  hint:SetPoint("LEFT", HINT_PAD, 0)
   hint:SetText("Mover: drag panels  ·  drop on an edge to dock  ·  arrows nudge (Shift 10)  ·  Shift+drop = free  ·  Esc cancels")
-  local done = W.Button(bar, "Done", "primary", function() Layout:SetMoverMode(false, false) end)
+  local done = W.Button(row, "Done", "primary", function() Layout:SetMoverMode(false, false) end)
   done:SetPoint("RIGHT", -8, 0)
-  local cancel = W.Button(bar, "Cancel", "ghost", function() Layout:SetMoverMode(false, true) end)
+  local cancel = W.Button(row, "Cancel", "ghost", function() Layout:SetMoverMode(false, true) end)
   cancel:SetPoint("RIGHT", done, "LEFT", -6, 0)
+  bar.hint, bar.done, bar.cancel = hint, done, cancel
+  local tools = CreateFrame("Frame", nil, bar)
+  tools:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, 4)
+  tools:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, 4)
+  tools:SetHeight(TOOL_ROW)
+  tools:Hide()
+  bar.toolRow = tools
   self.hintBar = bar
+  -- Sized again when a new font or font scale changes how wide its texts are.
+  Theme:Style(bar, function() Layout:LayoutTools() end)
 
   -- Keyboard: arrows nudge the hovered panel, Esc cancels; everything else passes through.
   local keys = CreateFrame("Frame", nil, UIParent)
@@ -947,9 +1540,10 @@ function Layout:InitMover()
   keys:SetScript("OnKeyDown", function(self, key)
     local handled = false
     if key == "ESCAPE" then
-      -- The style popover closes first; the next Escape cancels the mover.
+      -- A rectangle being drawn stops first, then the style popover closes; the next Escape cancels the mover.
       local pop = ns.StylePopover
-      if pop and pop:IsShown() then pop:Close() else Layout:SetMoverMode(false, true) end
+      if Layout.drawing then Layout:CancelDraw()
+      elseif pop and pop:IsShown() then pop:Close() else Layout:SetMoverMode(false, true) end
       handled = true
     else
       local d = IsShiftKeyDown() and 10 or 1
@@ -998,6 +1592,8 @@ function Layout:SetMoverMode(on, cancel)
     local sized = self.sizing
     if sized and sized.mover.grip then sized.mover.grip:GetScript("OnMouseUp")(sized.mover.grip) end
     self.sizing = nil
+    self:CancelDraw()
+    self:ShowAttachHint(nil)
     self.moving = false
     for _, p in pairs(self.panels) do p.mover:Hide() end
     self.grid:Hide()
@@ -1030,6 +1626,10 @@ function Layout:Init()
     "ZONE_CHANGED_NEW_AREA", "PLAYER_UPDATE_RESTING", "PLAYER_TARGET_CHANGED", "MODIFIER_STATE_CHANGED",
     "PLAYER_MOUNT_DISPLAY_CHANGED",
   }
+  -- The group's roles (the "role:" conditions), where the client has the event.
+  if C_EventUtils and C_EventUtils.IsEventValid and C_EventUtils.IsEventValid("PLAYER_ROLES_ASSIGNED") then
+    events[#events + 1] = "PLAYER_ROLES_ASSIGNED"
+  end
   for _, ev in ipairs(events) do
     Bus:RegisterEvent(nil, ev, function() Layout:EvaluateAll() end, { coalesce = 0.05 })
   end

@@ -190,73 +190,65 @@ KeystoneSpec("Unit frames: per-frame facts from the option declarations", functi
   local M = ns.UnitModel
   local options = {
     { type = "header", label = "Look" },
-    { key = "look", type = "select", own = true, tab = { look = "gallery" } },
-    { key = "portrait", type = "select", own = true, tab = { look = 1 }, frames = { "big" } },
+    { key = "look", type = "select", own = true, part = "frame" },
+    { key = "portrait", type = "select", own = true, part = "portrait", frames = { "big" } },
     { key = "trail", type = "toggle", restyle = true },
     { key = "rangeFade", type = "toggle", refresh = "range" },
-    { key = "castPos", type = "select", own = true, refresh = "frames", tab = { cast = 1 }, frames = { "cast" } },
-    { key = "quiet", type = "toggle", own = true, restyle = false, tab = { text = 1 } },
+    { key = "castPlace", type = "select", own = true, refresh = "frames", part = "cast", frames = { "cast" } },
+    { key = "quiet", type = "toggle", own = true, restyle = false, part = "name" },
     { type = "group", label = "Party", children = {
-      { key = "partySpacing", type = "range", tab = { layout = 2 }, frames = { "party" } },
-      { key = "sideColumn", type = "toggle", own = true, tab = { layout = 1 }, frames = { "big", "party" } },
+      { key = "partySpacing", type = "range", part = "frame", frames = { "party" } },
+      { key = "sideColumn", type = "toggle", own = true, part = "frame", frames = { "big", "party" } },
     } },
-    { key = "combatIcon", type = "toggle", own = true, tab = { icons = 1 }, frames = { "player" } },
-    { key = "comboPoints", type = "toggle", own = true, tab = { icons = 2 }, frames = { "combo" } },
-    -- Shown only in the frame settings panel: hidden from the page, still a frame's own setting.
-    { key = "auraHead", type = "header", label = "Buffs", hidden = true, tab = { auras = 1 }, frames = { "big" } },
+    { key = "combatIcon", type = "toggle", own = true, part = "state", frames = { "player" } },
+    { key = "comboPoints", type = "toggle", own = true, part = "combo", frames = { "combo" } },
+    -- Shown only in the frame editor: hidden from the page, still a frame's own setting.
+    { key = "auraHead", type = "header", label = "Aura text", hidden = true, part = "buffs", frames = { "big" } },
     { key = "auraBuffs", type = "select", hidden = true, own = true, restyle = false, refresh = "frames",
-      tab = { auras = 2 }, frames = { "big" } },
+      part = "buffs", frames = { "big" } },
     -- Style.lua's copies carry their base's fields, so they are marked and never counted twice.
-    { key = "player.portrait", type = "select", hidden = true, copy = true, own = true, tab = { look = 1 } },
+    { key = "player.portrait", type = "select", hidden = true, copy = true, own = true, part = "portrait" },
   }
   local facts = M.OptionFacts({ options, M.SIZE_OPTS })
-  T.eq(table.concat(facts.own, " "), "look portrait castPos quiet sideColumn combatIcon comboPoints auraBuffs",
-    "declaration order, copies left out, panel-only options in")
+  T.eq(table.concat(facts.own, " "), "look portrait castPlace quiet sideColumn combatIcon comboPoints auraBuffs",
+    "declaration order, copies left out, editor-only options in")
   T.eq(facts.restyle.auraBuffs, nil, "an aura row isn't the look")
   T.eq(facts.restyle.trail, true, "marked restyle")
   T.eq(facts.refresh.rangeFade, "range", "what else a change refreshes")
   T.eq(facts.restyle.rangeFade, nil)
-  T.eq(facts.refresh.castPos, "frames", "an own option can refresh more than its look")
-  T.eq(facts.restyle.castPos, true)
+  T.eq(facts.refresh.castPlace, "frames", "an own option can refresh more than its look")
+  T.eq(facts.restyle.castPlace, true)
   T.eq(facts.refresh.trail, nil)
   T.eq(facts.restyle.portrait, true, "an own option restyles without saying")
   T.eq(facts.restyle.quiet, nil, "restyle = false opts out")
   T.eq(facts.restyle.partySpacing, nil)
   T.eq(facts.restyle.castH, true, "every size restyles")
-
-  local function tabs(scope)
-    local out = {}
-    for _, t in ipairs(M.FrameTabs({ options, M.SIZE_OPTS }, M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope)) do
-      out[#out + 1] = t.key .. ":" .. table.concat(t.keys, ",")
-    end
-    return table.concat(out, " ")
-  end
-  T.eq(tabs("player"), "look:portrait layout:sideColumn size:width,hpH,ppH,nameSize,valueSize,iconSize,castH "
-    .. "icons:combatIcon cast:castPos,castH auras:auraHead,auraBuffs text:quiet",
-    "the gallery is no row; the cast bar's height on two tabs; a header is a row of the tab")
-  T.eq(tabs("target"), "look:portrait layout:sideColumn size:width,hpH,ppH,nameSize,valueSize,iconSize,castH "
-    .. "icons:comboPoints cast:castPos,castH auras:auraHead,auraBuffs text:quiet", "a flag of the frame (combo)")
-  T.eq(tabs("party"), "layout:sideColumn,partySpacing size:width,hpH,ppH,nameSize,valueSize,iconSize text:quiet",
-    "by place, not declaration order; empty tabs left out; no cast bar tab")
-  T.eq(tabs("pet"), "size:width,hpH,ppH,nameSize,valueSize,iconSize text:quiet", "small frames")
+  T.eq(M.FrameTabs, nil, "the frame settings panel's tabs are gone: the editor's parts list the settings")
   T.eq(M.ForFrame(nil, M.BY_ID.pet, "pet"), true, "no frames field: every frame")
+
+  -- The editor's parts, in declaration order (no hand-numbered places).
+  local function part(scope, key)
+    for _, p in ipairs(M.EditorParts({ options, M.SIZE_OPTS }, M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope)) do
+      if p.key == key then return table.concat(p.keys, ",") end
+    end
+    return ""
+  end
+  T.eq(part("player", "frame"), "look,sideColumn,width,iconSize", "declaration order, then the sizes")
+  T.eq(part("party", "frame"), "look,partySpacing,sideColumn,width,iconSize", "the party's own")
+  T.eq(part("target", "cast"), "castPlace,castH")
+  T.eq(part("pet", "cast"), "", "a frame without a cast bar")
+  T.eq(part("player", "buffs"), "auraHead,auraBuffs", "a header heads its part")
 
   local frames = {}
   for _, scope in ipairs(M.SCOPES) do frames[#frames + 1] = { M.BY_ID[scope] or M.PARTY_BY_ID.party1, scope } end
-  T.eq(#M.OptionProblems({ options, M.SIZE_OPTS }, frames), 0, "every own key in exactly one tab some frame has")
+  T.eq(#M.OptionProblems({ options, M.SIZE_OPTS }, frames), 0, "every own key some frame lists")
   local broken = {
-    { key = "a", own = true },
-    { key = "b", own = true, tab = { look = 1, text = 1 } },
-    { key = "c", own = true, tab = { icons = 1 }, frames = { "nobody" } },
-    { key = "d", tab = { look = 1 } },
-    { key = "e", tab = { nope = 1 } },
+    { key = "c", own = true, part = "frame", frames = { "nobody" } },
     { key = "f", refresh = "everything" },
   }
   local problems = table.concat(M.OptionProblems({ broken }, frames), "; ")
-  T.ok(problems:find("a: own, in 0 tabs", 1, true), "an own key in no tab")
-  T.ok(problems:find("b: own, in 2 tabs", 1, true), "an own key in two tabs")
   T.ok(problems:find("c: own, but no frame lists it", 1, true), "an own key no frame shows")
-  T.ok(problems:find("share look#1", 1, true), "two keys at one place")
-  T.ok(problems:find("e: no tab nope", 1, true), "an unknown tab")
-  T.ok(problems:find("f: no refresh everything", 1, true), "a refresh nothing does")
+  T.ok(problems:find("f: no refresh everything", 1, true), "a refresh no route does")
+  T.eq(M.PartProblems({ { { key = "a", own = true } } }), { "a: own, but in no editor part" }, "every own key in a part")
 end)
+

@@ -13,10 +13,10 @@ local Util = ns.Util
 local Reset = {}
 ns.Reset = Reset
 
--- The profile's parts a reset puts back to their defaults (Storage.PROFILE_DEFAULTS).
-Reset.KEYS = { "settings", "layout", "elements", "ui" }
--- Layout entries a reset keeps: the Keystone window's place is not a panel on the game screen.
-Reset.KEEP_LAYOUT = { ["keystone.manager"] = true }
+-- The profile's parts a reset puts back to their defaults (Storage.PROFILE_DEFAULTS), and the layout entries it
+-- keeps (the Keystone window's place is not a panel on the game screen): both from Core/Profile.lua.
+Reset.KEYS = ns.Profile.ResetKeys()
+Reset.KEEP_LAYOUT = ns.Profile.BY_KEY.layout.keep
 
 -- Pure ------------------------------------------------------------------------------------------------------------
 local function leaves(v, prefix, out)
@@ -109,16 +109,14 @@ function Reset:Counts()
   return Reset.Count(Storage.profile, Storage.PROFILE_DEFAULTS, Storage.char.settings)
 end
 
--- Everything that reads the replaced parts draws again: the theme, every widget and the element looks (they
--- follow KS_THEME_CHANGED), the panels (a secure panel moves when combat ends, and the player is told so), and each
--- plugin hears every setting that changed. settingsBefore/charBefore: the settings stores as they were, for
--- Settings:NotifyAll.
+-- Everything that reads the replaced parts draws again, through the one re-apply path import uses too
+-- (Profile:Reapply): the theme and every widget, the panels (a secure panel moves when combat ends, and the player
+-- is told so), the element looks, and each plugin hears every setting that changed. settingsBefore/charBefore: the
+-- settings stores as they were.
 function Reset:Refresh(settingsBefore, charBefore)
-  ns.Theme:Changed()
-  ns.Layout:ApplyAll(true)
-  ns.Settings:NotifyAll(settingsBefore or {}, charBefore or {})
-  local Manager = ns.Manager
-  if Manager and Manager.frame and Manager.frame:IsShown() then Manager:Refresh() end
+  local keys = {}
+  for _, key in ipairs(Reset.KEYS) do keys[key] = true end
+  ns.Profile:Reapply(keys, { settings = settingsBefore or {} }, charBefore or {})
 end
 
 -- Resets the profile in use. Returns the snapshot for Undo.

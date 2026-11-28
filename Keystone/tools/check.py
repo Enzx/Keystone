@@ -1,4 +1,4 @@
-"""Run every Keystone check: the offline specs, the Lua structure check, the TOC check and the globals check.
+"""Run every Keystone check: the offline specs, the Lua structure check, the TOC check, the globals check and the bar textures check.
 
 Prints one line per check, with the check's own output above it when it fails; exits non-zero if any failed.
 LuaJIT is taken from PATH, or from --luajit PATH.
@@ -21,6 +21,7 @@ def checks(luajit):
         ("check_lua", [py, os.path.join(TOOLS, "check_lua.py")]),
         ("validate_toc", [py, os.path.join(TOOLS, "validate_toc.py")]),
         ("check_globals", [py, os.path.join(TOOLS, "check_globals.py"), "--luajit", luajit]),
+        ("bar_textures", [py, os.path.join(TOOLS, "bars.py"), "--check"]),
     ]
 
 

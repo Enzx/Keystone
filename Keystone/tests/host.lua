@@ -1,9 +1,11 @@
--- Offline host for the specs that need Keystone's lifecycle (tests/specs/Contracts.lua, Adapters.lua, Leaks.lua):
--- a fresh namespace with the real Registry, Resolver, Storage, Telemetry, Guard, Bus, Jobs, Context, Lifecycle,
--- public API and Skins, loaded in an environment of stubbed game functions. The stubs go only as deep as these
+-- Offline host for the specs that need Keystone's lifecycle (tests/specs/Contracts.lua, Adapters.lua, Leaks.lua,
+-- Host.lua, Routes.lua): a fresh namespace with the real core (Registry, Resolver, Profile, Storage, Telemetry, Guard,
+-- Bus, Jobs, Context, Presets, CVars, Adapters, Lifecycle, public API), settings and skins, loaded in an environment
+-- of stubbed game functions. The stubs go only as deep as these
 -- files need: frames that keep their event registrations and scripts, timers that fire when the spec moves the
 -- clock, hooksecurefunc, and a list of installed addons for discovery. The theme, layout and settings window are
 -- stand-ins with no frames: what a plugin draws is not tested here, only what it registers and leaves behind.
+-- Game settings (CVars) are a table (game.cvars) behind GetCVar and SetCVar.
 --
 --   local Host = assert(loadfile(root .. "Keystone/tests/host.lua"))(root)
 --   local h = Host.New({ addons = { Host.Toc("Keystone_Adapters"), { name = "Questie", version = "12.12.0" } } })
@@ -15,13 +17,18 @@
 local root = ...
 local Host = {}
 
-local CORE = {
-  "Keystone/Core/Util.lua", "Keystone/Core/Format.lua", "Keystone/Core/Semver.lua", "Keystone/Core/Manifest.lua",
-  "Keystone/Core/Registry.lua", "Keystone/Core/Resolver.lua", "Keystone/Core/Storage.lua",
-  "Keystone/Core/Telemetry.lua", "Keystone/Core/Guard.lua", "Keystone/Core/Bus.lua", "Keystone/Core/Jobs.lua",
-  "Keystone/Core/Context.lua", "Keystone/Core/Presets.lua", "Keystone/Core/Lifecycle.lua", "Keystone/Core/API.lua",
-  "Keystone/Compat/Contracts.lua", "Keystone/Compat/KnownConflicts.lua", "Keystone/UI/Skins.lua",
-}
+-- The host files the offline host runs, in the TOC's order: Core and Compat, but Compat.lua (the addon list and
+-- client calls are stubbed below), Share.lua (import strings) and Boot.lua (the game's load events), and from UI the
+-- settings and the adapter skins. The theme, layout and settings window are stand-ins (below).
+local SKIP = { ["Core/Compat.lua"] = true, ["Core/Share.lua"] = true, ["Core/Boot.lua"] = true }
+local UI = { ["UI/Settings.lua"] = true, ["UI/Skins.lua"] = true }
+local CORE = {}
+for line in assert(io.open(root .. "Keystone/Keystone.toc", "r")):lines() do
+  local rel = line:gsub("\r$", ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("\\", "/")
+  if ((rel:match("^Core/") or rel:match("^Compat/")) and rel:match("%.lua$") and not SKIP[rel]) or UI[rel] then
+    CORE[#CORE + 1] = "Keystone/" .. rel
+  end
+end
 
 -- An addon entry from a Keystone folder's TOC: its ## fields and the Lua files it lists.
 function Host.Toc(folder)
@@ -44,7 +51,12 @@ end
 
 local function newFrame(game)
   local f = { shown = true, scripts = {}, events = {}, units = {} }
-  function f:RegisterEvent(event) self.events[event] = true return true end
+  -- An event named NOPE_... is one this client doesn't have: refused, as the game refuses an unknown event.
+  function f:RegisterEvent(event)
+    if tostring(event):find("^NOPE_") then error("Attempt to register unknown event \"" .. event .. "\"") end
+    self.events[event] = true
+    return true
+  end
   function f:UnregisterEvent(event) self.events[event] = nil end
   function f:RegisterUnitEvent(event, ...) self.events[event] = true self.units[event] = { ... } return true end
   function f:UnregisterAllEvents() self.events, self.units = {}, {} end
@@ -84,7 +96,8 @@ end
 
 function Host.New(opts)
   opts = opts or {}
-  local game = { clock = 0, ms = 0, frames = {}, timers = {}, hooksInstalled = 0, errors = {}, combat = false }
+  local game = { clock = 0, ms = 0, frames = {}, timers = {}, hooksInstalled = 0, errors = {}, combat = false,
+    cvars = opts.cvars or {}, cvarWrites = 0 }
   local env = setmetatable({}, { __index = _G })
   env._G = env
   env.CreateFrame = function() return newFrame(game) end
@@ -105,6 +118,13 @@ function Host.New(opts)
     game.hooksInstalled = game.hooksInstalled + 1
   end
   env.InCombatLockdown = function() return game.combat end
+  env.GetCVar = function(name) return game.cvars[name] end
+  env.SetCVar = function(name, value)
+    if game.cvars[name] == nil then return false end
+    game.cvars[name] = tostring(value)
+    game.cvarWrites = game.cvarWrites + 1
+    return true
+  end
   env.debugprofilestop = function() return game.ms end
   env.time = os.time
   env.date = os.date
@@ -194,21 +214,9 @@ function Host.New(opts)
   function Theme:C() return 0.1, 0.11, 0.12 end
   function Theme:UI() return { alpha = 0.94 } end
   function Theme:Tone() return "dark" end
+  function Theme:TokenValue() return nil end
   ns.Theme = Theme
   ns.Layout = { panels = {}, HideOwned = function() end }
-  -- Settings: stored value, else the option's default (no theme or inherited values).
-  ns.Settings = {
-    SanitizeStored = function() end,
-    Get = function(_, id, key)
-      local stored = ns.Storage:SettingsStore(id, "profile")[key]
-      if stored ~= nil then return stored end
-      local plugin = ns.Registry.plugins[id]
-      for _, o in ipairs(plugin and plugin.options or {}) do
-        if o.key == key then return o.default end
-      end
-    end,
-  }
-
   for _, f in ipairs(CORE) do h:Load(f) end
   ns.Storage.db = { profiles = {}, chars = {}, global = { data = {}, settings = {} } }
   ns.Storage.char = { profile = "Default", data = {}, settings = {} }

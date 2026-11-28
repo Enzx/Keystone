@@ -21,36 +21,46 @@ end
 
 local function ownerId(owner) return owner and owner.id or "core" end
 
--- Run fn(...) isolated. Returns ok, results...
--- Note: WoW's xpcall forwards extra arguments to fn.
-function Guard:Try(owner, label, fn, ...)
-  local sample = false
-  if self.profile then
-    self.sampleN = self.sampleN + 1
-    if self.sampleN >= self.sampleEvery then self.sampleN = 0 sample = true end
-  end
-  if sample then
-    local t0 = debugprofilestop()
-    local ok, a, b, c, d = xpcall(fn, handler, ...)
-    Telemetry:Perf(ownerId(owner), debugprofilestop() - t0, label)
-    if not ok then self:Fail(owner, label, a) return false end
-    return true, a, b, c, d
-  end
-  local ok, a, b, c, d = xpcall(fn, handler, ...)
-  if not ok then self:Fail(owner, label, a) return false end
-  return true, a, b, c, d
+-- After xpcall: true and every result, or (the error recorded through Fail) false and its message. A function per
+-- outcome, so no result is lost and no table is made for them.
+local function finish(self, owner, label, ok, ...)
+  if ok then return true, ... end
+  local err = ...
+  self:Fail(owner, label, err)
+  return false, err and err.msg or "?"
 end
 
--- Fire-and-forget variant for dispatch paths.
+local function timed(self, owner, label, t0, ok, ...)
+  Telemetry:Perf(ownerId(owner), debugprofilestop() - t0, label)
+  return finish(self, owner, label, ok, ...)
+end
+
+-- Run fn(...) isolated. Returns true and all of fn's results, or false and the error's message (the stack goes to
+-- telemetry with it). One convention for every protected call in the host.
+-- Note: WoW's xpcall (and LuaJIT's) forwards extra arguments to fn.
+function Guard:Try(owner, label, fn, ...)
+  if self.profile then
+    self.sampleN = self.sampleN + 1
+    if self.sampleN >= self.sampleEvery then
+      self.sampleN = 0
+      return timed(self, owner, label, debugprofilestop(), xpcall(fn, handler, ...))
+    end
+  end
+  return finish(self, owner, label, xpcall(fn, handler, ...))
+end
+
+local function results(ok, ...)
+  if ok then return ... end
+end
+
+-- Fire-and-forget variant for dispatch paths: fn's results, or nothing when it failed.
 function Guard:Call(owner, label, fn, ...)
-  local _, a, b, c, d = self:Try(owner, label, fn, ...)
-  return a, b, c, d
+  return results(self:Try(owner, label, fn, ...))
 end
 
 function Guard:Fail(owner, label, err)
   local id = ownerId(owner)
   local msg = (label and (label .. ": ") or "") .. (err and err.msg or "?")
-  self.lastError = err -- read by Lifecycle right after a failed Try, to say why a plugin failed
   Telemetry:Error(id, msg, err and err.stack, InCombatLockdown())
   -- Before Telemetry:Init nothing records it, so the game's error handler is the only place it shows. The host's
   -- own errors (no owner) go there too: a bug in Keystone itself must reach the developer, not only telemetry.

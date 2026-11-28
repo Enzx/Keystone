@@ -16,8 +16,4 @@ ns.KnownConflicts = {
     kind = "overlap", addons = { "XPerl", "Keystone_UnitFrames" },
     note = "X-Perl and Keystone Unit Frames both replace the player, target and focus frames; turn one of them off.",
   },
-  {
-    kind = "overlap", addons = { "Keystone_ChatTimestamps", "Prat-3.0" },
-    note = "Prat-3.0 has its own Timestamps module; turn one of them off to avoid double timestamps.",
-  },
 }

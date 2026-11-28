@@ -237,12 +237,81 @@ function Manager:TogglePlugin(n, on)
   })
 end
 
+-- An adapter's own rows: the switch for its Keystone theme (skin) and its features, drawn by the option page over
+-- the adapter's state (page id "keystone.adapter"), so they read and reset like every other setting. Made once per
+-- adapter and kept; again when its features change.
+local ADAPTER_PAGE = "keystone.adapter"
+local function adapterOptions(n, def, features, keys)
+  local target = def.target or n.title or n.id
+  local opts = {}
+  if def.skin then
+    opts[#opts + 1] = { key = "skin", type = "toggle", label = "Keystone theme", default = true,
+      hint = "Keystone's theme on " .. target .. "'s windows" }
+  end
+  if #keys > 0 then
+    local children = {}
+    for _, key in ipairs(keys) do
+      local f = features[key]
+      children[#children + 1] = { key = "f:" .. key, type = "toggle", label = f.label or key,
+        hint = type(f.hint) == "string" and f.hint or nil }
+    end
+    opts[#opts + 1] = { type = "group", label = "Features of " .. target, children = children }
+  end
+  return opts
+end
+
+local function adapterStore(n, def, features)
+  local id = n.id
+  local function feature(key) return features[key:sub(3)] end
+  return {
+    Get = function(key)
+      if key == "skin" then return Storage.profile.skins[id] ~= false end
+      local f = feature(key)
+      if not f or type(f.get) ~= "function" then return nil end
+      local ok, value = pcall(f.get)
+      return ok and value and true or false
+    end,
+    Set = function(key, value)
+      if key == "skin" then
+        if value == false then Storage.profile.skins[id] = false else Storage.profile.skins[id] = nil end
+        L():DisableNode(id, "skin toggled")
+        L():Rebuild()
+        return true
+      end
+      if not L():SetFeature(id, key:sub(3), value and true or false) then return false, "not applied" end
+      return true
+    end,
+    -- A feature is the addon's own setting: no Reset, the note says where it lives.
+    IsInherited = function(key)
+      if key == "skin" then return Storage.profile.skins[id] == nil end
+      return true
+    end,
+    InheritLabel = function(opt)
+      if opt.key == "skin" then return "default" end
+      return "a setting of " .. (def.target or n.title or id)
+    end,
+    IsDisabled = function(opt)
+      if opt.key ~= "skin" and stateOf(id) ~= "active" then return true, "turn the adapter on first" end
+      return false
+    end,
+    Note = function(opt)
+      if opt.key ~= "skin" then return nil end
+      local _, userOwned = ns.Skins:Summary(id)
+      if userOwned > 0 then
+        return userOwned .. " setting" .. (userOwned == 1 and "" or "s") .. " you changed there " .. (userOwned == 1 and "is" or "are") .. " left alone"
+      end
+      return nil
+    end,
+  }
+end
+
 function Manager:RefreshDetail(page)
   local d = page.detail.content
   for _, b in ipairs(page.actions) do b:Hide() end
   for _, r in ipairs(page.extraRows) do r:Hide() end
   page.optionsHolder:Hide()
   page.optionsPage = nil
+  for _, ap in pairs(page.adapterPages or {}) do ap:Hide() end
   page.sectionLabel:Hide()
   page.dProblem:Hide()
   page.details:Hide()
@@ -315,6 +384,22 @@ function Manager:RefreshDetail(page)
     return r
   end
 
+  -- The detail's height, measured from the top of the pane to the bottom of its last part (once the frames have
+  -- their places; on the next frame too, as the first layout may not have them yet).
+  local function fitTo(last, estimate)
+    local function measure()
+      local top, bottom = d:GetTop(), last and last:IsShown() and last:GetBottom()
+      if top and bottom and top > bottom then return math.ceil(top - bottom) + 16 end
+      return nil
+    end
+    page.detail:SetContentHeight(measure() or estimate)
+    ns.OptionsGen.NextFrame(function()
+      local h = measure()
+      if h and page.detailsLast == last then page.detail:SetContentHeight(h) end
+    end)
+  end
+  page.detailsLast = nil
+
   local lastAnchor
   if sel:sub(1, 4) == "cap:" then
     local cap = sel:sub(5)
@@ -363,7 +448,8 @@ function Manager:RefreshDetail(page)
     if pin then
       placeActions({ { label = "Clear pin", kind = "ghost", fn = function() L():Pin(cap, nil) end } }, page.dExplain)
     end
-    page.detail:SetContentHeight(400)
+    page.detailsLast = lastAnchor
+    fitTo(lastAnchor, 400)
     return
   end
 
@@ -412,48 +498,35 @@ function Manager:RefreshDetail(page)
   local problemH = problem and (page.dProblem:GetStringHeight() + 8) or 0
 
   if n.kind == "adapter" then
-    local def = Registry.adapters[n.id]
-    if def and def.skin then
-      local r = extraRow(lastAnchor, 14)
-      local _, userOwned = ns.Skins:Summary(n.id)
-      r.label:SetText("Apply Keystone theme to " .. (def.target or "this addon")
-        .. (userOwned > 0 and ("  (" .. userOwned .. " setting" .. (userOwned == 1 and "" or "s") .. " you changed are left alone)") or ""))
-      r.toggle:SetValue(Storage.profile.skins[n.id] ~= false)
-      r.toggle:SetOnChange(function(_, t)
-        if t:GetValue() then Storage.profile.skins[n.id] = nil else Storage.profile.skins[n.id] = false end
-        L():DisableNode(n.id, "skin toggled")
-        L():Rebuild()
-      end)
-      r.toggle:Show()
-      lastAnchor = r
-    end
+    local def = Registry.adapters[n.id] or {}
     local features = L():GetFeatures(n.id)
-    local keys = Util.SortedKeys(features)
-    if #keys > 0 then
-      page.sectionLabel:SetText("FEATURES OF " .. (def.target or n.id):upper())
-      page.sectionLabel:ClearAllPoints()
-      page.sectionLabel:SetPoint("TOPLEFT", lastAnchor, "BOTTOMLEFT", 0, -16)
-      page.sectionLabel:Show()
-      lastAnchor = page.sectionLabel
-      for _, key in ipairs(keys) do
-        local f = features[key]
-        local r = extraRow(lastAnchor, lastAnchor == page.sectionLabel and 6 or 2)
-        r.label:SetText(f.label or key)
-        local ok, value = pcall(f.get)
-        r.toggle:SetValue(ok and value)
-        r.toggle:SetOnChange(function(_, t)
-          if not L():SetFeature(n.id, key, t:GetValue()) then
-            t:SetValue(not t:GetValue())
-            Feedback:Error(t)
-          end
-        end)
-        r.toggle:SetEnabled(state == "active")
-        r.toggle:Show()
-        lastAnchor = r
-      end
+    local keys = {}
+    for _, key in ipairs(Util.SortedKeys(features)) do
+      if type(features[key]) == "table" then keys[#keys + 1] = key end
     end
-    local detailsH = placeDetails(n.id, lastAnchor)
-    page.detail:SetContentHeight(200 + problemH + extraIndex * 30 + detailsH)
+    if def.skin or #keys > 0 then
+      page.adapterPages = page.adapterPages or {}
+      local sig = n.id .. "|" .. table.concat(keys, ",")
+      local ap = page.adapterPages[n.id]
+      if not ap or ap.sig ~= sig then
+        if ap then ap:Release() end
+        ap = ns.OptionsGen:List(d, ADAPTER_PAGE, adapterOptions(n, def, features, keys), adapterStore(n, def, features))
+        ap.sig = sig
+        page.adapterPages[n.id] = ap
+        ap:HookScript("OnSizeChanged", function(o)
+          if page.detailsId == n.id and o:IsShown() then Manager:RefreshDetail(page) end
+        end)
+      end
+      ap:ClearAllPoints()
+      ap:SetPoint("TOPLEFT", lastAnchor, "BOTTOMLEFT", 0, -16)
+      ap:SetPoint("RIGHT", d, "RIGHT", -12, 0)
+      ap:Show()
+      ap:Refresh()
+      lastAnchor = ap
+    end
+    placeDetails(n.id, lastAnchor)
+    page.detailsLast = page.dExplain:IsShown() and page.dExplain or page.details
+    fitTo(page.detailsLast, 200 + problemH + (lastAnchor ~= page.actions[1] and lastAnchor:GetHeight() or 0) + 60)
     return
   end
 
@@ -473,7 +546,8 @@ function Manager:RefreshDetail(page)
     page.optionsPage = opts
     page.fitOptions = function()
       page.optionsHolder:SetHeight(opts:GetHeight())
-      page.detail:SetContentHeight(180 + problemH + opts:GetHeight() + detailsH)
+      page.detailsLast = page.dExplain:IsShown() and page.dExplain or page.details
+      fitTo(page.detailsLast, 180 + problemH + opts:GetHeight() + detailsH)
     end
     if not opts.managerFollows then
       opts.managerFollows = true
@@ -491,7 +565,8 @@ function Manager:RefreshDetail(page)
       lastAnchor = r
     end
     local detailsH = placeDetails(n.id, lastAnchor)
-    page.detail:SetContentHeight(200 + problemH + detailsH)
+    page.detailsLast = page.dExplain:IsShown() and page.dExplain or page.details
+    fitTo(page.detailsLast, 200 + problemH + detailsH)
   end
 end
 

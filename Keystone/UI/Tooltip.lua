@@ -80,8 +80,8 @@ end
 local Builder = {}
 Builder.__index = Builder
 
--- owner: the frame the tooltip belongs to. opts.suppressed: Show draws nothing (the element's Tooltip setting
--- is off and Shift isn't held). opts.anchor: force "above" / "below" / "left" / "right" / "cursor".
+-- owner: the frame the tooltip belongs to. opts.suppressed: Show draws nothing unless Shift is held (ctx:Tooltip
+-- sets it from the plugin's Tooltip and Tooltips in combat settings, ctx:TooltipSuppressed). opts.anchor: force "above" / "below" / "left" / "right" / "cursor".
 -- opts.unit: start with the game's own tooltip for that unit (unit frames); the builder's lines follow it.
 function Tooltip:New(owner, opts)
   opts = opts or {}

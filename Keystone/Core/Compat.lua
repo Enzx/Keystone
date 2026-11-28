@@ -78,15 +78,6 @@ function Compat.RegisterSettingsCanvas(frame, name)
   end
 end
 
-function Compat.OpenSettings(handle)
-  if not handle then return end
-  if Settings and Settings.OpenToCategory and handle.GetID then
-    Settings.OpenToCategory(handle:GetID())
-  elseif InterfaceOptionsFrame_OpenToCategory then
-    InterfaceOptionsFrame_OpenToCategory(handle)
-  end
-end
-
 -- Resize bounds: SetResizeBounds (modern) vs SetMinResize/SetMaxResize (legacy).
 function Compat.SetResizeBounds(frame, minW, minH, maxW, maxH)
   if frame.SetResizeBounds then

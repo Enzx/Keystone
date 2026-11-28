@@ -121,3 +121,11 @@ end
 
 -- An estimate: ~12.
 function Format.Approx(text) return "~" .. tostring(text) end
+
+-- A place on a zone map (x, y from 0 to 1, as the game gives them) in percent with a number of decimals (0 to 2,
+-- default 1): "45.2, 67.8". nil when either isn't a number (unknown, or hidden by the game).
+local COORDS = { [0] = "%.0f, %.0f", [1] = "%.1f, %.1f", [2] = "%.2f, %.2f" }
+function Format.Coords(x, y, decimals)
+  if type(x) ~= "number" or type(y) ~= "number" then return nil end
+  return (COORDS[decimals] or COORDS[1]):format(x * 100, y * 100)
+end

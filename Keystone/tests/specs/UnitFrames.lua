@@ -96,7 +96,7 @@ KeystoneSpec("Unit frames: aura rows", function(T, ns)
   T.eq((M.AuraSpot("panel")), "panel")
   T.eq((M.AuraSpot("nonsense")), "above", "an unknown place: the default")
   for _, it in ipairs(M.AURA_PLACES) do T.ok(M.AuraSpot(it.value), it.value .. " has a side") end
-  for _, it in ipairs(M.AURA_TEXT_SPOTS) do T.ok(M.AURA_TEXT_POINT[it.value], it.value .. " has a point on the icon") end
+  for _, it in ipairs(ns.Util.Spots("middle")) do T.ok(M.AURA_TEXT_POINT[it.value], it.value .. " has a point on the icon") end
   T.eq(M.AuraTextPoint("t", "br").point, "TOP")
   T.eq(M.AuraTextPoint("middle", "br").point, "CENTER")
   T.eq(M.AuraTextPoint("nonsense", "br").point, "BOTTOMRIGHT", "an unknown place: the fallback")
@@ -224,10 +224,6 @@ KeystoneSpec("Unit frames: aura rows", function(T, ns)
   T.eq(#list, 3, "three fit in 64 exactly")
   T.eq(w .. " " .. h, "64 20")
 
-  T.eq(M.AuraTextSize(13, 100, 1), 13, "the usual size")
-  T.eq(M.AuraTextSize(13, 150, 1.5), 29)
-  T.eq(M.AuraTextSize(12, 50, 0.25), 4, "never below 4")
-
   local f = M.AuraFilters("buffs", "all", false, false, 8)
   T.eq(f.mine.filter, "HELPFUL|PLAYER")
   T.eq(f.other.filter, "HELPFUL|!PLAYER")
@@ -267,24 +263,17 @@ KeystoneSpec("Unit frames: health and power text presets", function(T, ns)
   T.eq(M.ValueText("current", 12345, 20000), "12.3K")
   T.eq(M.ValueText("both", 12345, 20000), "12.3K / 20K")
   T.eq(M.ValueText("curpct", 12345, 20000), "12.3K  62%")
-  T.eq(M.ValueText("deficit", 20000, 20000), "", "a full bar has no deficit")
-  T.eq(M.ValueText("deficit", 15000, 20000), F.MINUS .. "5K")
-  T.eq(M.ValueText("none", 1, 2), "")
+  T.eq(M.ValueText("missing", 20000, 20000), "", "a full bar misses nothing")
+  T.eq(M.ValueText("missing", 15000, 20000), F.MINUS .. "5K")
+  T.eq(M.ValueText("off", 1, 2), "")
   T.eq(M.ValueText("percent", 0, 0), F.MISSING, "no maximum: a dash")
   T.eq(M.ValueText("current", 0, 0), "0", "a unit with no power shows 0")
   T.eq(M.HiddenPath("current"), "raw")
   T.eq(M.HiddenPath("curpct"), "percent")
-  T.eq(M.HiddenPath("deficit"), "missing", "a deficit: the game's own missing amount")
+  T.eq(M.HiddenPath("missing"), "missing", "missing: the game's own missing amount")
   T.eq(M.HiddenPath("max"), "raw")
-  T.eq(M.HiddenPath("none"), nil)
+  T.eq(M.HiddenPath("off"), nil)
   T.eq(M.ValueText("max", 12345, 20000), "20K")
-
-  -- The light under the mouse: the strength setting as the gradient's top alpha.
-  T.eq(M.HoverAlpha(25), 0.25)
-  T.eq(M.HoverAlpha(100), 1)
-  T.eq(M.HoverAlpha(nil), M.HOVER_STRENGTH / 100, "unset: the default")
-  T.eq(M.HoverAlpha(250), 1, "never above full")
-  T.ok(M.HOVER_STRENGTH < 50, "the default is a soft light: it is added to what is under it")
 
   -- A unit without power shows no text.
   T.eq(M.NoPower(0), true)
@@ -293,12 +282,12 @@ KeystoneSpec("Unit frames: health and power text presets", function(T, ns)
 
   -- The bar's text, given where the percent goes: in the column or off, the bar leaves it out.
   T.eq(M.BarPreset("curpct", "column", "percent"), "both", "the percent has its column: the bar shows current / max")
-  T.eq(M.BarPreset("percent", "column", "percent"), "none")
+  T.eq(M.BarPreset("percent", "column", "percent"), "off")
   T.eq(M.BarPreset("curpct", "off", nil), "current")
-  T.eq(M.BarPreset("percent", "off", nil), "none")
+  T.eq(M.BarPreset("percent", "off", nil), "off")
   T.eq(M.BarPreset("curpct", "inbar", nil), "curpct")
-  T.eq(M.BarPreset("curpct", "column", "deficit"), "curpct", "the column shows something else: the bar keeps its percent")
-  T.eq(M.BarPreset("deficit", "column", "percent"), "deficit")
+  T.eq(M.BarPreset("curpct", "column", "missing"), "curpct", "the column shows something else: the bar keeps its percent")
+  T.eq(M.BarPreset("missing", "column", "percent"), "missing")
   for _, it in ipairs(M.COLUMN_TEXTS) do T.ok(M.ValueText(it.value, 500, 1000) ~= nil, it.value .. " is a preset") end
 
   -- The column is wider for a number than for the percent, and the bars give up that width.
@@ -381,7 +370,7 @@ KeystoneSpec("Unit frames: what a setting's change reaches", function(T, ns)
   T.eq(base, "hpH")
   T.eq(scope, nil)
   T.eq(kind, "small", "a kind's size: that kind")
-  base, scope, kind = M.KeyScope("party.castPos")
+  base, scope, kind = M.KeyScope("party.castPlace")
   T.eq(scope, "party")
   base, scope, kind = M.KeyScope("look")
   T.eq(base, "look")
@@ -655,13 +644,13 @@ KeystoneSpec("Unit frames: party text and debuffs", function(T, ns)
   local M = ns.UnitModel
   T.eq(M.FramePreset("curpct", "big"), "curpct")
   T.eq(M.FramePreset("curpct", "small"), "percent")
-  T.eq(M.FramePreset("deficit", "small"), "percent", "small frames keep the percent")
-  T.eq(M.FramePreset("none", "small"), "none")
+  T.eq(M.FramePreset("missing", "small"), "percent", "small frames keep the percent")
+  T.eq(M.FramePreset("off", "small"), "off")
   T.eq(M.FramePreset("curpct", "party"), "percent", "too wide for a party member")
   T.eq(M.FramePreset("both", "party"), "percent")
-  T.eq(M.FramePreset("deficit", "party"), "deficit", "healers keep the missing health")
+  T.eq(M.FramePreset("missing", "party"), "missing", "healers keep the missing health")
   T.eq(M.FramePreset("current", "party"), "current")
-  T.eq(M.FramePreset("none", "party"), "none")
+  T.eq(M.FramePreset("off", "party"), "off")
   T.eq(M.FramePreset("custom", "party"), "custom", "party members follow a custom template")
   T.eq(M.FramePreset("custom", "small"), "percent")
 
@@ -726,4 +715,462 @@ KeystoneSpec("Unit frames: the test party", function(T, ns)
   T.eq(offline, 1)
   T.eq(healed, 1, "one with incoming heals and a shield")
   T.ok(typed.Magic and typed.Curse and typed.Poison and typed.Disease and typed.none, "every dispel type, and one without")
+end)
+
+KeystoneSpec("Unit frames: the notes' words", function(T, ns)
+  local M = ns.UnitModel
+  T.eq(M.OwnersText({}), nil, "nobody has their own: no note")
+  T.eq(M.OwnersText({ "Target" }), "Target has its own")
+  T.eq(M.OwnersText({ "Target", "Party" }), "Target and Party have their own")
+  T.eq(M.OwnersText({ "Player", "Target", "Party" }), "Player, Target and Party have their own")
+  for _, scope in ipairs(M.SCOPES) do T.ok(type(M.SCOPE_TITLE[scope]) == "string", scope .. " has a name") end
+end)
+
+-- The plugin's options and routes, read from its files as the game loads them, on the offline host (as
+-- tests/specs/Routes.lua loads every plugin): the settings rules over every option (DESIGN-LANGUAGE §9), the
+-- vocabulary it shares with the raid frames, the notes, the editor's parts by declaration, and a burst of setting
+-- changes done once on the next frame (A10).
+KeystoneSpec("Unit frames: the options follow the settings rules, and changes run once a frame", function(T)
+  local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone[/\\]tests[/\\]specs[/\\][^/\\]+%.lua$") or ""
+  local Host = assert(loadfile(root .. "Keystone/tests/host.lua"))(root)
+  local h = Host.New()
+  local sponge
+  local mt = {}
+  mt.__index = function() return sponge end
+  mt.__call = function() return sponge end
+  sponge = setmetatable({}, mt)
+  local env = setmetatable({}, { __index = function(_, k)
+    local v = h.env[k]
+    if v ~= nil then return v end
+    return sponge
+  end })
+  env._G = env
+  env.CreateFrame = function() return sponge end
+  env.LibStub = function() return h.K end
+  local ns = {}
+  for _, f in ipairs(Host.Toc("Keystone_UnitFrames").files) do
+    local chunk = assert(loadfile(root .. f))
+    setfenv(chunk, env)
+    chunk("Keystone_UnitFrames", ns)
+  end
+  local P, M = ns.Plugin, ns.Model
+  T.ok(P and type(P.routes) == "table" and type(P.commands) == "table", "the plugin, its routes and commands")
+  T.ok(type(P.commands.edit) == "function", "/ks frames edit opens the frame editor")
+
+  local byKey, order, sections, section, inVisibility = {}, {}, {}, nil, {}
+  local function walk(list)
+    for _, o in ipairs(list) do
+      if o.type == "header" and not o.key then
+        section = o.label
+        sections[#sections + 1] = o.label
+      elseif o.type == "group" then
+        walk(o.children)
+      elseif o.key then
+        byKey[o.key] = o
+        if not o.copy then order[#order + 1] = o.key end
+        o.section = section
+        if section == "Visibility" and not o.copy then inVisibility[#inVisibility + 1] = o.key end
+        local hint = o.hint
+        if type(hint) == "string" then
+          T.ok(not hint:find("%. "), o.key .. ": no sentence inside a hint (" .. hint .. ")")
+          T.ok(not hint:find("%.$"), o.key .. ": no period at a hint's end")
+          T.ok(#hint <= 120, o.key .. ": a short hint (" .. #hint .. ")")
+        end
+        -- (the text blocks' percent Size rows are the host's labels, drawn without their "(%)")
+        if not o.percent then T.ok(not tostring(o.label):find("%(%%%)"), o.key .. ": no (%) in a label") end
+        if type(o.values) == "table" then
+          for i, v in ipairs(o.values) do
+            if v.value == "off" then T.eq(i, #o.values, o.key .. ": Off is the last choice") end
+          end
+        end
+        T.eq(o.tab, nil, o.key .. ": no tab field (the frame settings panel is gone)")
+        if type(o.requires) == "table" and o.requires.reason then
+          T.ok(o.requires.reason:find("^turn on ") ~= nil or o.requires.reason:find("^set ") ~= nil, o.key .. ": " .. o.requires.reason)
+        end
+        if o.refresh ~= nil then T.ok(type(P.routes[o.refresh]) == "function", o.key .. ": route " .. tostring(o.refresh)) end
+        if o.own and not o.copy then T.ok(type(o.note) == "function", o.key .. ": a note says which frames have their own") end
+      end
+    end
+  end
+  walk(P.options)
+  T.eq(table.concat(sections, ","),
+    "Look,Content,Frames,Party,Cast bars,Auras,Aura text,Indicators,Highlights,Visibility,Advanced", "the sections")
+  T.eq(table.concat(inVisibility, ","),
+    "visibility,idleAlpha,rangeFade,rangeAlpha,showTooltip,tooltipCombat,hideBlizzard,reset", "the Visibility rows")
+  for _, gone in ipairs({ "customize", "posClass", "posFaction", "posState", "posRole", "posLeader", "posRaid", "posCombo",
+      "castPos", "raidIcon", "auraHeadBuffs", "auraHeadDebuffs" }) do
+    T.eq(byKey[gone], nil, gone .. " is gone (it resets)")
+  end
+  -- The vocabulary shared with the raid frames.
+  for key, label in pairs({ hoverLight = "Light under the mouse", hoverStrength = "Light strength", hoverColor = "Light color",
+      roleIcon = "Role icon", roleIconPlace = "Role icon place", leaderIcon = "Leader and assist",
+      leaderIconPlace = "Leader and assist place", raidMarker = "Raid marker", raidMarkerPlace = "Raid marker place",
+      incomingHeals = "Incoming heals", absorbs = "Shields", healthColor = "Health color",
+      healthCustom = "Custom health color", bgAlpha = "Background opacity", tooltipCombat = "Tooltips in combat",
+      rangeAlpha = "Out of range opacity" }) do
+    T.eq(byKey[key] and byKey[key].label, label, key)
+  end
+  T.eq(byKey.healthColor.values[1].text, "Class color", "the class color's word")
+  T.eq(byKey.bgAlpha.default, 0.85, "the preset's background opacity")
+  T.eq(byKey.rangeAlpha.default, 0.4)
+  T.eq(byKey.hoverStrength.max, 1, "the light's strength is a share")
+  T.eq(byKey.hoverLight.section, "Highlights")
+  local ix = {}
+  for i, k in ipairs(order) do ix[k] = i end
+  T.eq(ix.healthCustom, ix.healthColor + 1, "the custom color right under its select")
+  T.eq(ix.healthTemplate, ix.healthText + 1, "the template right under Health text")
+  T.eq(ix.valueFont, ix.healthTemplate + 1, "the value text's block after the text that turns it on")
+  T.eq(byKey.nameFont.section, "Look", "the always-shown names' text in Look")
+  -- Bar textures and the bar background: per frame, each in its part, unset by default (the look's).
+  for key, want in pairs({ healthTexture = { "Health bar texture", "health", "Look" },
+      powerTexture = { "Power bar texture", "power", "Look" }, castTexture = { "Cast bar texture", "cast", "Cast bars" } }) do
+    local o = byKey[key]
+    T.eq(o and { o.label, o.type, o.kind, o.default == nil, o.own, o.part, o.section },
+      { want[1], "texture", "statusbar", true, true, want[2], want[3] }, key)
+    local copy = byKey["target." .. key]
+    T.eq(copy and { copy.type, copy.kind, copy.copy }, { "texture", "statusbar", true }, key .. ": the target's own copy")
+  end
+  T.eq(type(byKey.castTexture.disabled), "function", "Cast bar texture is muted while no cast bar is on")
+  T.eq({ byKey.barTrack.label, byKey.barTrack.default, byKey.barTrack.part, byKey.barTrack.own, #byKey.barTrack.values },
+    { "Bar background", "dark", "health", true, 2 })
+  T.eq({ byKey.barTrack.values[1].text, byKey.barTrack.values[2].text }, { "Dark", "Bar texture, dimmed" })
+  T.eq({ byKey.barTrackAlpha.label, byKey.barTrackAlpha.default, byKey.barTrackAlpha.part, byKey.barTrackAlpha.own },
+    { "Bar background opacity", 0.25, "health", true })
+  T.eq(byKey.barTrackAlpha.requires,
+    { key = "barTrack", is = "dimmed", reason = "set Bar background to Bar texture, dimmed first" })
+  T.eq(byKey["party.barTrackAlpha"].requires.key, "party.barTrack", "a frame's copy follows the frame's own background")
+  local ixT = {}
+  for i, k in ipairs(order) do ixT[k] = i end
+  T.eq(ixT.healthTexture, ixT.lowHealthColor + 1, "the health bar's texture after its colors")
+  T.eq(ixT.powerTexture, ixT.lowPowerColor + 1, "the power bar's texture after its colors")
+  T.eq({ ixT.barTrack, ixT.barTrackAlpha }, { ixT.powerTexture + 1, ixT.powerTexture + 2 }, "the background after both")
+  local partKeys = {}
+  for _, part in ipairs(M.EditorParts({ P.options, M.SIZE_OPTS }, M.BY_ID.target, "target")) do
+    for _, k in ipairs(part.keys) do partKeys[k] = part.key end
+  end
+  T.eq({ partKeys.healthTexture, partKeys.barTrack, partKeys.barTrackAlpha, partKeys.powerTexture, partKeys.castTexture },
+    { "health", "health", "health", "power", "cast" }, "the editor's parts list them")
+  -- The editor's Buffs part, by declaration: the kind's own, then the texts under their header, then Advanced.
+  local keys
+  for _, part in ipairs(M.EditorParts({ P.options, M.SIZE_OPTS }, M.BY_ID.target, "target")) do
+    if part.key == "buffs" then keys = part.keys end
+  end
+  local at = {}
+  for i, k in ipairs(keys or {}) do at[k] = i end
+  T.ok(at.auraBuffs and at.auraHeadText and at.auraHeadMore and at.auraBuffs < at.auraHeadText
+    and at.auraHeadText < at.auraTimeShown and at.auraStackPlace < at.auraHeadMore and at.auraHeadMore < at.auraBigMine,
+    "the Buffs part reads in order: " .. table.concat(keys or {}, ","))
+
+  -- A burst of changes: marked, then done once on the next frame.
+  local timers, calls = {}, {}
+  P.ctx = { active = true, After = function(_, _, fn) timers[#timers + 1] = fn return {} end,
+    Secure = function(_, fn) fn() end, Get = function() return nil end, GetStored = function() return nil end }
+  P.buttons, P.casts, P.auras, P.partyAuras = {}, {}, {}, {}
+  for _, name in ipairs({ "ApplyFrames", "UpdateAll", "ApplyVisibility", "RefreshRange", "ClearColorCaches", "LayoutsChanged" }) do
+    P[name] = function() calls[name] = (calls[name] or 0) + 1 end
+  end
+  local restyled = {}
+  P.Restyle = function(_, scope, kind) restyled[#restyled + 1] = scope or (kind and "kind:" .. kind) or "all" end
+  for _ = 1, 20 do
+    P:OnSettingChanged(P.ctx, "target.healthColor")
+    P:OnSettingChanged(P.ctx, "all-big.width")
+    P.routes.visibility(P, P.ctx, "idleAlpha")
+  end
+  P.routes.frames(P, P.ctx, "showTarget")
+  T.eq(#timers, 1, "one pass on the next frame")
+  timers[1]()
+  T.eq(calls.ApplyFrames, 1, "the frames once")
+  T.eq(calls.ApplyVisibility, 1, "the visibility once")
+  table.sort(restyled)
+  T.eq(table.concat(restyled, ","), "kind:big,target", "each frame or kind restyled once")
+  P.routes.layouts(P, P.ctx, "layouts")
+  P.routes.frames(P, P.ctx, "showTarget")
+  timers[2]()
+  T.eq(calls.LayoutsChanged, 1, "the layouts do the rest themselves")
+  T.eq(calls.ApplyFrames, 1, "nothing twice")
+  P.ctx = nil
+end)
+
+KeystoneSpec("Unit frames: bar textures, pure", function(T, ns)
+  local M = ns.UnitModel
+  local function resolve(v) return v == "Keystone Soft" and "soft" or nil end
+  T.eq(M.BarTexture(nil, false, resolve, "theme"), "theme", "unset: the theme's")
+  T.eq(M.BarTexture(nil, true, resolve, "theme"), M.BLIZZARD_BAR_TEXTURE, "unset where the look draws Blizzard's bars")
+  T.eq(M.BarTexture("Keystone Soft", true, resolve, "theme"), "soft", "a pick wins in every look")
+  T.eq(M.BarTexture("Gone", false, resolve, "theme"), "theme", "a pick the client lacks: the look's")
+  T.eq(M.BarTexture("Gone", true, resolve, "theme"), M.BLIZZARD_BAR_TEXTURE)
+  T.eq(M.BarTexture("", false, resolve, "theme"), "theme", "an empty value is unset")
+  T.eq(M.BarTexture("Keystone Soft", false, nil, "theme"), "theme", "nothing to resolve with: the look's")
+  T.eq(M.TrackDim("dark", 0.3), nil, "Dark: the look's own track")
+  T.eq(M.TrackDim(nil, 0.3), nil)
+  T.eq(M.TrackDim("dimmed", 0.3), 0.3)
+  T.eq(M.TrackDim("dimmed", nil), 0.25, "no opacity: the default")
+  T.eq(M.TrackDim("dimmed", 4), 1, "kept to 0..1")
+  T.eq(M.BAR_TRACKS[1].value, "dark", "Dark first, the default")
+end)
+
+-- P:Paint, the bars' colors and the cast bar's fill on recording stand-ins (the plugin's files loaded as the game
+-- loads them): which texture each bar gets, the dimmed track's texture and tint, and the way back to Dark.
+KeystoneSpec("Unit frames: the paint picks each bar's texture", function(T)
+  local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone[/\\]tests[/\\]specs[/\\][^/\\]+%.lua$") or ""
+  local Host = assert(loadfile(root .. "Keystone/tests/host.lua"))(root)
+  local h = Host.New()
+  local sponge
+  local mt = {}
+  mt.__index = function() return sponge end
+  mt.__call = function() return sponge end
+  sponge = setmetatable({}, mt)
+  local env = setmetatable({}, { __index = function(_, k)
+    local v = h.env[k]
+    if v ~= nil then return v end
+    return sponge
+  end })
+  env._G = env
+  env.CreateFrame = function() return sponge end
+  env.LibStub = function() return h.K end
+  local ns = {}
+  for _, f in ipairs(Host.Toc("Keystone_UnitFrames").files) do
+    local chunk = assert(loadfile(root .. f))
+    setfenv(chunk, env)
+    chunk("Keystone_UnitFrames", ns)
+  end
+  local P, M = ns.Plugin, ns.Model
+  local byKey = {}
+  local function walk(list)
+    for _, o in ipairs(list) do
+      if o.type == "group" then walk(o.children) elseif o.key then byKey[o.key] = o end
+    end
+  end
+  walk(P.options)
+
+  -- A stand-in that keeps the arguments of each method's last call (last.SetStatusBarTexture = { ... }).
+  local function rec()
+    local o = { last = {} }
+    return setmetatable(o, { __index = function(_, k)
+      if type(k) ~= "string" or not k:match("^%u") then return nil end -- a field, not a method
+      return function(self, ...) self.last[k] = { ... } end
+    end })
+  end
+  local function bar()
+    local b = rec()
+    b.track = rec()
+    return b
+  end
+  local b = { def = M.BY_ID.player, trail = bar(), health = bar(), power = bar(), absorb = rec(),
+    heals = { mine = rec(), others = rec() } }
+  for _, k in ipairs({ "name", "level", "hp", "pct", "pp", "ppct", "tag" }) do b[k] = rec() end
+  local values, pieces = {}, nil
+  local restyled = 0
+  local Theme = { Texture = function() return "themeTex" end, C = function() return 0.1, 0.2, 0.3 end,
+    ApplyText = function() end, HudHex = function() return "FFFFFF" end,
+    Restyle = function() restyled = restyled + 1 end }
+  local media = { TexturePath = function(_, v, kind)
+    T.eq(kind, "statusbar", "a bar texture's kind")
+    return v == "Keystone Soft" and "soft" or nil
+  end }
+  P.ctx = { active = true, Theme = function() return Theme end, Media = function() return media end,
+    Secure = function() end, UI = function() return sponge end }
+  P.Opt = function(_, _, key)
+    local v = values[key]
+    if v == nil and byKey[key] then v = byKey[key].default end
+    if v == nil then v = M.STYLE.big[key] end -- a size: the big frames' default
+    return v
+  end
+  P.Get = function(_, key) return P:Opt(nil, key) end
+  P.Pieces = function() return pieces end
+  P.FrameText = function() return {}, false end
+  P.PaintTiles = function() end
+  local healthBars = { b.trail, b.health, b.heals.mine, b.heals.others, b.absorb }
+  local function textures()
+    local out = {}
+    for i, sb in ipairs(healthBars) do out[i] = sb.last.SetStatusBarTexture[1] end
+    return table.concat(out, ","), b.power.last.SetStatusBarTexture[1]
+  end
+
+  pieces = M.LookPieces("tiles", { big = true, portrait = true })
+  P:Paint(b)
+  local hTex, pTex = textures()
+  T.eq({ hTex, pTex }, { "themeTex,themeTex,themeTex,themeTex,themeTex", "themeTex" }, "unset: the theme's everywhere")
+  local tr = M.TRACKS.tiles
+  T.eq(b.trail.track.last.SetColorTexture, { tr[1], tr[2], tr[3], tr[4] }, "Dark: the look's track")
+  T.eq(b.power.track.last.SetColorTexture, { tr[1], tr[2], tr[3], tr[4] })
+  T.eq(b.trail.track.dim, nil)
+
+  values.healthTexture, values.powerTexture = "Keystone Soft", "Gone"
+  P:Paint(b)
+  hTex, pTex = textures()
+  T.eq({ hTex, pTex }, { "soft,soft,soft,soft,soft", "themeTex" },
+    "Health bar texture on the trail, heals and shields too; a power pick the client lacks: the theme's")
+
+  pieces = M.LookPieces("blizzard", { big = true, portrait = true, unitArt = true, barArt = true })
+  values.healthTexture, values.powerTexture = nil, nil
+  P:Paint(b)
+  hTex, pTex = textures()
+  T.eq(pTex, M.BLIZZARD_BAR_TEXTURE, "Blizzard, unset: the game's bar texture")
+  T.eq(b.health.last.SetStatusBarTexture[1], M.BLIZZARD_BAR_TEXTURE)
+  values.powerTexture = "Keystone Soft"
+  P:Paint(b)
+  hTex, pTex = textures()
+  T.eq({ b.health.last.SetStatusBarTexture[1], pTex }, { M.BLIZZARD_BAR_TEXTURE, "soft" }, "Blizzard with a pick: the pick")
+
+  -- Bar background: Bar texture, dimmed: each track draws its bar's texture, tinted with the bar's color.
+  values.barTrack, values.barTrackAlpha, values.healthTexture = "dimmed", 0.3, "Keystone Soft"
+  P:Paint(b)
+  T.eq(b.trail.track.last.SetTexture, { "soft" }, "the health track: the health bar's texture")
+  T.eq(b.power.track.last.SetTexture, { "soft" }, "the power track: the power bar's texture")
+  T.eq(b.trail.track.dim, 0.3)
+  b.hBase, b.hPoints, b.hTapped = { 1, 0, 0 }, nil, nil
+  P:PaintHealth(b, 50, 100)
+  T.eq(b.trail.track.last.SetVertexColor, { 1, 0, 0, 0.3 }, "tinted with the health color")
+  T.eq(b.health.last.SetStatusBarColor, { 1, 0, 0 })
+  values.powerColor, values.powerCustom = "custom", "0000FF"
+  P:PaintPower(b, "player", 0, 50, 100)
+  T.eq(b.power.track.last.SetVertexColor, { 0, 0, 1, 0.3 }, "tinted with the power color")
+
+  -- Back to Dark: a solid track again, its tint taken off, and the colors no longer reach it.
+  values.barTrack = "dark"
+  P:Paint(b)
+  T.eq(b.trail.track.last.SetVertexColor, { 1, 1, 1, 1 }, "Dark: no tint left on the solid track")
+  T.eq(b.trail.track.dim, nil)
+  b.hBase = { 0, 1, 0 }
+  P:PaintHealth(b, 50, 100)
+  T.eq(b.trail.track.last.SetVertexColor, { 1, 1, 1, 1 }, "Dark: the health color stays off the track")
+
+  -- The cast bar's fill (P:CastLook): a pick through the bar kit; unset or missing, the look's set after the kit's
+  -- restyle (its own fill in Blizzard's art is flat white).
+  local cb = { def = M.BY_ID.player, holder = rec(), bar = rec() }
+  values.look, values.castTexture = "tiles", nil
+  P:CastLook(cb)
+  T.eq(cb.holder.last.SetLook[2], nil, "unset: no pick for the kit")
+  T.eq(cb.bar.last.SetStatusBarTexture, { "themeTex" }, "unset: the theme's bar texture")
+  values.look = "blizzard"
+  P:CastLook(cb)
+  T.eq(cb.bar.last.SetStatusBarTexture, { M.BLIZZARD_BAR_TEXTURE }, "unset in Blizzard: the game's, not the kit's white")
+  values.castTexture = "Keystone Soft"
+  cb.bar.last.SetStatusBarTexture = nil
+  P:CastLook(cb)
+  T.eq(cb.holder.last.SetLook[2], "Keystone Soft", "a pick: the bar kit draws it, and keeps it on its restyles")
+  T.eq(cb.bar.last.SetStatusBarTexture, nil, "and nothing over it")
+  values.castTexture = "Gone"
+  P:CastLook(cb)
+  T.eq(cb.holder.last.SetLook[2], nil, "a pick the client lacks: none")
+  T.eq(cb.bar.last.SetStatusBarTexture, { M.BLIZZARD_BAR_TEXTURE })
+  T.ok(restyled > 0, "the kit restyled before the fill is set")
+  P.ctx = nil
+end)
+
+KeystoneSpec("Unit frames: Portrait 3D shows the unit's model, the picture where a model can't go", function(T)
+  local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone[/\\]tests[/\\]specs[/\\][^/\\]+%.lua$") or ""
+  local Host = assert(loadfile(root .. "Keystone/tests/host.lua"))(root)
+  local h = Host.New()
+  local sponge
+  local mt = {}
+  mt.__index = function() return sponge end
+  mt.__call = function() return sponge end
+  sponge = setmetatable({}, mt)
+  local world = { visible = true, guid = "Player-1", made = 0 }
+  -- A stand-in that counts each method's calls and keeps the last arguments; a few methods answer.
+  local function rec(fields)
+    local o = { last = {}, calls = {}, shown = true, parent = nil }
+    for k, v in pairs(fields or {}) do o[k] = v end
+    return setmetatable(o, { __index = function(_, k)
+      if type(k) ~= "string" or not k:match("^%u") then return nil end
+      return function(self, ...)
+        self.last[k] = { ... }
+        self.calls[k] = (self.calls[k] or 0) + 1
+        if k == "Show" then self.shown = true elseif k == "Hide" then self.shown = false
+        elseif k == "SetParent" then self.parent = ... end
+      end
+    end })
+  end
+  local env = setmetatable({}, { __index = function(_, k)
+    local v = h.env[k]
+    if v ~= nil then return v end
+    return sponge
+  end })
+  env._G = env
+  env.CreateFrame = function(kind, _, parent)
+    if kind ~= "PlayerModel" then return sponge end
+    world.made = world.made + 1
+    local m = rec({ parent = parent })
+    m.IsShown = function(self) return self.shown end
+    m.GetParent = function(self) return self.parent end
+    m.shown = false
+    return m
+  end
+  env.LibStub = function() return h.K end
+  env.UnitIsVisible = function() return world.visible end
+  env.UnitIsConnected = function() return true end
+  env.UnitGUID = function() return world.guid end
+  env.UnitClass = function() return "Priest", "PRIEST" end
+  env.UnitIsPlayer = function() return true end
+  local pictured = 0
+  env.SetPortraitTexture = function() pictured = pictured + 1 end
+  -- A hidden value: this host's own (the plugin reads K's tests when it loads).
+  local hidden = {}
+  h.K.IsSecret = function(v) return v == hidden end
+  h.K.Readable = function(...)
+    for i = 1, select("#", ...) do if select(i, ...) == hidden then return false end end
+    return true
+  end
+  local ns = {}
+  for _, f in ipairs(Host.Toc("Keystone_UnitFrames").files) do
+    local chunk = assert(loadfile(root .. f))
+    setfenv(chunk, env)
+    chunk("Keystone_UnitFrames", ns)
+  end
+  local P = ns.Plugin
+  local portraitOpt
+  for _, o in ipairs(P.options) do if o.key == "portrait" then portraitOpt = o end end
+  local offered = {}
+  for _, v in ipairs(portraitOpt.values) do offered[#offered + 1] = v.value end
+  T.eq(offered, { "2d", "3d", "class", "off" }, "3D is a Portrait choice")
+  T.eq(portraitOpt.default, "2d", "the picture stays the default")
+
+  local mode = "3d"
+  P.Opt = function(_, _, key) if key == "portrait" then return mode end end
+  local frame = { GetFrameLevel = function() return 5 end }
+  local tex = rec({ parent = frame })
+  tex.IsShown = function(self) return self.shown end
+  tex.GetParent = function(self) return self.parent end
+  local b = rec({ def = { id = "target" }, portrait = tex })
+
+  P:DrawPortrait(b, "target")
+  local m = b.model
+  T.ok(m and m.shown, "a model, shown")
+  T.eq(m.last.SetUnit, { "target" }, "of the unit")
+  T.eq(m.last.SetAllPoints, { tex }, "over the portrait's square")
+  T.ok(m.parent == frame, "with the portrait's parent")
+  T.eq(m.last.SetFrameLevel, { 6 }, "one level up")
+  T.eq(tex.last.SetAlpha, { 0 }, "the picture under it is clear")
+  T.eq(pictured, 0, "no picture drawn")
+
+  P:DrawPortrait(b, "target")
+  T.eq(m.calls.SetUnit, 1, "a refresh of the same unit leaves the model (and its animation) alone")
+  P:DrawPortrait(b, "target", true)
+  T.eq(m.calls.SetUnit, 2, "the game's model change loads it again")
+  world.guid = "Creature-2"
+  P:DrawPortrait(b, "target")
+  T.eq(m.calls.SetUnit, 3, "another unit loads it again")
+
+  -- A hidden answer (in combat) still tries the model; a readable no draws the picture.
+  world.visible = hidden
+  P:DrawPortrait(b, "target")
+  T.ok(m.shown, "shown when whether it's in view is hidden")
+  world.visible = false
+  P:DrawPortrait(b, "target")
+  T.ok(not m.shown, "out of view: no model")
+  T.eq(tex.last.SetAlpha, { 1 }, "the picture shows")
+  T.eq(pictured, 1, "the picture is drawn")
+
+  -- The Blizzard look's round portrait keeps the picture.
+  world.visible = true
+  b.ringOn = true
+  P:DrawPortrait(b, "target")
+  T.ok(not m.shown, "no model in the round portrait")
+  b.ringOn = nil
+  mode = "2d"
+  P:DrawPortrait(b, "target")
+  T.ok(not m.shown, "Portrait (2D): no model")
+  T.eq(world.made, 1, "one model per frame, made once")
 end)

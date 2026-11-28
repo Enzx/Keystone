@@ -4,6 +4,7 @@ Checks every Keystone*/ *.toc under the AddOns folder:
   * files listed exist (case-sensitive match on disk, like the game on some systems)
   * X-Keystone-Id format, X-Keystone-Version parses, Api/Requires ranges look valid
   * Provides/Requires capability syntax, known roles, unique ids
+  * X-Keystone-Slash (the /ks word that opens a plugin's page): one word, used by one TOC only
   * Interface number present
 and cross-checks each TOC against its addon's Lua (text search, no parsing):
   * the X-Keystone-Id appears in a NewPlugin("<id>") or NewAdapter("<id>" call in a listed file
@@ -26,6 +27,7 @@ ID_RE = re.compile(r"^[A-Za-z][\w.\-]*$")
 VER_RE = re.compile(r"^[vV]?\d+(\.\d+){0,2}")
 TOKEN_RE = re.compile(r"^(\^|~|>=|<=|>|<|=)?[vV]?\d+(\.(\d+|[xX*])){0,2}$")
 CAP_RE = re.compile(r"^([\w.\-]+)(?:@(.+))?$")
+SLASH_RE = re.compile(r"^[A-Za-z][A-Za-z0-9\-]*$")
 UNLOADED_DIRS = {"Libs", "tests", "tools", "docs"}
 XML_FILE_RE = re.compile(r"<(?:Script|Include)\s+file\s*=\s*\"([^\"]+)\"", re.I)
 ADAPTER_PROVIDES_RE = re.compile(r"provides\s*=\s*\{([^}]*)\}")
@@ -127,7 +129,7 @@ def check_private(addon, addon_dir):
 def main(argv):
     root = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "..")
     root = os.path.abspath(root)
-    errors, ids = [], {}
+    errors, ids, slashes = [], {}, {}
     tocs = 0
     for addon in sorted(os.listdir(root)):
         if not addon.startswith("Keystone"):
@@ -165,6 +167,17 @@ def main(argv):
                 errors.append(f"{where}: plugins should be LoadOnDemand: 1 (the core loads them)")
             if role == "plugin" and "Keystone" not in meta.get("Dependencies", ""):
                 errors.append(f"{where}: plugins must list Keystone in ## Dependencies")
+        slash = meta.get("X-Keystone-Slash")
+        if slash is not None:
+            word = slash.strip().lower()
+            if not SLASH_RE.match(word):
+                errors.append(f"{where}: bad X-Keystone-Slash '{slash}' (one word of letters, digits and -)")
+            elif word in slashes:
+                errors.append(f"{where}: X-Keystone-Slash {word} also used by {slashes[word]}")
+            else:
+                slashes[word] = addon
+            if role != "plugin":
+                errors.append(f"{where}: X-Keystone-Slash is for plugins")
         ver = meta.get("X-Keystone-Version") or meta.get("Version")
         if ver and not VER_RE.match(ver):
             errors.append(f"{where}: unparseable version {ver}")

@@ -11,7 +11,7 @@ local Registry = {
 }
 ns.Registry = Registry
 
-local type, ipairs, pairs, tostring, setmetatable = type, ipairs, pairs, tostring, setmetatable
+local type, ipairs, pairs, tostring, setmetatable, next = type, ipairs, pairs, tostring, setmetatable, next
 
 local CONTRACT_FIELDS = { exclusive = "boolean", methods = "table", description = "string" }
 
@@ -88,7 +88,7 @@ function Registry:NewPlugin(id)
   assert(type(id) == "string" and id ~= "", "plugin id required")
   local p = self.plugins[id]
   if p then return p end
-  p = { id = id, _isKeystonePlugin = true }
+  p = { id = id }
   self.plugins[id] = p
   return p
 end
@@ -112,29 +112,40 @@ function Registry:NewAdapter(id, def)
   return def
 end
 
+-- The primary (the provider ctx:Use reaches) is chosen only by the plan: Lifecycle names it with SetPrimary after
+-- each resolve, and ctx:Provide when the plan already names this provider. A provider that leaves takes the primary
+-- with it until the next plan names another. Every change sends KS_PROVIDER_CHANGED(cap, id or nil).
+local function primaryChanged(self, cap, id)
+  self.gen = self.gen + 1
+  if ns.Bus then ns.Bus:Send("KS_PROVIDER_CHANGED", cap, id) end
+end
+
 function Registry:AddProvider(cap, id, impl)
   local p = self.providers[cap]
   if not p then p = { byId = {} } self.providers[cap] = p end
   p.byId[id] = impl
-  if not p.primary then p.primary = id end
   self.gen = self.gen + 1
 end
 
+-- Makes id the provider of cap, as the plan chose it; an id that hasn't provided cap leaves it with none.
 function Registry:SetPrimary(cap, id)
   local p = self.providers[cap]
-  if p and p.primary ~= id and p.byId[id] then
-    p.primary = id
-    self.gen = self.gen + 1
-  end
+  if not p then return end
+  local want = id ~= nil and p.byId[id] ~= nil and id or nil
+  if p.primary == want then return end
+  p.primary = want
+  primaryChanged(self, cap, want)
 end
 
 function Registry:RemoveProvider(cap, id)
   local p = self.providers[cap]
   if not p or not p.byId[id] then return end
   p.byId[id] = nil
-  if p.primary == id then p.primary = next(p.byId) end
-  if not p.primary then self.providers[cap] = nil end
+  local was = p.primary
+  if was == id then p.primary = nil end
+  if next(p.byId) == nil then self.providers[cap] = nil end
   self.gen = self.gen + 1
+  if was == id then primaryChanged(self, cap, nil) end
 end
 
 function Registry:GetImpl(cap)

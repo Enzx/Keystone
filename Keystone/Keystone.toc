@@ -1,5 +1,6 @@
 ## Interface: 16001
 ## Title: Keystone
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\Keystone
 ## Notes: Plugin system: load-on-demand plugins, capability resolver, third-party adapters, theming and smart feedback.
 ## Version: 0.1.0
 ## SavedVariables: KeystoneDB, KeystoneTelemetryDB
@@ -18,6 +19,7 @@ Core\Semver.lua
 Core\Manifest.lua
 Core\Registry.lua
 Core\Resolver.lua
+Core\Profile.lua
 Core\Storage.lua
 Core\Telemetry.lua
 Core\Guard.lua
@@ -25,6 +27,8 @@ Core\Bus.lua
 Core\Jobs.lua
 Core\Context.lua
 Core\Presets.lua
+Core\CVars.lua
+Core\Adapters.lua
 Core\Lifecycle.lua
 Core\API.lua
 Core\Share.lua

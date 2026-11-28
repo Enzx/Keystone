@@ -4,8 +4,15 @@
 --   looks = { { key = "bronze", label = "Bronze", hint = "...", available = function() return true end }, ... }
 --   quick = { "fontSize", "showLevel", ... }          the plugin's option keys the style popover shows
 --   advanced = { "statusbar", "font", "background", "border" }   the per-element media it honours (any of these)
---   applyLook = function(frame, look, advanced) end   draws the look: look is a key, or nil for Match theme;
---                                                     advanced holds LibSharedMedia names, only those chosen
+--   advancedArt = true                                its background and border may be any texture value (pictures,
+--                                                     Off, the game's frames, a thin line), not only media names
+--   applyLook = function(frame, look, advanced, preview) end   draws the look: look is a key, or nil for Match
+--                                                     theme; advanced holds the choices, only those chosen:
+--                                                     LibSharedMedia names, or with advancedArt texture values
+--                                                     (Media.ParseTexture; W.SetShell draws them); preview is true
+--                                                     while the look is a hovered one, not stored (a panel whose
+--                                                     looks are presets draws the look's own values then:
+--                                                     spec.edited in UI/StylePopover.lua)
 -- "Match theme" is always offered first and is stored as no look. The player's choice is kept per profile in
 -- elements[panelId] = { look = key, advanced = { statusbar = name, font = name, background = name, border = name } };
 -- a missing entry, look or field means the theme's. The host calls applyLook when the panel is made (on enable),
@@ -25,6 +32,22 @@ Elements.THEME_LABEL = "Match theme"
 -- The per-element media, in the popover's order; each is a LibSharedMedia type of the same name.
 Elements.ADVANCED = { "statusbar", "font", "background", "border" }
 Elements.ADVANCED_LABELS = { statusbar = "Bar texture", font = "Font", background = "Background", border = "Border" }
+-- The style popover's Advanced rows for the fields a panel honours, as options for its option page (OptionsGen:List):
+-- a font option and texture pickers. Without full (spec.advancedArt) the textures are the theme's or Media's only,
+-- as plugins that take LibSharedMedia names can draw them. Pure.
+function Elements.AdvancedOptions(fields, full)
+  local out = {}
+  for _, f in ipairs(fields or {}) do
+    if f == "font" then
+      out[#out + 1] = { key = "font", type = "media", mediatype = "font", label = Elements.ADVANCED_LABELS.font }
+    elseif Elements.ADVANCED_LABELS[f] then
+      local o = { key = f, type = "texture", kind = f, label = Elements.ADVANCED_LABELS[f] }
+      if not full then o.sources, o.none = { "theme", "media" }, false end
+      out[#out + 1] = o
+    end
+  end
+  return out
+end
 local IS_ADVANCED = {}
 for _, k in ipairs(Elements.ADVANCED) do IS_ADVANCED[k] = true end
 
@@ -128,8 +151,9 @@ end
 
 function Elements:Entry(id) return store()[id] end
 
--- What the panel draws now: the look key (nil: Match theme) and the advanced choices it honours whose media is
--- installed (names; a missing one is the theme's). A preview in progress wins over the stored look.
+-- What the panel draws now: the look key (nil: Match theme) and the advanced choices it honours that can be drawn
+-- here (a media name that is installed; with spec.advancedArt any texture value the client can draw; the others are
+-- the theme's). A preview in progress wins over the stored look.
 function Elements:Style(id)
   local entry = store()[id]
   local offered = self:OfferedFor(id)
@@ -139,27 +163,40 @@ function Elements:Style(id)
   local adv = {}
   local chosen = entry and entry.advanced
   if type(chosen) == "table" then
+    local p = panel(id)
+    local full = p and p.spec.advancedArt == true
+    local Media = ns.Media
     for _, k in ipairs(self:Fields(id)) do
-      local name = chosen[k]
-      if type(name) == "string" and name ~= "" and ns.Media:Fetch(k, name) then adv[k] = name end
+      local v = chosen[k]
+      if type(v) == "string" and v ~= "" then
+        local ok
+        if k == "font" then ok = Media:Fetch("font", v) ~= nil
+        else
+          local parsed = Media.ParseTexture(v)
+          if full then ok = parsed ~= nil and Media:TextureUsable(v, k)
+          else ok = parsed ~= nil and parsed.source == "media" and Media:Fetch(k, v) ~= nil end
+        end
+        if ok then adv[k] = v end
+      end
     end
   end
   return look, adv
 end
 
--- Calls the owner to draw its panel's look (only while the plugin is on). A secure panel changes only out of
--- combat: its look waits for combat to end (a theme change or an import in combat).
+-- Calls the owner to draw its panel's look (only while the plugin is on). A secure panel, or one a secure panel hangs
+-- from (a pane holding unit frames), changes only out of combat: its look waits for combat to end (a theme change or
+-- an import in combat).
 function Elements:Apply(id)
   local p = panel(id)
   if not p or type(p.spec.applyLook) ~= "function" then return end
   if p.ctx and not p.ctx.active then return end
-  if p.secure and InCombatLockdown() then
+  if InCombatLockdown() and (p.secure or (ns.Layout.IsSecure and ns.Layout:IsSecure(p))) then
     self.waiting[id] = true
     return
   end
   self.waiting[id] = nil
   local look, adv = self:Style(id)
-  ns.Guard:Try(p.ctx, "applyLook", p.spec.applyLook, p.frame, look, adv)
+  ns.Guard:Try(p.ctx, "applyLook", p.spec.applyLook, p.frame, look, adv, self.previews[id] ~= nil)
 end
 
 function Elements:ApplyAll()

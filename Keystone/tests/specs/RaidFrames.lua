@@ -161,9 +161,23 @@ KeystoneSpec("Raid frames: the role preset and the looks", function(T, ns)
   T.eq(M.RoleDefault("tank", "size"), "small")
   T.eq(M.RoleDefault("damage", "power"), "off")
   T.eq(M.RoleDefault("nonsense", "size"), "small", "an unknown role is a damage dealer's")
-  for _, r in ipairs(M.ROLES) do T.eq(M.ROLE_DEFAULTS[r.value] ~= nil, true, r.value) end
-  T.eq(M.Look("bronze").inner, "bronze")
-  T.eq(M.EdgeWidth(M.Look("bronze")), 2)
+  for _, r in ipairs(M.ROLES) do
+    T.eq(r.value == "role" or M.ROLE_DEFAULTS[r.value] ~= nil, true, r.value)
+  end
+  T.eq(M.ROLES[1].value, "role", "Your role first")
+  T.eq(M.ROLES[1].text, "Your role")
+  T.eq(M.ROLES[#M.ROLES].text, "Damage", "the unit frames' word")
+  T.eq(M.ResolveRole("role", "healer"), "healer", "Your role: the role you play")
+  T.eq(M.ResolveRole("role", nil), "damage", "no role: Damage")
+  T.eq(M.ResolveRole("tank", "healer"), "tank", "a role picked here wins")
+  T.eq(M.ResolveRole("nonsense", nil), "damage")
+  T.eq(M.Look("bronze").bronze, true, "the host's bronze box")
+  T.eq(M.EdgeWidth(M.Look("bronze")), M.BRONZE_EDGE)
+  T.eq(M.EdgeWidth(M.Look("theme")), 1)
+  T.eq(#M.HOST_LOOKS, #M.LOOK_LIST - 1, "the popover offers every look but its own Match theme")
+  for _, l in ipairs(M.HOST_LOOKS) do
+    T.eq(l.key ~= "theme" and type(l.label) == "string" and type(l.hint) == "string", true, tostring(l.key))
+  end
   T.eq(M.EdgeWidth(M.Look("minimal")), 0)
   T.eq(M.Look("tiles").value, "theme", "a look raid cells don't have is Match theme")
   T.eq(#M.LOOKS, #M.LOOK_LIST)
@@ -174,6 +188,18 @@ KeystoneSpec("Raid frames: the role preset and the looks", function(T, ns)
   T.eq(M.TestKept(true, false), true)
   T.eq(M.TestKept(false, true), true)
   T.eq(M.TestKept(false, false), false)
+end)
+
+KeystoneSpec("Raid frames: bar textures", function(T, ns)
+  local M = ns.RaidModel
+  local function resolve(v) return v == "Keystone Soft" and "soft" or nil end
+  T.eq(M.BarTexture(nil, M.Look("theme"), resolve, "theme"), "theme", "unset: the theme's")
+  T.eq(M.BarTexture(nil, M.Look("blizzard"), resolve, "theme"), M.BLIZZARD_BAR, "unset in Blizzard: the game's")
+  T.eq(M.BarTexture("Keystone Soft", M.Look("blizzard"), resolve, "theme"), "soft", "a pick wins in every look")
+  T.eq(M.BarTexture("Keystone Soft", M.Look("bronze"), resolve, "theme"), "soft")
+  T.eq(M.BarTexture("Gone", M.Look("theme"), resolve, "theme"), "theme", "a pick the client lacks: the look's")
+  T.eq(M.BarTexture("Gone", M.Look("blizzard"), resolve, "theme"), M.BLIZZARD_BAR)
+  T.eq(M.BarTexture("", M.Look("minimal"), resolve, "theme"), "theme", "an empty value is unset")
 end)
 
 KeystoneSpec("Raid frames: the test raid and its groups", function(T, ns)
@@ -329,7 +355,9 @@ KeystoneSpec("Raid frames: status words and health text", function(T, ns)
   T.eq(M.HealthText("off", 1, 2, F.Short, F.MINUS), "")
   T.eq(M.HealthText("percent", nil, 2, F.Short, F.MINUS), "", "not a number: nothing")
   T.eq(#M.HEALTH_TEXTS, 4)
-  T.eq(M.HEALTH_TEXTS[1].text, "Off")
+  T.eq(M.HEALTH_TEXTS[#M.HEALTH_TEXTS].text, "Off", "Off last")
+  T.eq(M.CENTRE_MODES[#M.CENTRE_MODES].value, "off", "Off last")
+  T.eq(M.POWER_MODES[#M.POWER_MODES].value, "off", "Off last")
 end)
 
 KeystoneSpec("Raid frames: icons on a cell", function(T, ns)
@@ -357,9 +385,6 @@ KeystoneSpec("Raid frames: icons on a cell", function(T, ns)
   T.eq(p.b.x, -17 / 2 + 11 + 3)
   T.eq(M.PlaceIcons({ { id = "x", place = "nonsense", w = 4, h = 4 } }, insets, 1).x.point, "CENTER",
     "an unknown place is the middle")
-  T.eq(#M.SPOTS, 8, "the eight outer cells")
-  T.eq(M.SPOTS_MIDDLE[1].value, "middle")
-  for _, v in ipairs(M.SPOTS) do T.eq(v.value ~= "middle", true, v.value) end
   local point, h, v = M.SpotPoint("br")
   T.eq(point, "BOTTOMRIGHT")
   T.eq(h, -1)
@@ -378,9 +403,6 @@ KeystoneSpec("Raid frames: icons on a cell", function(T, ns)
   T.eq(M.CENTRE_FILTER.mine, "HARMFUL|RAID", "only filters proven on this client")
   T.eq(M.CENTRE_FILTER.any, "HARMFUL")
   T.eq(M.BUFF_FILTER, "HELPFUL|PLAYER")
-  T.eq(M.HoverAlpha(25), 0.25)
-  T.eq(M.HoverAlpha(200), 1)
-  T.eq(M.HoverAlpha(nil), M.HOVER_STRENGTH / 100)
 end)
 
 KeystoneSpec("Raid frames: the role preset's new marks, the test raid's pets, debuffs and buffs", function(T, ns)
@@ -423,4 +445,125 @@ KeystoneSpec("Raid frames: the role preset's new marks, the test raid's pets, de
   end
   T.eq(feign, true, "someone feigns death")
   T.eq(res, true, "a dead member is being resurrected")
+end)
+
+-- The plugin's options and routes, read from its files as the game loads them, on the offline host (as
+-- tests/specs/Routes.lua loads every plugin): the design language's rules over every option (DESIGN-LANGUAGE §9),
+-- the vocabulary it shares with the unit frames, and a burst of setting changes batched into one next-frame pass.
+KeystoneSpec("Raid frames: the options follow the settings rules, and changes run once a frame", function(T)
+  local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone[/\\]tests[/\\]specs[/\\][^/\\]+%.lua$") or ""
+  local Host = assert(loadfile(root .. "Keystone/tests/host.lua"))(root)
+  local h = Host.New()
+  -- A value that answers everything, for what the files touch of the game at load.
+  local sponge
+  local mt = {}
+  mt.__index = function() return sponge end
+  mt.__call = function() return sponge end
+  sponge = setmetatable({}, mt)
+  local env = setmetatable({}, { __index = function(_, k)
+    local v = h.env[k]
+    if v ~= nil then return v end
+    return sponge
+  end })
+  env._G = env
+  env.CreateFrame = function() return sponge end
+  env.LibStub = function() return h.K end
+  local ns = {}
+  for _, f in ipairs(Host.Toc("Keystone_RaidFrames").files) do
+    local chunk = assert(loadfile(root .. f))
+    setfenv(chunk, env)
+    chunk("Keystone_RaidFrames", ns)
+  end
+  local P = ns.Plugin
+  T.ok(P and type(P.routes) == "table", "the plugin and its routes")
+
+  local byKey, sections, section, inVisibility = {}, {}, nil, {}
+  local function walk(list)
+    for _, o in ipairs(list) do
+      if o.type == "header" then
+        section = o.label
+        sections[#sections + 1] = o.label
+      elseif o.type == "group" then
+        walk(o.children)
+      else
+        if o.key then byKey[o.key] = o end
+        if section == "Visibility" and o.key then inVisibility[#inVisibility + 1] = o.key end
+        local hint = o.hint
+        if type(hint) == "string" then
+          local name = tostring(o.key or o.label)
+          T.ok(not hint:find("%. "), name .. ": no sentence inside a hint (" .. hint .. ")")
+          T.ok(not hint:find("%.$"), name .. ": no period at a hint's end")
+          T.ok(#hint <= 120, name .. ": a short hint (" .. #hint .. ")")
+        end
+        -- (the text block's percent Size row is the host's own label, drawn without its "(%)")
+        if not o.percent then T.ok(not tostring(o.label):find("%(%%%)"), tostring(o.key) .. ": no (%) in a label") end
+        local values = o.values
+        if type(values) == "table" then
+          for i, v in ipairs(values) do
+            if v.value == "off" then T.eq(i, #values, tostring(o.key) .. ": Off is the last choice") end
+          end
+        end
+      end
+    end
+  end
+  walk(P.options)
+  T.eq(table.concat(sections, ","), "Look,Content,Layout,Highlights,Indicators,Visibility,Advanced", "the sections")
+  T.eq(table.concat(inVisibility, ","),
+    "visibility,idleAlpha,rangeFade,rangeAlpha,showTooltip,tooltipCombat,hideBlizzard,reset", "the Visibility rows")
+  for _, gone in ipairs({ "hlMouse", "heals", "iconRole", "placeRole", "iconLeader", "iconMarker", "iconReady", "buffPlace" }) do
+    T.eq(byKey[gone], nil, gone .. " is gone (it resets)")
+  end
+  -- The vocabulary shared with the unit frames.
+  for key, label in pairs({ hoverLight = "Light under the mouse", roleIcon = "Role icon", roleIconPlace = "Role icon place",
+      leaderIcon = "Leader and assist", raidMarker = "Raid marker", incomingHeals = "Incoming heals", absorbs = "Shields",
+      healthColor = "Health color", healthCustom = "Custom health color", bgAlpha = "Background opacity",
+      tooltipCombat = "Tooltips in combat" }) do
+    T.eq(byKey[key] and byKey[key].label, label, key)
+  end
+  T.eq(byKey.bgAlpha.default, 0.85, "the preset's background opacity")
+  -- Bar textures: texture values of kind statusbar, unset by default (the look's), restyling every cell.
+  for key, label in pairs({ healthTexture = "Health bar texture", powerTexture = "Power bar texture" }) do
+    local o = byKey[key]
+    T.eq(o and { o.label, o.type, o.kind, o.default == nil, o.refresh },
+      { label, "texture", "statusbar", true, "cells" }, key)
+  end
+  T.eq(byKey.powerTexture.requires, { key = "power", isNot = "off", reason = "turn on Power bar first" },
+    "Power bar texture is muted while no power bar shows")
+  T.eq(byKey.hoverStrength.max, 1, "the light's strength is a share")
+  T.eq(byKey.rangeAlpha.default, 0.4)
+  T.eq(byKey.setupFor.default, "role", "Your role by default")
+  T.eq(byKey.look.hidden, true, "the look is picked in the style popover")
+  T.eq(P.options[2].type, "element", "Look's first row: the element's look")
+  local per = function(mode) return function(k) if k == "panels" then return mode end end end
+  T.eq(P.options[2].panel(nil, per("one")), "raid.frames", "the one panel")
+  T.eq(P.options[2].panel(nil, per("group")), "raid.group1", "One per group: the first group's panel")
+  for key, o in pairs(byKey) do
+    if type(o.disabled) == "function" then T.ok(true, key) end
+    if o.refresh ~= nil then T.ok(type(P.routes[o.refresh]) == "function", key .. ": route " .. tostring(o.refresh)) end
+  end
+
+  -- A burst of changes: marked, then done once on the next frame.
+  local timers, calls = {}, {}
+  P.ctx = { After = function(_, _, fn) timers[#timers + 1] = fn return {} end,
+    Secure = function(_, fn) fn() end, Get = function() return nil end }
+  P.enabled = true
+  for _, name in ipairs({ "RegisterPowerEvents", "RegisterPetEvents", "SyncLooks", "ApplyHeaders", "PlaceAllAuras",
+      "ApplyBlizzard", "ApplyVisibility", "RestyleAll", "FillPreview" }) do
+    P[name] = function() calls[name] = (calls[name] or 0) + 1 end
+  end
+  P.pending, P.flushTimer = {}, nil
+  for _ = 1, 20 do P.routes.cells(P) end
+  P.routes.layout(P)
+  P.routes.places(P)
+  T.eq(#timers, 1, "one pass on the next frame")
+  timers[1]()
+  T.eq(calls.RestyleAll, 1, "every cell restyled once")
+  T.eq(calls.ApplyHeaders, 1, "the headers once")
+  T.eq(calls.PlaceAllAuras, nil, "the headers place the aura icons themselves")
+  T.eq(calls.RegisterPowerEvents, nil, "a layout change doesn't register the power events again")
+  P.routes.power(P)
+  timers[2]()
+  T.eq(calls.RegisterPowerEvents, 1, "Power bar does")
+  T.eq(calls.PlaceAllAuras, 1, "and moves the icons by the bar's room")
+  P.enabled, P.ctx = nil, nil
 end)

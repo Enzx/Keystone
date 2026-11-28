@@ -14,16 +14,8 @@ Share.VERSION = 1
 Share.LIMITS = { input = 131072, depth = 12, nodes = 50000, str = 4096 }
 local LIMITS = Share.LIMITS
 
--- Parts the user can pick; each maps to profile keys.
-Share.PARTS = {
-  { id = "appearance", label = "Appearance", keys = { "ui" } },
-  { id = "elements", label = "Element styles", keys = { "elements" } },
-  { id = "layout", label = "Panel positions", keys = { "layout" } },
-  { id = "presets", label = "Layout presets", keys = { "layoutPresets" } },
-  { id = "settings", label = "Plugin settings", keys = { "settings" } },
-  { id = "plugins", label = "Plugins, providers and skins", keys = { "plugins", "pins", "skins", "adapterFeatures" } },
-  { id = "addons", label = "Third-party addon choices", keys = { "thirdParty" } },
-}
+-- Parts the user can pick; each maps to profile keys (Core/Profile.lua describes the keys and their parts).
+Share.PARTS = ns.Profile.Parts()
 local PART_BY_ID = {}
 for _, p in ipairs(Share.PARTS) do PART_BY_ID[p.id] = p end
 Share.PART_BY_ID = PART_BY_ID
@@ -189,6 +181,7 @@ Share.V = V
 
 local ID = "^[%w][%w%._%-]*$"
 local KEY = "^[%a_][%w_]*$"
+V.ID, V.KEY, V.LIMITS = ID, KEY, LIMITS
 
 local function join(p, k) return p == "" and tostring(k) or (p .. "." .. tostring(k)) end
 
@@ -255,6 +248,38 @@ function V.scalar(max)
   end
 end
 
+-- A setting's value: a single value, or for a data option (UI/Settings.lua) a table of them, nested at most six
+-- deep, with at most 4000 values in all. The plugin's own clean checks what it means (Share:CheckSettings).
+function V.setting(max)
+  local scalar = V.scalar(max)
+  return function(v)
+    if type(v) ~= "table" then return scalar(v) end
+    local count = 0
+    local function copy(t, depth)
+      if depth > 6 then return nil, "nested too deep" end
+      local out = {}
+      for k, x in pairs(t) do
+        if type(k) ~= "string" and type(k) ~= "number" then return nil, "bad key" end
+        count = count + 1
+        if count > 4000 then return nil, "too many values" end
+        if type(x) == "table" then
+          local c, err = copy(x, depth + 1)
+          if not c then return nil, err end
+          out[k] = c
+        else
+          local ok, val = scalar(x)
+          if not ok then return nil, val end
+          out[k] = val
+        end
+      end
+      return out
+    end
+    local out, err = copy(v, 1)
+    if not out then return false, err end
+    return true, out
+  end
+end
+
 function V.record(fields)
   return function(v, p, warn)
     if type(v) ~= "table" then return false, "expected a group of values" end
@@ -297,83 +322,34 @@ function V.map(keyCheck, valueCheck, maxEntries)
   end
 end
 
--- Panel art: false (none) or { atlas } / { file = Interface path or fileID, coords = 8 numbers }, plus a name.
-function V.art()
-  local nameCheck = V.str(64)
-  return function(v, p, warn)
-    if v == false then return true, false end
-    if type(v) ~= "table" then return false, "expected panel art or false" end
-    local out = {}
-    if v.atlas ~= nil then
-      if type(v.atlas) ~= "string" or #v.atlas > 128 or not v.atlas:find("^[%w_%-%.!:]+$") then return false, "bad atlas name" end
-      out.atlas = v.atlas
-    elseif type(v.file) == "number" then
-      if v.file < 1 or v.file ~= math.floor(v.file) then return false, "bad file id" end
-      out.file = v.file
-    elseif type(v.file) == "string" then
-      if #v.file > 200 or not v.file:find("^[Ii][Nn][Tt][Ee][Rr][Ff][Aa][Cc][Ee][\\/][%w_%-\\/%.]+$") then return false, "file must be an Interface\\ path" end
-      out.file = v.file
-    else
-      return false, "needs an atlas or a file"
-    end
-    if v.coords ~= nil and out.file then
-      local c = v.coords
-      local ok = type(c) == "table" and #c == 8
-      for i = 1, 8 do ok = ok and type(c[i]) == "number" and c[i] >= -1 and c[i] <= 2 end
-      if ok then out.coords = { c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] } else warn(p .. ".coords", "ignored (expected 8 numbers)") end
-    end
-    if v.name ~= nil then
-      local ok, n = nameCheck(v.name)
-      if ok then out.name = n else warn(p .. ".name", n) end
-    end
-    return true, out
+-- A texture value (UI/Media.lua, Media.ParseTexture) of a kind, limited to sources when given: the Appearance page's
+-- and the element styles' texture choices. A value the kind can't hold is refused.
+function V.texture(kind, sources)
+  return function(v)
+    if type(v) ~= "string" or v == "" then return false, "expected a texture" end
+    local ok, value = ns.Media.CheckTexture(v, kind, sources)
+    if not ok then return false, value end
+    if value == nil then return false, "expected a texture" end
+    return true, value
   end
 end
 
-local POINTS = { "CENTER", "TOP", "BOTTOM", "LEFT", "RIGHT", "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }
-local id64 = V.str(64, ID)
-local key64 = V.str(64, KEY)
-local name64 = V.str(64)
-local position = V.record({
-  point = V.enum(POINTS), relPoint = V.enum(POINTS), rel = id64,
-  x = V.num(-8192, 8192), y = V.num(-8192, 8192), w = V.num(1, 8192), h = V.num(1, 8192), scale = V.num(0.25, 4),
-})
-local layout = V.map(id64, position, 500)
+-- An id (a plugin's, a panel's) and a setting key, up to 64 characters.
+function V.id() return V.str(64, ID) end
+function V.key() return V.str(64, KEY) end
 
-Share.SCHEMA = {
-  ui = V.record({
-    theme = name64,
-    accentMode = V.enum({ "theme", "class", "custom" }),
-    accent = V.hex(),
-    density = V.enum({ "comfortable", "compact" }),
-    intensity = V.enum({ "off", "subtle", "normal", "expressive" }),
-    alpha = V.num(0.5, 1),
-    fontScale = V.num(0.8, 1.4),
-    reducedMotion = V.bool(), sound = V.bool(), colorblind = V.bool(),
-    -- LibSharedMedia names; a name that isn't installed here falls back to the theme's choice.
-    panelBackground = name64, panelBorder = name64, statusbar = name64, font = name64,
-    panelArt = V.art(),
-    window = V.enum({ "blizzard", "plain" }),
-    controls = V.enum({ "blizzard", "keystone" }),
-    textStyle = V.enum({ "none", "outline", "thick", "shadow", "outlineShadow" }),
-    -- Collapsed or opened sections of each plugin's settings page: plugin id -> section label -> true/false.
-    sections = V.map(id64, V.map(name64, V.bool(), 100), 200),
-  }),
-  -- Element styles (UI/Elements.lua): panel id -> look key and the element's own media. A look the element doesn't
-  -- offer, or media that isn't installed here, is drawn as the theme's.
-  elements = V.map(id64, V.record({
-    look = V.str(32, KEY),
-    advanced = V.record({ statusbar = name64, font = name64, background = name64, border = name64 }),
-  }), 500),
-  layout = layout,
-  layoutPresets = V.map(V.str(32), V.record({ layout = layout, saved = V.num(0, 2 ^ 40) }), 50),
-  settings = V.map(id64, V.map(key64, V.scalar(LIMITS.str), 500), 200),
-  plugins = V.map(id64, V.falseOnly(), 500),
-  pins = V.map(id64, id64, 200),
-  skins = V.map(id64, V.falseOnly(), 200),
-  adapterFeatures = V.map(id64, V.map(name64, V.bool(), 200), 200),
-  thirdParty = V.map(name64, V.bool(), 500),
-}
+local POINTS = { "CENTER", "TOP", "BOTTOM", "LEFT", "RIGHT", "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }
+-- Panel places: panel id -> { point, rel, relPoint, x, y, w, h, scale }.
+function V.layout()
+  local position = V.record({
+    point = V.enum(POINTS), relPoint = V.enum(POINTS), rel = V.id(),
+    x = V.num(-8192, 8192), y = V.num(-8192, 8192), w = V.num(1, 8192), h = V.num(1, 8192), scale = V.num(0.25, 4),
+  })
+  return V.map(V.id(), position, 500)
+end
+
+-- The import check of every profile key that is exported (Core/Profile.lua).
+Share.SCHEMA = ns.Profile.Schema(V)
 
 -- parts: payload.parts. Returns clean parts and a list of "path: message" warnings.
 function Share.Sanitize(parts)
@@ -524,7 +500,7 @@ function Share:CheckSettings(result)
           values[key] = nil
           result.warnings[#result.warnings + 1] = path .. ": not a profile setting, ignored"
         else
-          local ok, v = Settings:Check(opt, value)
+          local ok, v = Settings:Check(opt, value, id)
           if ok then values[key] = v else
             values[key] = nil
             result.warnings[#result.warnings + 1] = path .. ": " .. tostring(v)
@@ -544,26 +520,9 @@ function Share:ReadString(str)
   return result
 end
 
--- Re-applies everything that depends on the replaced profile keys.
-function Share:Refresh(keys, before)
-  if keys.ui then ns.Theme:Changed() end
-  if keys.layout then ns.Layout:ApplyAll() end
-  if keys.elements then ns.Elements:ApplyAll() end
-  if keys.settings then ns.Settings:NotifyAll(before.settings or {}) end
-  if keys.skins then
-    for id in pairs(ns.Registry.adapters) do
-      local was = before.skins and before.skins[id] ~= false
-      if was ~= (ns.Storage.profile.skins[id] ~= false) and ns.Lifecycle.active[id] then
-        ns.Lifecycle:DisableNode(id, "skin toggled")
-      end
-    end
-  end
-  if keys.adapterFeatures then
-    for id in pairs(ns.Lifecycle.active) do ns.Lifecycle:ApplyAdapterFeatures(id) end
-  end
-  if keys.plugins or keys.pins or keys.skins or keys.thirdParty then ns.Lifecycle:Rebuild() end
-  if ns.Manager.frame and ns.Manager.frame:IsShown() then ns.Manager:Refresh() end
-end
+-- Re-applies everything that depends on the replaced profile keys: the one path (Profile:Reapply) import, its Undo
+-- and Reset everything share.
+function Share:Refresh(keys, before) ns.Profile:Reapply(keys, before) end
 
 -- Applies the selected parts with an Undo toast. Returns the number of changed values.
 function Share:Import(result, selected)

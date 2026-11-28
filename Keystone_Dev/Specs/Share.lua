@@ -82,13 +82,15 @@ KeystoneSpec("Share: schema keeps good values and drops the rest", function(T, n
       ["bad|id"] = { point = "TOP" },
       weird = { point = "MIDDLE", x = "far", scale = 2 },
     } },
-    settings = { settings = { ["chat.timestamps"] = { format = "%H", nested = { no = true } } } },
+    settings = { settings = { ["chat.timestamps"] = { format = "%H", nested = { no = print }, data = { list = { { name = "A" } } } } } },
     plugins = { plugins = { a = false, b = true }, pins = { cap = "adapter.x" }, run = "code" },
     mystery = { x = 1 },
   })
   T.eq(parts.appearance.ui, { theme = "Graphite", accent = "FF8800" })
   T.eq(parts.layout.layout, { ok = { point = "TOP", x = 10, y = -20, w = 100, h = 20 }, weird = { scale = 2 } })
-  T.eq(parts.settings.settings, { ["chat.timestamps"] = { format = "%H" } })
+  -- A table of plain values passes (a data option's value; the plugin's option check decides what it means), one
+  -- holding anything else does not.
+  T.eq(parts.settings.settings, { ["chat.timestamps"] = { format = "%H", data = { list = { { name = "A" } } } } })
   T.eq(parts.plugins.plugins, { a = false })
   T.eq(parts.plugins.pins, { cap = "adapter.x" })
   T.eq(parts.mystery, nil)

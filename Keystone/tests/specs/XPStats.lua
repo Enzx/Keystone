@@ -100,3 +100,29 @@ KeystoneSpec("XP stats: where the gain badge sits along the bar", function(T, ns
   T.eq(S.BadgeBelow(10, 32), true, "a bar at the top of the screen: below it")
   T.eq(S.BadgeBelow(nil, 32), false, "unknown room: the usual place")
 end)
+
+KeystoneSpec("XP stats: Undo of a reset puts the old session back with what came since", function(T, ns)
+  local S = ns.XPStats
+  local old = S.NewSession(0)
+  old.active = 600
+  S.Record(old, 300)
+  S.AddKill(old, 50)
+  local new = S.NewSession(0)
+  new.active = 120
+  S.Record(new, 80)
+  S.AddKill(new, 40)
+  local merged = S.Merge(old, new)
+  T.ok(merged == old, "the old session, changed")
+  T.eq({ merged.active, merged.gained }, { 720, 380 }, "active time and gains add up")
+  T.eq(merged.gains[2], { t = 720, xp = 80 }, "the new gains follow the old ones on the active clock")
+  T.eq(merged.kills, { 50, 40 }, "the new kills are the latest")
+  T.eq(S.Rate(merged, 60), 80 / 60, "the rate window sees them where they were made")
+  T.ok(S.Valid(merged))
+  local long = S.NewSession(0)
+  long.active = 100
+  S.Record(long, 10)
+  local later = S.NewSession(0)
+  later.active = S.HISTORY + 50
+  S.Merge(long, later)
+  T.eq(#long.gains, 0, "gains older than the history go, as Record trims them")
+end)

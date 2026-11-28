@@ -104,8 +104,6 @@ end)
 
 KeystoneSpec("Design: option presets", function(T, ns)
   local O = ns.Presets
-  local f = O.FontSize({ default = 11 })
-  T.eq({ f.key, f.label, f.min, f.max, f.default }, { "fontSize", "Font size", 8, 20, 11 })
   local v = O.Visibility("[combat] show; fade")
   T.eq({ v.key, v.type, v.widget, v.label, v.default }, { "visibility", "text", "visibility", "Show", "[combat] show; fade" },
     "stored as rule text, drawn as the visibility picker")
@@ -142,53 +140,70 @@ end)
 -- The settings page's logic. In-game it is loaded already; offline the runner loads neither UI/Settings.lua nor
 -- UI/OptionsGen.lua, so they are loaded here into a scratch table that reads everything else from ns (ns itself
 -- is left as it was for the specs after these).
+-- Offline the scratch table also gets a registry of its own when ns has none, so a spec can put a plugin's options
+-- where Settings finds them (the third value).
 local function settingsCode(ns)
-  if ns.Settings and ns.OptionsGen then return ns.Settings, ns.OptionsGen end
+  if ns.Settings and ns.OptionsGen then return ns.Settings, ns.OptionsGen, ns.Registry end
   local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone_Dev.Specs.DesignLanguage%.lua$") or ""
-  local scratch = setmetatable({}, { __index = ns })
+  local scratch = setmetatable({ Registry = ns.Registry or { plugins = {} } }, { __index = ns })
   for _, f in ipairs({ "Keystone/UI/Settings.lua", "Keystone/UI/OptionsGen.lua" }) do
     assert(loadfile(root .. f))("Keystone", scratch)
   end
-  return scratch.Settings, scratch.OptionsGen
+  return scratch.Settings, scratch.OptionsGen, scratch.Registry
 end
 
+-- The getter form (ARCHITECTURE §7.2): Settings.Disabled(opt, get, ctx) reads the values a page shows through get,
+-- and finds the options a requires names among ctx.id's. The spec's options sit in the registry under an id of their
+-- own for as long as it runs.
 KeystoneSpec("Design: dependent options", function(T, ns)
-  local D = settingsCode(ns).Disabled
-  local options = {
-    lowHealth = { key = "lowHealth", type = "toggle", label = "Low health color" },
-    healthColor = { key = "healthColor", type = "select", label = "Health color" },
-  }
+  local Settings, _, Registry = settingsCode(ns)
+  local D = Settings.Disabled
+  local ID = "dev.spec.dependent"
   local values = { lowHealth = false, healthColor = "class" }
-  T.eq({ D({ key = "plain" }, values, options) }, { false }, "no requires, no disabled: on")
-  T.eq({ D({ requires = "lowHealth" }, values, options) }, { true, "turn on Low health color first" })
-  T.eq({ D({ requires = "healthColor" }, values, options) }, { false }, "any truthy value allows it")
-  T.eq({ D({ requires = { key = "healthColor", is = "custom" } }, values, options) }, { true }, "no reason unless given")
-  T.eq({ D({ requires = { key = "healthColor", is = "custom", reason = "for the custom color" } }, values, options) },
-    { true, "for the custom color" })
-  T.eq({ D({ requires = { key = "healthColor", isNot = "class" } }, values, options) }, { true })
-  T.eq({ D({ requires = { key = "lowHealth", is = false } }, values, options) }, { false }, "is = false matches off")
-  values.lowHealth, values.healthColor = true, "custom"
-  T.eq({ D({ requires = "lowHealth" }, values, options) }, { false })
-  T.eq({ D({ requires = { key = "healthColor", is = "custom" } }, values, options) }, { false })
-  T.eq({ D({ requires = { key = "healthColor", isNot = "class" } }, values, options) }, { false })
+  local function get(k) return values[k] end
+  local ctx = { id = ID, off = true }
+  local plain = { off = false } -- no id: a requires finds no option, and nothing is logged
+  local holder = { options = {
+    { key = "lowHealth", type = "toggle", label = "Low health color" },
+    { key = "healthColor", type = "select", label = "Health color" },
+  } }
+  local before = Registry.plugins[ID]
+  Registry.plugins[ID] = holder
+  local ok, err = pcall(function()
+    T.eq({ D({ key = "plain" }, get, ctx) }, { false }, "no requires, no disabled: on")
+    T.eq({ D({ requires = "lowHealth" }, get, ctx) }, { true, "turn on Low health color first" })
+    T.eq({ D({ requires = "healthColor" }, get, ctx) }, { false }, "any truthy value allows it")
+    T.eq({ D({ requires = { key = "healthColor", is = "custom" } }, get, ctx) }, { true }, "no reason unless given")
+    T.eq({ D({ requires = { key = "healthColor", is = "custom", reason = "set Health color to Custom first" } }, get, ctx) },
+      { true, "set Health color to Custom first" })
+    T.eq({ D({ requires = { key = "healthColor", isNot = "class" } }, get, ctx) }, { true })
+    T.eq({ D({ requires = { key = "lowHealth", is = false } }, get, ctx) }, { false }, "is = false matches off")
+    values.lowHealth, values.healthColor = true, "custom"
+    T.eq({ D({ requires = "lowHealth" }, get, ctx) }, { false })
+    T.eq({ D({ requires = { key = "healthColor", is = "custom" } }, get, ctx) }, { false })
+    T.eq({ D({ requires = { key = "healthColor", isNot = "class" } }, get, ctx) }, { false })
 
-  local ctx = { off = true }
-  T.eq({ D({ disabled = function(c) return c.off, "not in combat" end }, values, options, ctx) }, { true, "not in combat" })
-  T.eq({ D({ disabled = function() return true, 5 end }, values, options) }, { true }, "a reason must be a string")
-  T.eq({ D({ disabled = function() return false, "ignored" end }, values, options) }, { false })
-  T.eq({ D({ requires = "lowHealth", disabled = function() return true end }, values, options) }, { true }, "both must allow it")
-  values.lowHealth = false
-  T.eq({ D({ requires = "lowHealth", disabled = function() return false end }, values, options) },
-    { true, "turn on Low health color first" })
+    T.eq({ D({ disabled = function(c) return c.off, "not in combat" end }, get, ctx) }, { true, "not in combat" })
+    T.eq({ D({ disabled = function(_, g) return g("healthColor") ~= "class", "set Health color to Class first" end }, get, ctx) },
+      { true, "set Health color to Class first" }, "disabled reads the page's values through get")
+    T.eq({ D({ disabled = function() return true, 5 end }, get, ctx) }, { true }, "a reason must be a string")
+    T.eq({ D({ disabled = function() return false, "ignored" end }, get, ctx) }, { false })
+    T.eq({ D({ requires = "lowHealth", disabled = function() return true end }, get, ctx) }, { true }, "both must allow it")
+    values.lowHealth = false
+    T.eq({ D({ requires = "lowHealth", disabled = function() return false end }, get, ctx) },
+      { true, "turn on Low health color first" })
 
-  local off, reason, problem = D({ disabled = function() error("boom") end }, values, options)
-  T.eq({ off, reason }, { false }, "an error counts as on")
-  T.ok(problem and problem:find("boom", 1, true), "and says what failed")
-  off, reason, problem = D({ requires = "nope" }, values, options)
-  T.eq({ off, reason }, { false }, "requires naming no option: on")
-  T.ok(problem and problem:find("nope", 1, true))
-  off, reason, problem = D({ requires = { is = 1 } }, values, options)
-  T.ok(off == false and problem ~= nil, "requires without a key: on")
+    local off, reason, problem = D({ disabled = function() error("boom") end }, get, plain)
+    T.eq({ off, reason }, { false }, "an error counts as on")
+    T.ok(problem and problem:find("boom", 1, true), "and says what failed")
+    off, reason, problem = D({ requires = "nope" }, get, plain)
+    T.eq({ off, reason }, { false }, "requires naming no option: on")
+    T.ok(problem and problem:find("nope", 1, true))
+    off, reason, problem = D({ requires = { is = 1 } }, get, plain)
+    T.ok(off == false and problem ~= nil, "requires without a key: on")
+  end)
+  Registry.plugins[ID] = before
+  if not ok then error(err, 0) end
 end)
 
 KeystoneSpec("Design: settings sections and groups", function(T, ns)
@@ -226,6 +241,28 @@ KeystoneSpec("Design: settings sections and groups", function(T, ns)
   T.eq(shape(OG.Plan({ { key = "x", type = "toggle" }, { type = "group", label = "G", children = {
     { type = "group", label = "H", children = { { key = "y", type = "toggle" } } } } } }, true)),
     { "row:x:nil:0", "group:G:nil:0", "group:H:nil:1", "row:y:nil:2" }, "no headers: no sections")
+
+  -- hidden as a function: kept on every page, asked when the page lays itself out (OG.Gone).
+  local function no() return false end
+  local function yes() return true end
+  local dyn = OG.Plan({
+    { type = "header", label = "Look" },
+    { type = "group", label = "Panes", children = {
+      { key = "p1", type = "toggle", hidden = no }, { key = "p2", type = "toggle", hidden = yes } } },
+    { type = "header", label = "Gone", hidden = yes },
+    { key = "q", type = "toggle" },
+    { type = "header", label = "Empty" },
+    { key = "r", type = "toggle", hidden = yes },
+  }, false)
+  T.eq(#dyn, 8, "function-hidden options stay in the plan")
+  T.ok(dyn[3].hide == no and dyn[3].from.key == "p1", "with the function and the option")
+  local ask = function(e) return e.hide() end
+  local gone = OG.Gone(dyn, ask)
+  T.eq({ gone[1], gone[2], gone[3], gone[4], gone[5], gone[6], gone[7], gone[8] },
+    { nil, nil, nil, true, true, true, true, true }, "hidden rows, a hidden header's section, a header left empty")
+  local all2 = OG.Gone(dyn, function(e) return e.from.key == "p1" or e.from.key == "p2" end)
+  T.eq({ all2[2], all2[1] }, { true, true }, "a group, then its header, with no row left shown")
+  T.eq(next(OG.Gone(plan, ask)), nil, "nothing to ask: nothing gone")
 
   local changed = { a = true, b = true, c = true, g = true }
   T.eq(OG.SectionChanges(plan, 2, changed), 2, "rows before the first header count for no section")

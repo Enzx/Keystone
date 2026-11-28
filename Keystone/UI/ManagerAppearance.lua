@@ -7,34 +7,111 @@ local Util, Theme, W, Storage, Feedback =
 
 -- Appearance page ----------------------------------------------------------------------------------------------
 -- Everyday choices on top (theme gallery, accent, size, feedback, profile); the rest under a collapsed
--- Advanced section (controls, window frame, panel art, opacity, textures, font).
-local ADVANCED_DEFAULT_ALPHA = 0.94
+-- Advanced section (controls, window frame, opacity, panel art, textures, font and text style). Every Appearance
+-- choice is an option declared once (Theme.UI_OPTIONS) and drawn by the option page (OptionsGen:List over the
+-- profile's ui table, page id "keystone.appearance"), so its rows have a note and a Reset as every other setting's.
+local APPEARANCE_PAGE = "keystone.appearance"
+local THEME_KEYS = { "accentMode", "accent", "density", "fontScale" }
+local FEEDBACK_KEYS = { "intensity", "reducedMotion", "sound", "colorblind" }
+local ADVANCED_KEYS = { "controls", "window", "alpha", "panelArt", "panelBackground", "panelBorder", "statusbar", "font",
+  "textStyle" }
+-- Choices whose first value, "Theme default", is stored as nothing.
+local EMPTY_IS_UNSET = { controls = true, window = true, textStyle = true }
 
--- A slider fires for every step while it is dragged, and each theme change restyles every widget and plugin
--- binding. Apply at most once a frame, with the latest value (so the value it stops at is always applied).
-local pendingUI
-local function setUISoon(key, value)
-  local first = pendingUI == nil
-  pendingUI = pendingUI or {}
-  pendingUI[key] = value
-  if not first then return end
-  C_Timer.After(0, function()
-    local values = pendingUI
-    pendingUI = nil
-    for k, v in pairs(values) do Theme:UI()[k] = v end
-    Theme:Changed()
-  end)
+local function options(keys)
+  local out = {}
+  for _, key in ipairs(keys) do out[#out + 1] = Theme.UIOption(key) end
+  return out
+end
+local function ui() return Theme:UI() end
+local function defaults() return Storage.PROFILE_DEFAULTS.ui end
+
+-- Whether an Appearance choice holds its default (the profile's default, or nothing: the theme's).
+local function isDefault(key, v)
+  if v == nil or v == "" then return true end
+  if key == "panelArt" and type(v) ~= "string" then return true end -- anything but a texture value: the theme's
+  local d = defaults()[key]
+  if type(v) == "number" and type(d) == "number" then return math.abs(v - d) < 0.0001 end
+  return d ~= nil and v == d
 end
 
 -- How many advanced settings differ from their defaults (shown on the collapsed header).
-function Manager.AdvancedChanges(ui)
+function Manager.AdvancedChanges(values)
   local n = 0
-  for _, key in ipairs({ "controls", "window", "panelBackground", "panelBorder", "statusbar", "font", "textStyle" }) do
-    if ui[key] ~= nil and ui[key] ~= "" then n = n + 1 end
+  for _, key in ipairs(ADVANCED_KEYS) do
+    if not isDefault(key, values[key]) then n = n + 1 end
   end
-  if ui.panelArt ~= nil then n = n + 1 end
-  if ui.alpha and math.abs(ui.alpha - ADVANCED_DEFAULT_ALPHA) > 0.001 then n = n + 1 end
   return n
+end
+
+-- Stores one Appearance choice (value nil: its default) and draws everything again. The page's sliders hand over at
+-- most one value a frame (OptionsGen), so a drag restyles once a frame with the latest value.
+local function setUI(key, value)
+  if value == "" then value = nil end
+  if key == "panelArt" then return ns.ArtBrowser:SetPanelArt(value) end
+  if value == nil then value = defaults()[key] end
+  ui()[key] = value
+  if key == "controls" and Theme:ControlsWanted() ~= Theme:Controls() then
+    Feedback:Toast({ text = "Controls change after a reload", sub = "Checkboxes, dropdowns and sliders are built once per session",
+      kind = "info", action = { label = "Reload", fn = function() ReloadUI() end } })
+  end
+  Theme:Changed()
+  if key == "intensity" then
+    Feedback:Toast({ text = "Feedback intensity: " .. tostring(value), kind = "info", priority = "low" })
+  end
+  return true
+end
+
+-- The rows' store: the profile's ui table.
+local uiStore = {
+  Get = function(key)
+    local v = ui()[key]
+    if key == "panelArt" then return type(v) == "string" and v or nil end
+    if v == nil and EMPTY_IS_UNSET[key] then return "" end
+    if v == nil then return defaults()[key] end
+    return v
+  end,
+  Set = setUI,
+  IsInherited = function(key) return isDefault(key, ui()[key]) end,
+  InheritLabel = function(opt)
+    if opt.key == "panelArt" then
+      local themeArt = Theme:ThemeArt()
+      return "theme default" .. (themeArt and (": " .. ns.ArtBrowser.LabelFor(themeArt)) or " (none)")
+    end
+    if defaults()[opt.key] ~= nil then return "default" end
+    return "theme default"
+  end,
+  -- The choices' dependencies, over these values (the accent color is the Custom accent's).
+  IsDisabled = function(opt)
+    local req = opt.requires
+    if type(req) == "table" and req.key and req.is ~= nil then
+      local v = ui()[req.key]
+      if v == nil then v = defaults()[req.key] end
+      if v ~= req.is then return true, req.reason end
+    end
+    return false
+  end,
+  Note = function(opt)
+    local spec = opt.key == "panelArt" and Theme.PanelArtSpec(ui().panelArt)
+    if type(spec) == "table" and not ns.Media:ArtAvailable(spec) then return "not on this client: the theme's is used" end
+    return nil
+  end,
+}
+
+-- Everything under Advanced back to the theme's, with an Undo toast.
+local function resetAdvanced()
+  local saved = {}
+  for _, key in ipairs(ADVANCED_KEYS) do
+    saved[key] = ui()[key]
+    ui()[key] = defaults()[key]
+  end
+  Theme:Changed()
+  Manager:RefreshAppearance()
+  Feedback:Toast({ text = "Advanced settings reset to the theme", kind = "success", action = { label = "Undo", fn = function()
+    for _, key in ipairs(ADVANCED_KEYS) do ui()[key] = saved[key] end
+    Theme:Changed()
+    Manager:RefreshAppearance()
+  end } })
 end
 
 function Manager:CreateAppearancePage()
@@ -43,11 +120,12 @@ function Manager:CreateAppearancePage()
   local scroll = W.Scroll(page)
   scroll:SetAllPoints()
   local host = scroll.content
-  local ui = function() return Theme:UI() end
+  local CONTROL_X = ns.OptionsGen.CONTROL_X
 
-  -- A column of rows and section headers inside a frame, top to bottom. Items are placed by col.layout(), again
-  -- whenever the page refreshes: row heights follow the density, and a block's height may change (the gallery
-  -- when a theme is registered later). col.y is the column's height after the last layout.
+  -- A column of rows, section headers and blocks inside a frame, top to bottom. Items are placed by col.layout(),
+  -- again whenever the page refreshes: row heights follow the density, and a block's height may change (the
+  -- gallery when a theme is registered later, an option page whose note wraps). col.y is the column's height after
+  -- the last layout. Rows' controls start where the option pages' do (OptionsGen.CONTROL_X).
   local function column(frame)
     local col = { y = 0, items = {} }
     function col.row(labelText, build)
@@ -57,7 +135,7 @@ function Manager:CreateAppearancePage()
       label:SetPoint("LEFT", 0, 0)
       label:SetText(labelText)
       r.control = build(r)
-      r.control:SetPoint("LEFT", 180, 0)
+      r.control:SetPoint("LEFT", CONTROL_X, 0)
       col.items[#col.items + 1] = { frame = r, kind = "row" }
       return r
     end
@@ -71,7 +149,24 @@ function Manager:CreateAppearancePage()
     function col.block(f, height)
       col.items[#col.items + 1] = { frame = f, kind = "block", height = height }
     end
-    -- Rows are a row tall with a gap above and below; a section header (26 px) has a gap above it and below it.
+    -- An option page of Appearance choices, as a block that follows the page's height.
+    function col.options(keys)
+      local p = ns.OptionsGen:List(frame, APPEARANCE_PAGE, options(keys), uiStore)
+      p:ClearAllPoints()
+      p:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+      col.block(p, function() return p:GetHeight() + Theme:M("gap") end)
+      -- The page grows when a row's note wraps or an error shows: the column follows.
+      p:HookScript("OnSizeChanged", function(_, _, h)
+        if p.laidOut ~= h then
+          p.laidOut = h
+          if page:IsShown() then page.Refresh() end
+        end
+      end)
+      col.pages = col.pages or {}
+      col.pages[#col.pages + 1] = p
+      return p
+    end
+    -- Rows are a row tall with a gap above and below; a section header has a gap above it and below it.
     function col.layout()
       local y, rowH, gap = 0, Theme:M("row"), Theme:M("gap")
       for _, it in ipairs(col.items) do
@@ -83,7 +178,7 @@ function Manager:CreateAppearancePage()
         elseif it.kind == "section" then
           local above = y > 0 and gap or 0
           f:SetPoint("TOPLEFT", 0, -(y + above))
-          y = y + above + 26 + gap
+          y = y + above + W.SECTION_H + gap
         else
           f:SetPoint("TOPLEFT", 0, -y)
           y = y + (type(it.height) == "function" and it.height() or it.height)
@@ -100,46 +195,10 @@ function Manager:CreateAppearancePage()
   main.section("Theme")
   local gallery = self:ThemeGallery(host)
   main.block(gallery, function() return gallery:GetHeight() + 14 end)
-
-  local accentRow = main.row("Accent", function(r)
-    return W.Segmented(r, { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } },
-      function(v) Theme:SetUI("accentMode", v) end)
-  end)
-  local swatch = W.ColorSwatch(accentRow, function(hex)
-    ui().accent = hex
-    ui().accentMode = "custom"
-    Theme:Changed()
-    accentRow.control:SetValue("custom")
-  end)
-  swatch:SetPoint("LEFT", accentRow.control, "RIGHT", 10, 0)
-  local densityRow = main.row("Density", function(r)
-    return W.Segmented(r, { { value = "comfortable", text = "Comfortable" }, { value = "compact", text = "Compact" } },
-      function(v) Theme:SetUI("density", v) end)
-  end)
-  local scaleRow = main.row("Font scale", function(r)
-    local s = W.Slider(r, 0.8, 1.4, 0.05, function(v) setUISoon("fontScale", v) end)
-    s:SetWidth(200)
-    return s
-  end)
+  main.options(THEME_KEYS)
 
   main.section("Feedback and accessibility")
-  local intensityRow = main.row("Feedback", function(r)
-    return W.Segmented(r, { { value = "off", text = "Off" }, { value = "subtle", text = "Subtle" }, { value = "normal", text = "Normal" }, { value = "expressive", text = "Expressive" } },
-      function(v)
-        Theme:SetUI("intensity", v)
-        Feedback:Toast({ text = "Feedback intensity: " .. v, kind = "info", priority = "low" })
-      end)
-  end)
-  local toggles = {}
-  for _, def in ipairs({
-    { key = "reducedMotion", label = "Reduced motion" },
-    { key = "sound", label = "Sounds (SFX channel, muted in combat)" },
-    { key = "colorblind", label = "Colorblind-safe status colors" },
-  }) do
-    toggles[def.key] = main.row(def.label, function(r)
-      return W.Toggle(r, function(v) Theme:SetUI(def.key, v) end)
-    end)
-  end
+  main.options(FEEDBACK_KEYS)
 
   main.section("Profile and layout")
   local profileRow = main.row("Profile", function(r)
@@ -157,7 +216,7 @@ function Manager:CreateAppearancePage()
   end })
   newBox:SetWidth(140)
   newBox:SetPoint("LEFT", profileRow.control, "RIGHT", 10, 0)
-  W.Tip(newBox, "New profile", "Type a name and press Enter to copy the current profile.")
+  W.Tip(newBox, "New profile", "type a name and press Enter to copy the current profile")
   -- Profiles that can go: not the one in use, not Default (Storage:DeleteProfile refuses both). Picking one asks
   -- first; the dropdown shows no choice again afterwards.
   local deleteRow = main.row("Delete profile", function(r)
@@ -177,14 +236,14 @@ function Manager:CreateAppearancePage()
     return d
   end)
   deleteRow.control:SetWidth(160)
-  W.Tip(deleteRow.control, "Delete profile", "Removes a profile other than the one in use. Characters on it go back to Default.")
+  W.Tip(deleteRow.control, "Delete profile", "removes a profile other than the one in use; characters on it go back to Default")
   -- The whole profile in use back to its defaults (UI/Reset.lua): asks first, then offers Undo. Muted while there is
   -- nothing to reset.
   local resetRow = main.row("Reset profile", function(r)
     return W.Button(r, "Reset everything", "danger", function() Manager:ConfirmResetEverything() end)
   end)
   W.Tip(resetRow.control, "Reset everything",
-    "Every plugin's settings, panel places and sizes, element styles, the theme and every Appearance choice on this profile go back to their defaults. Asks first; Undo after.")
+    "every plugin's settings, panel places and sizes, element styles, the theme and every Appearance choice on this profile go back to their defaults; asks first, Undo after")
 
   local presetRow = main.row("Layout preset", function(r)
     return W.Dropdown(r, function()
@@ -212,7 +271,7 @@ function Manager:CreateAppearancePage()
   end })
   presetBox:SetWidth(140)
   presetBox:SetPoint("LEFT", presetRow.control, "RIGHT", 10, 0)
-  W.Tip(presetBox, "Save layout preset", "Type a name and press Enter to save the current panel positions.")
+  W.Tip(presetBox, "Save layout preset", "type a name and press Enter to save the current panel positions")
   local presetDelete = W.Button(presetRow, "Delete", "ghost", function()
     local name = presetRow.control:GetValue()
     if name and ns.Layout:DeletePreset(name) then presetRow.control:SetValue(nil) end
@@ -242,98 +301,28 @@ function Manager:CreateAppearancePage()
     page.Refresh()
   end)
   expander:SetPoint("RIGHT", host, "RIGHT", -12, 0)
-  main.block(expander, 34)
+  main.block(expander, W.SECTION_H + 8)
 
   -- Placed below the main column by page.Refresh, once the column has been laid out.
   local adv = CreateFrame("Frame", nil, host)
   adv:SetPoint("RIGHT", host, "RIGHT")
   local a = column(adv)
-
-  local controlsRow = a.row("Controls", function(parent)
-    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard" }, { value = "keystone", text = "Keystone" } },
-      function(v)
-        Theme:UI().controls = v ~= "theme" and v or nil
-        if Theme:ControlsWanted() ~= Theme:Controls() then
-          Feedback:Toast({ text = "Controls change after a reload", sub = "Checkboxes, dropdowns and sliders are built once per session",
-            kind = "info", action = { label = "Reload", fn = function() ReloadUI() end } })
-        end
-        page.Refresh()
-      end)
-  end)
-  local windowRow = a.row("Window frame", function(parent)
-    return W.Segmented(parent, { { value = "theme", text = "Theme default" }, { value = "blizzard", text = "Blizzard window" }, { value = "plain", text = "Plain" } },
-      function(v) Theme:SetUI("window", v ~= "theme" and v or nil) page.Refresh() end)
-  end)
-  W.Tip(windowRow.control, "Window frame", "Blizzard window: the game's own frame with title bar and close button, as the options and profession windows have. Plain: the theme's own border.")
-  local artRow = a.row("Panel art", function(parent)
-    return W.Button(parent, "Choose...", "default", function() ns.ArtBrowser:Show() end)
-  end)
-  local artName = W.Text(artRow, "body", "text2")
-  artName:SetPoint("LEFT", artRow.control, "RIGHT", 10, 0)
-  local alphaRow = a.row("Panel opacity", function(r)
-    local s = W.Slider(r, 0.6, 1, 0.01, function(v) setUISoon("alpha", v) end)
-    s:SetWidth(200)
-    return s
-  end)
-  -- Texture and font overrides: "" = the theme's own choice.
-  local mediaRows = {}
-  for _, def in ipairs({
-    { key = "panelBackground", label = "Panel background", mediatype = "background" },
-    { key = "panelBorder", label = "Panel border", mediatype = "border" },
-    { key = "statusbar", label = "Bar texture", mediatype = "statusbar" },
-    { key = "font", label = "Font", mediatype = "font" },
-  }) do
-    local r = a.row(def.label, function(parent)
-      return W.Dropdown(parent, function()
-        local items = { { value = "", text = "Theme default" } }
-        for _, name in ipairs(ns.Media:List(def.mediatype)) do items[#items + 1] = { value = name, text = name } end
-        return items
-      end, function(v) Theme:SetUI(def.key, v ~= "" and v or nil) page.Refresh() end)
-    end)
-    r.control:SetWidth(240)
-    mediaRows[def.key] = r
-  end
-  -- Text over the game: outline, shadow or both, for every element (unit frames can override it).
-  local textStyleRow = a.row("Text style", function(parent)
-    return W.Dropdown(parent, function()
-      local items = { { value = "", text = "Theme default" } }
-      for _, it in ipairs(Theme.TEXT_STYLE_LIST) do items[#items + 1] = it end
-      return items
-    end, function(v) Theme:SetUI("textStyle", v ~= "" and v or nil) page.Refresh() end)
-  end)
-  textStyleRow.control:SetWidth(240)
-  local resetAdvanced = W.Button(adv, "Reset advanced to theme", "ghost", function()
-    local saved = {}
-    for _, key in ipairs({ "controls", "window", "panelArt", "panelBackground", "panelBorder", "statusbar", "font", "alpha", "textStyle" }) do
-      saved[key] = ui()[key]
-      ui()[key] = nil
-    end
-    ui().alpha = ADVANCED_DEFAULT_ALPHA
-    Theme:Changed()
-    page.Refresh()
-    Feedback:Toast({ text = "Advanced settings reset to the theme", kind = "success", action = { label = "Undo", fn = function()
-      for key, v in pairs(saved) do ui()[key] = v end
-      Theme:Changed()
-      page.Refresh()
-    end } })
-  end)
-  a.block(resetAdvanced, 34)
+  -- Controls, window frame, panel opacity, panel art, textures, font and text style (nil: the theme's own).
+  a.options(ADVANCED_KEYS)
+  local resetAdvancedBtn = W.Button(adv, "Reset advanced to theme", "ghost", resetAdvanced)
+  a.block(resetAdvancedBtn, W.SECTION_H + 8)
   -- Every element's look and Advanced choices (made in the mover's style popover) back to Match theme: asks first,
   -- then offers Undo. Muted while no element has a style of its own.
   local resetElements = W.Button(adv, "Reset all element styles", "ghost", function() Manager:ConfirmResetElements() end)
-  W.Tip(resetElements, "Reset all element styles", "Every element's look and Advanced choices go back to Match theme. Their settings stay.")
-  a.block(resetElements, 34)
-
-  -- A slider the player is dragging keeps its thumb: the refresh a theme change brings would set it back to the
-  -- value applied a frame ago.
-  local function showValue(slider, v)
-    if slider.IsDraggingThumb and slider:IsDraggingThumb() then return end
-    slider:SetValue(v)
-  end
+  W.Tip(resetElements, "Reset all element styles", "every element's look and Advanced choices go back to Match theme; their settings stay")
+  a.block(resetElements, W.SECTION_H + 8)
 
   function page.Refresh()
     -- The gallery first: a theme registered since the last refresh adds a card and changes its height.
     gallery:Refresh()
+    -- The option rows first: their height is part of the columns'.
+    for _, p in ipairs(main.pages or {}) do p:Refresh() end
+    for _, p in ipairs(a.pages or {}) do p:Refresh() end
     local baseHeight = main.layout()
     adv:SetPoint("TOPLEFT", 0, -baseHeight)
     local advHeight = a.layout()
@@ -345,30 +334,11 @@ function Manager:CreateAppearancePage()
     expander:SetHint(changed > 0 and (changed .. " changed") or "")
     scroll:SetContentHeight(baseHeight + (open and advHeight or 0) + 10)
 
-    accentRow.control:SetValue(ui().accentMode)
-    swatch:SetValue(ui().accent)
-    densityRow.control:SetValue(ui().density)
-    showValue(scaleRow.control, ui().fontScale or 1)
-    intensityRow.control:SetValue(ui().intensity)
-    for key, r in pairs(toggles) do r.control:SetValue(ui()[key]) end
     profileRow.control:SetValue(Storage.profileName)
     deleteRow.control:SetValue(nil)
     resetRow.control:SetEnabled(ns.Reset:Counts().total > 0)
     local current = presetRow.control:GetValue()
     presetRow.control:SetValue(current and Storage.profile.layoutPresets[current] and current or nil)
-
-    controlsRow.control:SetValue(ui().controls or "theme")
-    windowRow.control:SetValue(ui().window or "theme")
-    local art = ui().panelArt
-    if art == false then artName:SetText("none")
-    elseif type(art) == "table" then artName:SetText(ns.ArtBrowser.LabelFor(art) .. (ns.Media:ArtAvailable(art) and "" or "  (not on this client: theme default used)"))
-    else
-      local themeArt = Theme:PanelArt()
-      artName:SetText("theme default" .. (themeArt and (": " .. ns.ArtBrowser.LabelFor(themeArt)) or " (none)"))
-    end
-    showValue(alphaRow.control, ui().alpha or ADVANCED_DEFAULT_ALPHA)
-    for key, r in pairs(mediaRows) do r.control:SetValue(ui()[key] or "") end
-    textStyleRow.control:SetValue(ui().textStyle or "")
     resetElements:SetEnabled(next(Storage.profile.elements) ~= nil)
   end
   return page

@@ -85,14 +85,17 @@ KeystoneSpec("Status bar: too narrow for both groups, cells drop from the end of
   T.eq(#out.left + #out.right, 3, "an exact fit keeps every cell")
 end)
 
+-- The secure buttons go away before combat when the rules may hide the bar then: the host's reading of the rules
+-- (ctx:RulesMayHide(rule, "combat") is Layout.MayApply(rule, "hide", "combat")), which replaced the bar's own reader.
 KeystoneSpec("Status bar: do the visibility rules hide the bar in combat", function(T, ns)
-  local P = ns.StatusPack
-  T.eq(P.HidesInCombat("[combat] hide; show"), true)
-  T.eq(P.HidesInCombat("show"), false)
-  T.eq(P.HidesInCombat(""), false, "no rules: shown")
-  T.eq(P.HidesInCombat("[nocombat] hide; show"), false)
-  T.eq(P.HidesInCombat("[mod:alt] show; hide"), true, "hidden in combat unless alt is held")
-  T.eq(P.HidesInCombat("[combat] show; hide"), false, "a sure clause decides first")
-  T.eq(P.HidesInCombat("[combat, mounted] hide; fade"), true, "might apply in combat")
-  T.eq(P.HidesInCombat("fade; hide"), false, "an unconditional clause ends the rules")
+  local function hides(rule) return ns.Layout.MayApply(rule, "hide", "combat") end
+  T.eq(hides("[combat] hide; show"), true)
+  T.eq(hides("show"), false)
+  T.eq(hides(""), false, "no rules: shown")
+  T.eq(hides("[nocombat] hide; show"), false)
+  T.eq(hides("[mod:alt] show; hide"), true, "hidden in combat unless alt is held")
+  T.eq(hides("[combat] show; hide"), false, "a sure clause decides first")
+  T.eq(hides("[combat, mounted] hide; fade"), true, "might apply in combat")
+  T.eq(hides("fade; hide"), false, "an unconditional clause ends the rules")
+  T.eq(ns.StatusPack.HidesInCombat, nil, "the bar has no reader of its own any more")
 end)

@@ -65,3 +65,59 @@ KeystoneSpec("Docking: default docks count, so a panel never docks to one hangin
   T.ok(not L.Loops(layout, "unit.player", "unit.pet"), "the pet was moved away: docking to it is fine")
   T.ok(not L.Loops(layout, "unit.target", "UIParent"))
 end)
+
+KeystoneSpec("Edge panels: the nearest of the four edges", function(T, ns)
+  local L = ns.Layout
+  T.eq(L.NearestEdge(960, 1000, 1920, 1080), "TOP")
+  T.eq(L.NearestEdge(960, 60, 1920, 1080), "BOTTOM")
+  T.eq(L.NearestEdge(40, 540, 1920, 1080), "LEFT")
+  T.eq(L.NearestEdge(1880, 300, 1920, 1080), "RIGHT")
+  T.eq(L.NearestEdge(540, 540, 1080, 1080), "TOP", "a tie goes to the top or bottom")
+  T.eq(L.NearestEdge(20, 20, 1920, 1080), "BOTTOM", "in a corner, the nearer edge: equal, so the bottom")
+  T.eq(L.NearestEdge(10, 30, 1920, 1080), "LEFT")
+end)
+
+KeystoneSpec("Attaching: dropped inside a holder, the front one wins", function(T, ns)
+  local L = ns.Layout
+  local holders = { { id = "panes.2", rect = rect(200, 600, 300, 300) }, { id = "panes.1", rect = rect(100, 700, 800, 600) } }
+  T.eq(L.AttachCandidate(rect(220, 580, 100, 20), holders),
+    { point = "TOPLEFT", rel = "panes.2", relPoint = "TOPLEFT", x = 20, y = -20 }, "the first holder listed is in front")
+  T.eq(L.AttachCandidate(rect(600, 680, 100, 20), holders).rel, "panes.1", "only the big one holds it")
+  T.eq(L.AttachCandidate(rect(1000, 680, 100, 20), holders), nil, "outside every holder")
+  T.eq(L.AttachCandidate(rect(40, 680, 100, 20), holders), nil, "its centre decides: overlapping the edge isn't enough")
+  T.eq(L.AttachCandidate(rect(220, 580, 100, 20), holders, 2).x, 10, "offsets in the panel's own scale")
+end)
+
+KeystoneSpec("Attaching: an attachment is TOPLEFT to TOPLEFT on a holder", function(T, ns)
+  local L = ns.Layout
+  local holds = function(id) return id == "panes.1" end
+  T.ok(L.IsAttachment({ point = "TOPLEFT", rel = "panes.1", relPoint = "TOPLEFT", x = 5, y = -5 }, holds))
+  T.ok(not L.IsAttachment({ point = "TOPLEFT", rel = "panes.1", relPoint = "BOTTOMLEFT" }, holds), "docked below it")
+  T.ok(not L.IsAttachment({ point = "TOPLEFT", rel = "xp.bar", relPoint = "TOPLEFT" }, holds), "not a holder")
+  T.ok(not L.IsAttachment({ point = "TOPLEFT", rel = "UIParent", relPoint = "TOPLEFT" }, holds))
+  T.ok(not L.IsAttachment(nil, holds))
+  T.eq(L.ChildrenOf({ a = { rel = "panes.1" }, b = { rel = "UIParent" }, c = { rel = "panes.1" }, ["panes.1"] = { rel = "x" } }, "panes.1"),
+    { "a", "c" }, "the panels hanging directly from one, sorted")
+end)
+
+KeystoneSpec("Secure panels lock what they hang from", function(T, ns)
+  local S = ns.Layout.SecureHolders
+  local layout = {
+    ["unit.player"] = { rel = "panes.2" }, ["panes.2"] = { rel = "panes.1" }, ["panes.1"] = { rel = "UIParent" },
+    ["xp.bar"] = { rel = "panes.1" }, ["panes.3"] = { rel = "UIParent" },
+  }
+  T.eq(S(layout, { ["unit.player"] = true }), { ["panes.1"] = true, ["panes.2"] = true }, "the chain up to the screen")
+  T.eq(S(layout, {}), {}, "nothing secure, nothing locked")
+  T.eq(S({ a = { rel = "b" }, b = { rel = "a" } }, { a = true }), { b = true }, "a loop ends")
+  T.eq(S({ a = { rel = "gone" } }, { a = true }), { gone = true }, "a holder not made yet still counts")
+end)
+
+KeystoneSpec("Drawing a rectangle: snapped, kept on the screen, a click is nothing", function(T, ns)
+  local D = ns.Layout.DrawnRect
+  T.eq(D(100, 500, 400, 200, 1920, 1080, 1), { l = 100, r = 400, t = 500, b = 200 }, "any two corners")
+  T.eq(D(103, 205, 397, 498, 1920, 1080, 8), { l = 104, r = 400, t = 496, b = 208 }, "edges on the grid")
+  T.eq(D(-50, -20, 300, 2000, 1920, 1080, 1), { l = 0, r = 300, t = 1080, b = 0 }, "kept on the screen")
+  T.eq(D(100, 100, 110, 300, 1920, 1080, 1), nil, "narrower than 16")
+  T.eq(D(100, 100, 100, 100, 1920, 1080, 8), nil, "a click")
+  T.eq(D(100, 100, 130, 130, 1920, 1080, 1, 40), nil, "a minimum of the caller's")
+end)

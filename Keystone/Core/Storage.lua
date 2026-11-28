@@ -4,30 +4,9 @@ local Util = ns.Util
 local Storage = {}
 ns.Storage = Storage
 
-Storage.PROFILE_DEFAULTS = {
-  plugins = {},          -- id -> false when disabled by the user (nil = default on)
-  pins = {},             -- capability -> provider id
-  thirdParty = {},       -- addon name -> true/false (desired state for characters on this profile)
-  adapterFeatures = {},  -- adapter id -> { feature -> bool }
-  skins = {},            -- adapter id -> false to skip theming that addon
-  data = {},             -- plugin id -> free-form plugin data (defaults merged)
-  settings = {},         -- plugin id -> option overrides (nil = inherited)
-  layout = {},           -- panel id -> { point, rel, relPoint, x, y, w, h, scale }
-  layoutPresets = {},    -- name -> { layout = <copy of layout>, saved = time() }
-  elements = {},         -- panel id -> { look = key, advanced = { statusbar, font, background, border } } (UI/Elements.lua)
-  ui = {
-    theme = "Modern Dark",
-    accentMode = "theme",  -- theme | class | custom
-    accent = "5B8CFF",
-    density = "comfortable",
-    intensity = "normal",  -- off | subtle | normal | expressive
-    alpha = 0.94,
-    fontScale = 1,
-    reducedMotion = false,
-    sound = false,
-    colorblind = false,
-  },
-}
+-- A fresh profile: plugins, pins, thirdParty, adapterFeatures, skins, data, settings, layout, layoutPresets, elements
+-- and ui, each described once in Core/Profile.lua (with its import check, part, reset and re-apply).
+Storage.PROFILE_DEFAULTS = ns.Profile.Defaults()
 
 -- Key of this character's slot in KeystoneDB.chars.
 -- WoW: Forever (regional unique names) has no realms: a character is its name and surname, unique per

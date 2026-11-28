@@ -249,6 +249,14 @@ end
 local HUD_COLORBLIND = { good = COLORBLIND.success, fair = COLORBLIND.warning, poor = COLORBLIND.danger }
 Theme.HUD_ROLES = { "title", "value", "label", "hint", "good", "fair", "poor", "info" }
 
+-- The color of a status tier on an element (a reading's good, fair or poor: latency, durability, a timer running
+-- out), from the theme's semantic tokens (success, warning, danger), colorblind-safe when asked. Tooltips use the
+-- tooltip roles of the same names (Theme:HudHex). Anything else: the theme's text color.
+Theme.STATUS_TOKENS = { good = "success", fair = "warning", poor = "danger" }
+function Theme:StatusHex(tier)
+  return self:Hex(Theme.STATUS_TOKENS[tier] or "text")
+end
+
 function Theme:HudHex(role)
   if self:UI().colorblind and HUD_COLORBLIND[role] then return HUD_COLORBLIND[role] end
   return lookup(self:Name(), "hud", role) or lookup("Modern Dark", "hud", role) or "FFFFFF"
@@ -349,6 +357,36 @@ function Theme:ApplyFont(role, size, file, over, style, ...)
   end
 end
 
+-- The text block (K.Options.Text, ARCHITECTURE §7.9) ---------------------------------------------------------------
+-- A text block's size in points: size itself, or with percent the share of base (the element's usual size for that
+-- text), never under 6. Pure.
+function Theme.TextSize(size, percent, base)
+  if percent then return math.max(6, math.floor((base or 12) * (tonumber(size) or 100) / 100 + 0.5)) end
+  return tonumber(size) or base or 12
+end
+
+-- Applies a text block's values to font strings (nil ones are skipped), through ApplyFont. t: font (a media name; nil
+-- or "": the role's), size (points, or with percent a share of base), style (a TEXT_STYLES key; "keystone" or nil:
+-- the Appearance text style), color (hex; nil leaves each string's color), justify ("LEFT", "CENTER", "RIGHT"; nil
+-- leaves it), role (default "body"), over (text over the game or a bar fill: outlined, see ElementFont). ctx:ApplyText
+-- reads the values from a plugin's settings.
+function Theme:ApplyText(t, ...)
+  t = t or {}
+  local file = type(t.font) == "string" and t.font ~= "" and ns.Media:Fetch("font", t.font) or nil
+  local size = Theme.TextSize(t.size, t.percent, t.base)
+  local style = self.TEXT_STYLES[t.style or ""] and t.style or nil
+  self:ApplyFont(t.role or "body", size, file, t.over, style, ...)
+  local r, g, b
+  if type(t.color) == "string" and Util.IsHex(t.color) then r, g, b = Util.HexToRGB(t.color) end
+  for i = 1, select("#", ...) do
+    local fs = select(i, ...)
+    if fs then
+      if r then fs:SetTextColor(r, g, b) end
+      if t.justify then fs:SetJustifyH(t.justify) end
+    end
+  end
+end
+
 -- LibSharedMedia name and size of a role's font, for skinning addons that pick fonts by name.
 -- Returns nil when that font isn't registered (font pack missing), so skins leave the target's font alone.
 function Theme:FontFace(role)
@@ -363,8 +401,12 @@ end
 local FRAME_FALLBACK = { toast = "control", bar = "small", panel = "control", small = "control" }
 local PIXEL = { bg = "Solid", border = "Solid", pixel = true }
 
--- Resolved style for a frame kind: { bgFile, edgeFile, edgeSize, inset, tile, tileSize, tintBg, tintBorder, pixel }.
--- Panels and toasts take the user's background/border overrides (LibSharedMedia names).
+-- Resolved style for a frame kind: { bgFile, edgeFile, edgeSize, inset, tile, tileSize, tintBg, tintBorder, pixel,
+-- layout, look, noBg, noBorder, picture }.
+-- Panels and toasts take the user's background/border overrides: texture values (Media.ParseTexture), so a
+-- LibSharedMedia name as before, and for the border also ":line" (a thin line), ":none" (noBorder) and "layout:<name>"
+-- (one of the game's frames), for the background ":none" (noBg) and a picture (picture: the parsed value, which the
+-- panel draws as its art; bgFile is then plain). A value that can't be read counts as none given.
 -- themeName: resolve for another theme (previews); ui = false: ignore the user's overrides.
 -- has(layout) checks the client for nine-slice layouts (defaults to NineSliceUtil).
 function Theme:FrameStyle(kind, themeName, ui, has)
@@ -378,14 +420,28 @@ function Theme:FrameStyle(kind, themeName, ui, has)
   end
   s = s or PIXEL
   if ui == nil then ui = self:UI() end
+  local Media = ns.Media
   local bg, border = s.bg, s.border
   local overridden = false
+  local noBg, noBorder, picture, line, chosenLayout
   if ui and (kind == "panel" or kind == "toast") then
-    if ui.panelBackground and ui.panelBackground ~= "" then bg, overridden = ui.panelBackground, true end
-    if ui.panelBorder and ui.panelBorder ~= "" then border, overridden = ui.panelBorder, true end
+    local pb = ui.panelBackground and ui.panelBackground ~= "" and Media.ParseTexture(ui.panelBackground)
+    if pb and pb.source ~= "theme" then
+      overridden = true
+      if pb.source == "media" then bg = pb.name
+      elseif pb.source == "none" then noBg = true
+      elseif pb.source == "atlas" or pb.source == "file" then picture = pb end
+    end
+    local pr = ui.panelBorder and ui.panelBorder ~= "" and Media.ParseTexture(ui.panelBorder)
+    if pr and pr.source ~= "theme" then
+      overridden = true
+      if pr.source == "media" then border = pr.name
+      elseif pr.source == "none" then noBorder = true
+      elseif pr.source == "line" then line = true
+      elseif pr.source == "layout" then chosenLayout = pr.name end
+    end
   end
-  local Media = ns.Media
-  local bgFile = Media:Fetch("background", bg) or Media:Fetch("statusbar", bg) or Media.WHITE
+  local bgFile = (not picture and (Media:Fetch("background", bg) or Media:Fetch("statusbar", bg))) or Media.WHITE
   local edgeFile = Media:Fetch("border", border) or Media.WHITE
   local pixel = s.pixel == true and not overridden
   local edge = s.edge or 1
@@ -393,9 +449,15 @@ function Theme:FrameStyle(kind, themeName, ui, has)
     -- A chosen border texture needs room: thin styles get a standard 16 px edge, "Solid" stays 1 px.
     if edgeFile == Media.WHITE then edge, pixel = 1, true else edge = math.max(edge, 12) end
   end
-  -- The game's layout when the client has it and the user didn't choose their own background or border.
+  if line or noBorder then edge, pixel, edgeFile = 1, true, Media.WHITE end
+  -- The game's layout when the client has it and the user didn't choose their own background or border; or the
+  -- frame the user chose as the border (where the client lacks it, a thin line).
   local layout = s.layout
   if overridden or not (layout and Theme.WINDOWS[layout] and (has or clientHasLayout)(layout)) then layout = nil end
+  if chosenLayout then
+    if Theme.WINDOWS[chosenLayout] and (has or clientHasLayout)(chosenLayout) then layout = chosenLayout
+    else edge, pixel, edgeFile = 1, true, Media.WHITE end
+  end
   return {
     layout = layout, look = s.look,
     bgFile = bgFile, edgeFile = edgeFile, pixel = pixel, edgeSize = edge,
@@ -403,6 +465,7 @@ function Theme:FrameStyle(kind, themeName, ui, has)
     tile = s.tile or (overridden and bgFile ~= Media.WHITE) or false, tileSize = s.tileSize or 32,
     tintBg = s.tintBg ~= false and not (overridden and bg ~= s.bg and bgFile ~= Media.WHITE),
     tintBorder = s.tintBorder ~= false and not (overridden and border ~= s.border and edgeFile ~= Media.WHITE),
+    noBg = noBg, noBorder = noBorder, picture = picture,
   }
 end
 
@@ -534,13 +597,31 @@ function Theme:Controls()
   return self.controlsLatched
 end
 
--- Picture for panel backgrounds: the user's choice (Appearance > Panel art) if the client has it, else the
--- theme's first available candidate, else nil (plain backdrop). available(spec) defaults to Media:ArtAvailable.
+-- The art spec ({ atlas } or { file, coords }) of a panel art value (a texture value of kind "art", as every texture
+-- is stored: "atlas:...", "file:...", ":none"): false for Off, nil for the theme's and for anything that isn't a
+-- picture (an old stored form included: it resets to the theme's).
+function Theme.PanelArtSpec(value)
+  if type(value) ~= "string" then return nil end
+  local p = ns.Media.ParseTexture(value)
+  if not p then return nil end
+  if p.source == "none" then return false end
+  if p.source ~= "atlas" and p.source ~= "file" then return nil end
+  return { atlas = p.atlas, file = p.file, coords = p.coords }
+end
+
+-- Picture for panel backgrounds: the user's choice (Appearance > Panel art, ui.panelArt) if the client has it, else
+-- the theme's first available candidate, else nil (plain backdrop). available(spec) defaults to Media:ArtAvailable.
 function Theme:PanelArt(available)
   available = available or function(spec) return ns.Media:ArtAvailable(spec) end
-  local ui = self:UI()
-  if ui.panelArt == false then return nil end -- explicitly "none"
-  if type(ui.panelArt) == "table" and available(ui.panelArt) then return ui.panelArt end
+  local spec = Theme.PanelArtSpec(self:UI().panelArt)
+  if spec == false then return nil end -- explicitly "none"
+  if spec and available(spec) then return spec end
+  return self:ThemeArt(available)
+end
+
+-- The theme's own panel art (its first candidate the client has), whatever the player picked; nil when it has none.
+function Theme:ThemeArt(available)
+  available = available or function(spec) return ns.Media:ArtAvailable(spec) end
   local style = lookup(self:Name(), "frame", "panel")
   for _, spec in ipairs(style and style.art or {}) do
     if available(spec) then return spec end
@@ -560,9 +641,10 @@ function Theme:Motion(key)
   return (lookup(self:Name(), "motion", key) or 0.15) * scale
 end
 
-function Theme:Texture(key)
+-- own: the theme's own texture, without the player's Appearance choice.
+function Theme:Texture(key, own)
   local name = lookup(self:Name(), "texture", key) or "Keystone Flat"
-  local override = key == "statusbar" and self:UI().statusbar
+  local override = not own and key == "statusbar" and self:UI().statusbar
   if override and override ~= "" and ns.Media:Fetch("statusbar", override) then name = override end
   return ns.Media:Fetch("statusbar", name) or ns.Media.WHITE
 end
@@ -637,3 +719,50 @@ function Theme:SetUI(key, value)
   self:UI()[key] = value
   self:Changed()
 end
+
+-- The Appearance choices (the profile's ui table), declared once as options: the Appearance page draws them with
+-- the option page (OptionsGen), /ks theme, accent, density and feedback check their values with them, and the
+-- import check and Reset can read their ranges and choices here. A value equal to the profile's default
+-- (Storage.PROFILE_DEFAULTS.ui) counts as unset. Kept out of the page: theme (the gallery picks it).
+local function textStyleValues()
+  local list = { { value = "", text = "Theme default" } }
+  for _, it in ipairs(Theme.TEXT_STYLE_LIST) do list[#list + 1] = it end
+  return list
+end
+Theme.UI_OPTIONS = {
+  { key = "theme", type = "select", label = "Theme", hidden = true,
+    values = function() return Theme:List() end },
+  { key = "accentMode", type = "select", widget = "segmented", label = "Accent",
+    values = { { value = "theme", text = "Theme" }, { value = "class", text = "Class color" }, { value = "custom", text = "Custom" } } },
+  { key = "accent", type = "color", label = "Accent color",
+    requires = { key = "accentMode", is = "custom", reason = "set Accent to Custom first" } },
+  { key = "density", type = "select", widget = "segmented", label = "Density",
+    values = { { value = "comfortable", text = "Comfortable" }, { value = "compact", text = "Compact" } } },
+  { key = "fontScale", type = "range", label = "Font scale", min = 0.8, max = 1.4, step = 0.05, percent = "fraction" },
+  { key = "intensity", type = "select", widget = "segmented", label = "Feedback",
+    values = { { value = "off", text = "Off" }, { value = "subtle", text = "Subtle" }, { value = "normal", text = "Normal" },
+               { value = "expressive", text = "Expressive" } },
+    hint = "toasts, sounds and the attention pulse" },
+  { key = "reducedMotion", type = "toggle", label = "Reduced motion" },
+  { key = "sound", type = "toggle", label = "Sounds", hint = "on the SFX channel; muted in combat" },
+  { key = "colorblind", type = "toggle", label = "Colorblind-safe status colors" },
+  { key = "controls", type = "select", widget = "segmented", label = "Controls",
+    values = { { value = "", text = "Theme default" }, { value = "blizzard", text = "Blizzard" }, { value = "keystone", text = "Keystone" } },
+    hint = "checkboxes, dropdowns and sliders; changes after a reload" },
+  { key = "window", type = "select", widget = "segmented", label = "Window frame",
+    values = { { value = "", text = "Theme default" }, { value = "blizzard", text = "Blizzard window" }, { value = "plain", text = "Plain" } },
+    hint = "Blizzard window: the game's own frame with its title bar; Plain: the theme's own border" },
+  { key = "alpha", type = "range", label = "Panel opacity", min = 0.5, max = 1, step = 0.01 },
+  { key = "panelArt", type = "texture", kind = "art", label = "Panel art", ownTheme = true,
+    hint = "a picture stretched over every panel; open a game window first to pick from it" },
+  { key = "panelBackground", type = "texture", kind = "background", sources = { "theme", "media" }, none = false, ownTheme = true,
+    label = "Panel background" },
+  { key = "panelBorder", type = "texture", kind = "border", ownTheme = true, label = "Panel border" },
+  { key = "statusbar", type = "texture", kind = "statusbar", ownTheme = true, label = "Bar texture" },
+  { key = "font", type = "media", mediatype = "font", label = "Font", hint = "every text but figures, which keep the number font" },
+  { key = "textStyle", type = "select", label = "Text style", values = textStyleValues,
+    hint = "text over the game in every element (an element can have its own); not this window" },
+}
+local UI_OPTION = {}
+for _, opt in ipairs(Theme.UI_OPTIONS) do UI_OPTION[opt.key] = opt end
+function Theme.UIOption(key) return UI_OPTION[key] end

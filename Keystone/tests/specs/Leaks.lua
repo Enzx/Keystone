@@ -3,7 +3,7 @@
 -- in-game leak test (Keystone_Dev/Sandbox.lua) toggles every running one.
 --
 -- What loads offline: Keystone_Adapters (the default chat, Prat-3.0, Chattynator and Questie adapters, with stubbed
--- target addons) and Keystone_ChatTimestamps. Keystone_XPBar, Keystone_StatusBar, Keystone_UnitFrames,
+-- target addons) with a chat consumer from tests/fixtures/ChatProbe.lua. Keystone_XPBar, Keystone_StatusBar, Keystone_UnitFrames,
 -- Keystone_ClassicExtras and Keystone_RaidFrames build frames, textures, fonts and secure headers when they enable,
 -- which the host does not stub, so they are skipped here: /ks selftest toggles them in the game.
 local root = debug.getinfo(1, "S").source:match("^@(.-)Keystone[/\\]tests[/\\]specs[/\\][^/\\]+%.lua$") or ""
@@ -44,7 +44,7 @@ KeystoneSpec("Leaks: a sandbox plugin toggled 100 times, in and out of combat", 
   local first = ctx:Counts()
   T.eq(first, {
     listeners = 4, timers = 2, jobs = 1, provided = 1, hooks = 2, hooksInstalled = 2, themed = 1, panelsShown = 0,
-    secureQueued = 0,
+    secureQueued = 0, commands = 0,
   }, "two events, a unit event, a message, a timer, a ticker, a job, two hooks, a binding, a capability")
   KeystoneDevRunner.ToggleNodes(T, h.L, { "dev.sandbox" }, 100)
   T.eq(h.game.hooksInstalled, 2, "two real hooks in the game, each installed once")
@@ -74,6 +74,12 @@ KeystoneSpec("Leaks: a sandbox plugin toggled 100 times, in and out of combat", 
   T.eq(h.errors, {})
 end)
 
+-- A plugin that needs chat.frame, so the chat adapters run with a consumer.
+-- (a fresh entry per host: the host marks the entries it loaded)
+local function probe() return { name = "Keystone_ChatProbe", files = { "Keystone/tests/fixtures/ChatProbe.lua" }, version = "0.1.0",
+  meta = { Version = "0.1.0", Dependencies = "Keystone", ["X-Keystone-Id"] = "dev.chatprobe",
+    ["X-Keystone-Version"] = "0.1.0", ["X-Keystone-Api"] = "^1.0", ["X-Keystone-Requires"] = "chat.frame@^1" } } end
+
 local CHAT_ADDONS = {
   { label = "default chat" },
   { label = "Prat-3.0", addon = { name = "Prat-3.0", version = "3.9.117" } },
@@ -82,7 +88,7 @@ local CHAT_ADDONS = {
 
 KeystoneSpec("Leaks: the real plugins and adapters that load offline", function(T)
   for _, chat in ipairs(CHAT_ADDONS) do
-    local addons = { Host.Toc("Keystone_Adapters"), Host.Toc("Keystone_ChatTimestamps"), { name = "Questie", version = "12.12.0" } }
+    local addons = { Host.Toc("Keystone_Adapters"), probe(), { name = "Questie", version = "12.12.0" } }
     addons[#addons + 1] = chat.addon
     local h = Host.New({ addons = addons, fontFace = "Keystone" })
     local env = h.env
@@ -109,12 +115,12 @@ KeystoneSpec("Leaks: the real plugins and adapters that load offline", function(
 
     local ids = {}
     for i, id in ipairs(h.L.activeOrder) do ids[i] = id end
-    T.ok(h.L.active["chat.timestamps"], chat.label .. ": the timestamps plugin runs")
+    T.ok(h.L.active["dev.chatprobe"], chat.label .. ": the chat consumer runs")
     T.ok(h.L.active["adapter.questie"], chat.label .. ": the Questie adapter runs")
     KeystoneDevRunner.ToggleNodes(T, h.L, ids, 10)
     for _, id in ipairs(ids) do T.ok(h.L.active[id], chat.label .. ": " .. id .. " runs again") end
 
-    -- What the plugins registered outside ctx doesn't stack either: one timestamp per line, one Questie callback.
+    -- What the plugins registered outside ctx doesn't stack either: one tag per line, one Questie callback.
     local line
     if chat.addon and chat.addon.name == "Chattynator" then
       T.eq(#modifiers, 1, "one Chattynator modifier")
@@ -125,8 +131,8 @@ KeystoneSpec("Leaks: the real plugins and adapters that load offline", function(
       env.ChatFrame1:AddMessage("x")
       line = lines[#lines]
     end
-    local _, stamps = line:gsub("%[%d%d:%d%d%]", "")
-    T.eq(stamps, 1, chat.label .. ": one timestamp on a line, got " .. line)
+    local _, tags = line:gsub("%[probe%]", "")
+    T.eq(tags, 1, chat.label .. ": one tag on a line, got " .. line)
     T.eq(updates, 1, "Questie's update callback registered once")
     T.eq(h.errors, {}, chat.label)
   end

@@ -76,6 +76,13 @@ function Manifest.Build(addonName, get, addonVersion)
   m.conflicts = Manifest.ParseConflicts(get("Conflicts"))
   m.priority = tonumber(get("Priority") or "") or 50
   m.category = get("Category") or "General"
+  -- X-Keystone-Slash: the word of /ks <word>, which opens the plugin's page (UI/Slash.lua handles it).
+  local slash = get("Slash")
+  if slash then
+    slash = Util.Trim(slash):lower()
+    if slash:match("^%a[%w%-]*$") then m.slash = slash
+    else m.errors[#m.errors + 1] = "invalid X-Keystone-Slash '" .. slash .. "' (one word of letters, digits and -)" end
+  end
   return m
 end
 
@@ -86,13 +93,12 @@ function Manifest.Scan(compat)
   local list = {}
   local player = compat.PlayerName()
   for i = 1, compat.GetNumAddOns() do
-    local name, title, _, loadable, reason = compat.GetAddOnInfo(i)
+    local name, title, _, _, reason = compat.GetAddOnInfo(i)
     if name then
       local a = {
         index = i,
         name = name,
         title = title and title:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") or name,
-        loadable = loadable and true or false,
         reason = reason,
         loaded = compat.IsAddOnLoaded(name) and true or false,
         lod = compat.IsAddOnLoadOnDemand(name) and true or false,

@@ -3,6 +3,7 @@
 local _, ns = ...
 local Util, Compat, Manifest, Registry, Resolver = ns.Util, ns.Compat, ns.Manifest, ns.Registry, ns.Resolver
 local Storage, Telemetry, Guard, Bus, Context, Semver = ns.Storage, ns.Telemetry, ns.Guard, ns.Bus, ns.Context, ns.Semver
+local Adapters, CVars = ns.Adapters, ns.CVars
 
 local L = {
   addons = {},        -- scan results
@@ -63,7 +64,7 @@ function L:BuildNodes()
       local n = {
         id = m.id, kind = "plugin", addon = a.name, title = a.title, version = m.version, api = m.api,
         provides = m.provides, requires = m.requires, optional = m.optional, conflicts = m.conflicts,
-        priority = m.priority, category = m.category,
+        priority = m.priority, category = m.category, slash = m.slash,
         manifestErrors = m.errors,
       }
       n.enabled = policy.plugins[n.id] ~= false
@@ -172,14 +173,11 @@ function L:MarkFailed(id, reason)
   return false
 end
 
--- First line of the error Guard just recorded, so the failure reason (and /ks explain) says what broke.
-local function lastErrorLine()
-  local err = Guard.lastError
-  return (err and err.msg or "?"):match("[^\n]*")
-end
+-- The first line of an error message, so the failure reason (and /ks explain) says what broke.
+local function firstLine(err) return (tostring(err or "?")):match("[^\n]*") end
 
--- OnDisable (plugin) or deactivate (adapter), protected. ctx.disabling tells Guard:Secure that work queued
--- from here is cleanup to keep through teardown.
+-- OnDisable (plugin) or deactivate (adapter), protected; then the game settings the plugin wrote go back
+-- (Core/CVars.lua). ctx.disabling tells Guard:Secure that work queued from here is cleanup to keep through teardown.
 local function runOnDisable(ctx)
   ctx.disabling = true
   if ctx.plugin and ctx.plugin.OnDisable then
@@ -187,6 +185,7 @@ local function runOnDisable(ctx)
   elseif ctx.def and ctx.def.deactivate then
     Guard:Try(ctx, "deactivate", ctx.def.deactivate, ctx)
   end
+  if ctx.plugin then CVars:Restore(ctx) end
   ctx.disabling = nil
 end
 
@@ -208,6 +207,89 @@ local function unprovided(node, ctx)
   end
 end
 
+-- An adapter: activate() and its implementations (Core/Adapters.lua), the capabilities it declares, its features
+-- and its skin. true, or false after failing it.
+function L:EnableAdapter(ctx, node)
+  local id = node.id
+  local def = Registry.adapters[id]
+  ctx.def = def
+  ctx.active = true
+  -- Like a failed OnEnable: deactivate undoes what activate did before the throw (hooks on the target addon,
+  -- modifiers). The adapters' deactivate functions only clear what is there, so a half-done activate is safe.
+  local ok, reason = Adapters:Activate(ctx, node)
+  if not ok then return failEnable(self, ctx, id, reason) end
+  local missing = unprovided(node, ctx)
+  if missing then
+    return failEnable(self, ctx, id, ("adapter %s declares %s but activate() returned no implementation of it"):format(id, missing))
+  end
+  Adapters:ApplyFeatures(id)
+  Adapters:StartSkin(ctx, def)
+  return true
+end
+
+-- A plugin's addon loaded (LoadAddOn) and its K:NewPlugin object: the plugin, or nil and false when this pass must
+-- stop (a contract appeared; nothing is failed), or nil and the failure.
+function L:LoadPlugin(node)
+  local id = node.id
+  local plugin = Registry.plugins[id]
+  if not plugin and node.addon then
+    if not Compat.IsAddOnLoaded(node.addon) then
+      local ok, reason = Compat.LoadAddOn(node.addon)
+      if not ok then return nil, self:MarkFailed(id, "LoadAddOn failed: " .. (reasonText(reason) or "?")) end
+    end
+    plugin = Registry.plugins[id]
+    if self:ContractsChanged() then return nil, false end
+  end
+  if not plugin then
+    return nil, self:MarkFailed(id, ("%s did not call K:NewPlugin(%q)"):format(node.addon or "?", id))
+  end
+  return plugin
+end
+
+-- Once per session: the stored settings checked against the plugin's options (a failure there fails this plugin
+-- only), its data tables, then OnInitialize. true, or false after failing it.
+function L:InitializePlugin(ctx, plugin)
+  local id = ctx.id
+  if ctx.initialized then return true end
+  local ok, err = Guard:Try(ctx, "SanitizeStored", ns.Settings.SanitizeStored, ns.Settings, id)
+  if not ok then ctx:Teardown() return self:MarkFailed(id, "its stored settings could not be checked: " .. firstLine(err)) end
+  ctx.db = Storage:PluginData(id, plugin.defaults)
+  ctx.char = Storage:CharData(id, plugin.charDefaults)
+  ctx.global = Storage:GlobalData(id, plugin.globalDefaults)
+  if plugin.OnInitialize then
+    ok, err = Guard:Try(ctx, "OnInitialize", plugin.OnInitialize, plugin, ctx)
+    -- No OnDisable here: it undoes OnEnable, which never ran, and may expect state OnEnable builds. What
+    -- OnInitialize registered through ctx goes with the teardown; it should register nothing else.
+    if not ok then ctx:Teardown() return self:MarkFailed(id, "OnInitialize raised an error: " .. firstLine(err)) end
+  end
+  ctx.initialized = true
+  return true
+end
+
+-- A plugin: loaded, initialized once, its game settings written (CVars), OnEnable, and the capabilities it declares
+-- provided. true, or false (failed, or the pass stopped for a new contract).
+function L:EnablePlugin(ctx, node)
+  local id = node.id
+  local plugin, stop = self:LoadPlugin(node)
+  if not plugin then return stop end
+  ctx.plugin = plugin
+  plugin.ctx = ctx -- set from the first enable on, and kept while the plugin is off (documented, ARCHITECTURE §3.8)
+  ctx.title = plugin.title or node.title or id
+  if not self:InitializePlugin(ctx, plugin) then return false end
+  ctx.active = true
+  CVars:Apply(ctx)
+  if plugin.OnEnable then
+    local ok, err = Guard:Try(ctx, "OnEnable", plugin.OnEnable, plugin, ctx)
+    -- Registrations made on capabilities before the throw are not ctx-owned; OnDisable undoes them.
+    if not ok then return failEnable(self, ctx, id, "OnEnable raised an error: " .. firstLine(err)) end
+  end
+  local missing = unprovided(node, ctx)
+  if missing then
+    return failEnable(self, ctx, id, ("plugin %s declares %s in X-Keystone-Provides but did not ctx:Provide it in OnEnable"):format(id, missing))
+  end
+  return true
+end
+
 function L:EnableNode(id)
   local node = self.nodeById[id]
   if not node or self.active[id] then return true end
@@ -218,78 +300,9 @@ function L:EnableNode(id)
   end
   ctx.node = node
   ctx.deps = self.plan.deps[id] or {}
-
-  if node.kind == "adapter" then
-    local def = Registry.adapters[id]
-    ctx.def = def
-    ctx.active = true
-    local impls = {}
-    if def.activate then
-      local ok, res = Guard:Try(ctx, "activate", def.activate, ctx)
-      -- Like a failed OnEnable: deactivate undoes what activate did before the throw (hooks on the target addon,
-      -- modifiers). The adapters' deactivate functions only clear what is there, so a half-done activate is safe.
-      if not ok then return failEnable(self, ctx, id, "activate() raised an error: " .. lastErrorLine()) end
-      impls = res or {}
-    end
-    for _, p in ipairs(node.provides or {}) do
-      local impl = impls[p.name]
-      if impl then
-        local ok, err = pcall(ctx.Provide, ctx, p.name, impl)
-        if not ok then return failEnable(self, ctx, id, tostring(err)) end
-      end
-    end
-    local missing = unprovided(node, ctx)
-    if missing then
-      return failEnable(self, ctx, id, ("adapter %s declares %s but activate() returned no implementation of it"):format(id, missing))
-    end
-    self:ApplyAdapterFeatures(id)
-    if def.skin then
-      if Storage.profile.skins[id] ~= false then
-        ctx:Themed(nil, function(theme) ns.Skins:Run(ctx, def.skin, theme) end)
-      else
-        ns.Skins:Revert(ctx, def.skin) -- skin was switched off (possibly on another profile or session)
-      end
-    end
-  else
-    local plugin = Registry.plugins[id]
-    if not plugin and node.addon then
-      if not Compat.IsAddOnLoaded(node.addon) then
-        local ok, reason = Compat.LoadAddOn(node.addon)
-        if not ok then return self:MarkFailed(id, "LoadAddOn failed: " .. (reasonText(reason) or "?")) end
-      end
-      plugin = Registry.plugins[id]
-      if self:ContractsChanged() then return false end
-    end
-    if not plugin then
-      return self:MarkFailed(id, ("%s did not call K:NewPlugin(%q)"):format(node.addon or "?", id))
-    end
-    ctx.plugin = plugin
-    plugin.ctx = ctx
-    ctx.title = plugin.title or node.title or id
-    if not ctx.initialized then
-      ns.Settings:SanitizeStored(id)
-      ctx.db = Storage:PluginData(id, plugin.defaults)
-      ctx.char = Storage:CharData(id, plugin.charDefaults)
-      ctx.global = Storage:GlobalData(id, plugin.globalDefaults)
-      if plugin.OnInitialize then
-        local ok = Guard:Try(ctx, "OnInitialize", plugin.OnInitialize, plugin, ctx)
-        -- No OnDisable here: it undoes OnEnable, which never ran, and may expect state OnEnable builds. What
-        -- OnInitialize registered through ctx goes with the teardown; it should register nothing else.
-        if not ok then ctx:Teardown() return self:MarkFailed(id, "OnInitialize raised an error: " .. lastErrorLine()) end
-      end
-      ctx.initialized = true
-    end
-    ctx.active = true
-    if plugin.OnEnable then
-      local ok = Guard:Try(ctx, "OnEnable", plugin.OnEnable, plugin, ctx)
-      -- Registrations made on capabilities before the throw are not ctx-owned; OnDisable undoes them.
-      if not ok then return failEnable(self, ctx, id, "OnEnable raised an error: " .. lastErrorLine()) end
-    end
-    local missing = unprovided(node, ctx)
-    if missing then
-      return failEnable(self, ctx, id, ("plugin %s declares %s in X-Keystone-Provides but did not ctx:Provide it in OnEnable"):format(id, missing))
-    end
-  end
+  local ok
+  if node.kind == "adapter" then ok = self:EnableAdapter(ctx, node) else ok = self:EnablePlugin(ctx, node) end
+  if not ok then return false end
   self.active[id] = true
   ctx.fingerprint = self:Fingerprint(id)
   Bus:Send("KS_NODE_STATE", id, "enabled")
@@ -307,8 +320,7 @@ function L:DisableNode(id, why)
     end
   end
   runOnDisable(ctx)
-  -- The target addon keeps running without its adapter: hand its settings back.
-  if ctx.def and ctx.def.skin then ns.Skins:Revert(ctx, ctx.def.skin) end
+  Adapters:StopSkin(ctx, ctx.def)
   ctx:Teardown()
   self.active[id] = nil
   Bus:Send("KS_NODE_STATE", id, "disabled", why)
@@ -347,7 +359,11 @@ function L:Apply()
       if wait or not self:EnableNode(id) then skipped[id] = true end
     end
   end
-  for cap, entry in pairs(plan.providers) do Registry:SetPrimary(cap, entry.primary) end
+  -- The plan alone picks each capability's provider (a capability it has no entry for has none).
+  for cap in pairs(Registry.providers) do
+    local entry = plan.providers[cap]
+    Registry:SetPrimary(cap, entry and entry.primary)
+  end
   self.activeOrder = {}
   for _, id in ipairs(plan.order) do
     if self.active[id] then self.activeOrder[#self.activeOrder + 1] = id end
@@ -424,34 +440,10 @@ function L:ApplyReload(actions)
   ReloadUI()
 end
 
-function L:ApplyAdapterFeatures(id)
-  local def = Registry.adapters[id]
-  local saved = Storage.profile.adapterFeatures[id]
-  if not def or not saved then return end
-  local features = self:GetFeatures(id)
-  for key, value in pairs(saved) do
-    local f = features[key]
-    if f and f.set then Guard:Try(self.contexts[id], "feature " .. key, f.set, value) end
-  end
-end
-
-function L:GetFeatures(id)
-  local def = Registry.adapters[id]
-  if not def or not def.features then return {} end
-  if type(def.features) == "function" then
-    local ok, res = pcall(def.features)
-    return ok and type(res) == "table" and res or {}
-  end
-  return def.features
-end
-
-function L:SetFeature(id, key, value)
-  local f = self:GetFeatures(id)[key]
-  if not f or not self.active[id] then return false end
-  Storage.profile.adapterFeatures[id] = Storage.profile.adapterFeatures[id] or {}
-  Storage.profile.adapterFeatures[id][key] = value
-  return Guard:Try(self.contexts[id], "feature " .. key, f.set, value)
-end
+-- Adapter features live in Core/Adapters.lua; these names stay for the settings window and the specs.
+function L:ApplyAdapterFeatures(id) return Adapters:ApplyFeatures(id) end
+function L:GetFeatures(id) return Adapters:Features(id) end
+function L:SetFeature(id, key, value) return Adapters:SetFeature(id, key, value) end
 
 -- Dev/test: a plugin defined in Lua only (no addon folder).
 function L:AddVirtual(manifest)

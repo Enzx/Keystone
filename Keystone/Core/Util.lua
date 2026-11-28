@@ -25,6 +25,27 @@ function Util.Split(s, sep)
   return out
 end
 
+-- The 3x3 place picker's values (widget = "spots") in grid order: the eight outer cells and, when given, the element's
+-- own middle cell: a value ("middle", "c", "default"; its text "Middle") or { value, text } ("The layout's own place").
+-- A new list each call. K.Spots and W.SPOTS are this.
+local SPOT_TEXT = {
+  { "tl", "Top left" }, { "t", "Top" }, { "tr", "Top right" }, { "l", "Left" }, false, { "r", "Right" },
+  { "bl", "Bottom left" }, { "b", "Bottom" }, { "br", "Bottom right" },
+}
+function Util.Spots(middle)
+  local out = {}
+  for _, cell in ipairs(SPOT_TEXT) do
+    if cell then
+      out[#out + 1] = { value = cell[1], text = cell[2] }
+    elseif type(middle) == "table" and middle.value ~= nil then
+      out[#out + 1] = { value = middle.value, text = middle.text or "Middle" }
+    elseif middle ~= nil then
+      out[#out + 1] = { value = middle, text = "Middle" }
+    end
+  end
+  return out
+end
+
 function Util.Wipe(t)
   for k in pairs(t) do t[k] = nil end
   return t

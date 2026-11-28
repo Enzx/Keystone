@@ -60,7 +60,8 @@ end
 -- nothing (Context:Counts: listeners, timers, jobs, provided capabilities, hook functions, theme bindings, panels on
 -- screen, secure work queued); after every enable it holds what it held after the first, real hooks included, so
 -- nothing stacks. L:Apply enables the node again, with the dependents its disable took down.
-local NOTHING = { listeners = 0, timers = 0, jobs = 0, provided = 0, hooks = 0, themed = 0, panelsShown = 0, secureQueued = 0 }
+local NOTHING = { listeners = 0, timers = 0, jobs = 0, provided = 0, hooks = 0, themed = 0, panelsShown = 0, secureQueued = 0,
+  commands = 0 }
 
 local function toggle(T, L, id, times)
   local ctx, first = L.contexts[id], nil
