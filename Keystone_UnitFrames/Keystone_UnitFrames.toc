@@ -1,16 +1,22 @@
 ## Interface: 16001
 ## Title: Keystone - Unit Frames
-## Notes: Player, target, target of target, focus, focus target, pet and party frames: class and reaction colors, tapped mobs, cast bars, buffs and debuffs, party debuffs you can dispel, combo points, pet happiness, a test party, placed in Keystone's mover.
-## Version: 0.4.0
+## IconTexture: Interface\AddOns\Keystone\Media\Icons\UnitFrames
+## Notes: Player, Target, Target of target, Focus, Focus target, Pet and Party frames: looks (Tiles, Match theme, Blizzard, Bronze, Minimal), health and power colors, tapped mobs, cast bars, auras, party debuffs, combo points, pet happiness and a test party, placed in Keystone's mover; the frame editor, with layouts that switch by themselves (in combat, by role, where you are, your group).
+## Version: 0.5.0
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: unit.frames
-## X-Keystone-Version: 0.4.0
+## X-Keystone-Version: 0.5.0
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Provides: unit.frames@1
-## X-Keystone-Category: Combat
+## X-Keystone-Category: Interface
+## X-Keystone-Slash: frames
 
 Model.lua
+AuraModel.lua
+LookModel.lua
+PartyModel.lua
+LayoutModel.lua
 Auras.xml
 Options.lua
 Colors.lua
@@ -18,12 +24,18 @@ Frames.lua
 Updates.lua
 Range.lua
 Indicators.lua
+Elite.lua
 Tiles.lua
 Cast.lua
+CastFX.lua
 Blizzard.lua
 Preview.lua
 Party.lua
 UnitFrames.lua
+AuraIcons.lua
 Auras.lua
+PartyAuras.lua
 Style.lua
-FrameSettings.lua
+Layouts.lua
+Editor.lua
+EditorParts.lua

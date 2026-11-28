@@ -3,6 +3,8 @@
 local _, U = ...
 local Model, P = U.Model, U.Plugin
 local hexRGB = U.Shared.hexRGB
+-- The light under the mouse reads the settings as the frames do: through the layout in use (Layouts.lua).
+local function hoverGet(key) return P:Get(key) end
 local reactionColor = U.Shared.reactionColor
 
 local STATE_ICON = "Interface\\CharacterFrame\\UI-StateIcon"
@@ -75,13 +77,9 @@ function P:BuildFrame(def, container, ctx)
   over:SetAllPoints()
   over:SetFrameLevel(b:GetFrameLevel() + 4)
   b.over = over
-  -- A light over the whole frame while the mouse is on it: above the bars, under the texts and icons. It fades
-  -- from its strength at the frame's top to nothing at its bottom (P:LightHover colors it as the mouse arrives).
-  b.hover = over:CreateTexture(nil, "BACKGROUND")
-  b.hover:SetAllPoints(b)
-  b.hover:SetTexture("Interface\\Buttons\\WHITE8X8")
-  b.hover:SetBlendMode("ADD")
-  b.hover:Hide()
+  -- The light under the mouse (the host's, K.Options.HoverLight): above the bars, under the texts and icons, from
+  -- its strength at the frame's top to nothing at its bottom.
+  W.HoverLight(b, hoverGet, false, { parent = over })
   b.name = over:CreateFontString(nil, "OVERLAY")
   b.name:SetJustifyH("LEFT")
   b.name:SetWordWrap(false)
@@ -142,15 +140,15 @@ function P:BuildFrame(def, container, ctx)
 
   b:SetScript("OnEnter", function(self)
     ctx:WakePanel(self.panelId)
-    P:LightHover(self)
+    W.HoverLight(self, hoverGet, not self.preview)
     P:ShowTip(self)
   end)
   b:SetScript("OnLeave", function(self)
-    self.hover:Hide()
+    W.HoverLight(self, hoverGet, false)
     ctx:HideTooltip(self)
   end)
   -- A frame that hides under the mouse (its unit went away) gets no OnLeave.
-  b:HookScript("OnHide", function(self) self.hover:Hide() end)
+  b:HookScript("OnHide", function(self) W.HoverLight(self, hoverGet, false) end)
   ClickCastFrames = ClickCastFrames or {}
   ClickCastFrames[b] = true
 
@@ -203,37 +201,23 @@ function P:Pieces(b)
   })
 end
 
--- Bronze edges: solid fills stacked from the outside in (Model.BRONZE): black, bronze, the light bevel, the dark
--- bevel (shifted so only its bottom and right show), the track.
-local BOX_RINGS = { { "outer", 0 }, { "edge", 1 }, { "light", 3 }, { "dark", 3, 1 }, { "track", 4 } }
-
-local function bronzeBox(parent, layer)
-  local box = {}
-  for i = 1, #BOX_RINGS do
-    box[i] = parent:CreateTexture(nil, layer, nil, i - 8)
-    box[i]:Hide()
-  end
+-- Bronze edges: the host's (W.BronzeBox, from the outside in: black, bronze, the light bevel, the dark bevel, the
+-- track), made around a region and drawn on parent's textures, hidden until a look places them.
+local function bronzeBox(region, parent, layer)
+  local box = P.ctx:UI().BronzeBox(region, { parent = parent, layer = layer })
+  box:SetShown(false)
   return box
 end
 
--- Draws the box around region, grown outward by out pixels; the track at trackAlpha.
-local function placeBox(box, region, out, trackAlpha)
-  local B = Model.BRONZE
-  for i, ring in ipairs(BOX_RINGS) do
-    local t = box[i]
-    local inset, shift = ring[2] - out, ring[3] or 0
-    t:ClearAllPoints()
-    t:SetPoint("TOPLEFT", region, "TOPLEFT", inset + shift, -(inset + shift))
-    t:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", -inset, inset)
-    local c = B[ring[1]]
-    t:SetColorTexture(c[1], c[2], c[3], ring[1] == "track" and trackAlpha or 1)
-    t:Show()
-  end
+-- Places the box around its region, grown outward by out pixels, its track at trackAlpha, and shows it.
+local function placeBox(box, out, trackAlpha)
+  P.ctx:UI().PlaceBronze(box, -(out or 0))
+  box:SetTrackAlpha(trackAlpha) -- nil: the host's track opacity
+  box:SetShown(true)
 end
 
 local function hideBox(box)
-  if not box then return end
-  for _, t in ipairs(box) do t:Hide() end
+  if box then box:SetShown(false) end
 end
 
 -- The pieces only some looks draw, made the first time a frame is laid out. Big frames: Blizzard's art in three
@@ -241,9 +225,9 @@ end
 -- Small frames: the status bar frame (over the bars, as the XP bar draws it) and its track.
 function P:LookTextures(b)
   if b.lookArt then return b.lookArt end
-  local L = { box = bronzeBox(b, "BACKGROUND") }
+  local L = { box = bronzeBox(b, b, "BACKGROUND") }
   if b.portrait then
-    L.portraitBox = bronzeBox(b, "BORDER")
+    L.portraitBox = bronzeBox(b.portrait, b, "BORDER")
     L.slices = {}
     for i = 1, 3 do
       L.slices[i] = b:CreateTexture(nil, "ARTWORK", nil, 3)
@@ -293,9 +277,9 @@ function P:LayoutLook(b, g, p)
   local L = self:LookTextures(b)
   local W = self.ctx:UI()
   local alpha = self:Opt(b.def, "bgAlpha")
-  if p.bevel then placeBox(L.box, b, 0, alpha) else hideBox(L.box) end
+  if p.bevel then placeBox(L.box, 0, alpha) else hideBox(L.box) end
   if L.portraitBox then
-    if p.bevel and g.portrait then placeBox(L.portraitBox, b.portrait, Model.BRONZE.pad, 1) else hideBox(L.portraitBox) end
+    if p.bevel and g.portrait then placeBox(L.portraitBox, Model.BRONZE.pad, 1) else hideBox(L.portraitBox) end
   end
   if L.slices then
     local art = artOf(b.def)
@@ -389,27 +373,6 @@ function P:LayoutFrame(b)
   if a then self.ctx:Secure(function() P:ReconfigureAuras(a) end) end
 end
 
--- The light under the mouse, in the strength set ("Light strength"). The strength is the gradient's own top
--- alpha: a gradient sets the texture's corner colors, alpha included, so the texture's SetAlpha doesn't dim it.
--- Gradients run bottom to top. Colored again only when the strength or the color ("Light color") changed.
-function P:LightHover(b)
-  local ctx = self.ctx
-  local on = not b.preview and ctx:Get("hoverLight")
-  if on then
-    local strength, color = Model.HoverAlpha(ctx:Get("hoverStrength")), ctx:Get("hoverColor")
-    if b.hoverStrength ~= strength or b.hoverColor ~= color then
-      b.hoverStrength, b.hoverColor = strength, color
-      local r, g, bl = hexRGB(color)
-      if CreateColor and b.hover.SetGradient then
-        b.hover:SetGradient("VERTICAL", CreateColor(r, g, bl, 0), CreateColor(r, g, bl, strength))
-      else
-        b.hover:SetVertexColor(r, g, bl, strength / 2) -- no gradients: an even light of the same total
-      end
-    end
-  end
-  b.hover:SetShown(on and true or false)
-end
-
 -- A heal or shield segment, as wide as the health bar, starting where the bar before it (prev) ends its fill.
 local function chainAfter(seg, prev, w)
   local fill = prev:GetStatusBarTexture()
@@ -496,7 +459,7 @@ function P:LayoutBars(b, p)
   else b.name:SetPoint("RIGHT", b.tag, "LEFT", -4, 0) end
   b.pp:ClearAllPoints()
   b.pp:SetPoint("RIGHT", b.power, "RIGHT", -3, 0)
-  b.pp:SetShown(g.powerH >= 9 and self:Opt(def, "powerText") ~= "none")
+  b.pp:SetShown(g.powerH >= 9 and self:Opt(def, "powerText") ~= "off")
 
   -- Faction on the outer top corner (the portrait's side), the leader crown at the start of the health bar. On
   -- Blizzard's ring they sit where the game puts them: the badge low on the ring's outer side, crown and marker on
@@ -545,6 +508,7 @@ function P:LayoutBars(b, p)
   end
   self:LayoutLook(b, g, p)
   self:UpdateBoss(b, b.classification)
+  self:UpdateElite(b) -- the elite mark where the dragon isn't drawn (Elite.lua)
   -- Icons moved to a place of their own (the rest stay where the look puts them).
   self:PlaceIcons(b, { side = side, core = { x = 0, y = 0, w = w, h = h } }, false)
 end
@@ -561,20 +525,87 @@ local function trackColor(Theme, track)
   return t[1], t[2], t[3], t[4]
 end
 
-function P:ApplyLook(b)
+-- The bars that wear the health bar's texture.
+local healthList = {}
+local function healthBars(b)
+  healthList[1], healthList[2], healthList[3], healthList[4], healthList[5] =
+    b.trail, b.health, b.heals.mine, b.heals.others, b.absorb
+  return healthList
+end
+
+-- A bar's track: the look's color (Dark), or the bar's texture at the dimmed opacity (dim), its tint set with the
+-- bar's color (Colors.lua). A solid color takes no tint: the vertex color goes back to white.
+local function paintTrack(t, texture, dim, r, g, b, a)
+  t.dim = dim
+  if dim then
+    t:SetTexture(texture)
+    t:SetVertexColor(0.5, 0.5, 0.5, dim)
+  else
+    t:SetColorTexture(r, g, b, a)
+    t:SetVertexColor(1, 1, 1, 1)
+  end
+end
+
+-- A bar texture picked (a texture value of kind statusbar) as a file, or nil when the client lacks it.
+local function barFile(value) return P.ctx:Media():TexturePath(value, "statusbar") end
+
+-- A frame's bar textures, health and power (Model.BarTexture): the frame's picks, else the look's.
+function P:BarTextures(def, p)
+  local theme = self.ctx:Theme():Texture("statusbar")
+  return Model.BarTexture(self:Opt(def, "healthTexture"), p.blizzardBars, barFile, theme),
+    Model.BarTexture(self:Opt(def, "powerTexture"), p.blizzardBars, barFile, theme)
+end
+
+-- The game's own font in place of the one a text was given, keeping its size and outline.
+local function gameFont(...)
+  for i = 1, select("#", ...) do
+    local fs = select(i, ...)
+    if fs then
+      local _, size, flags = fs:GetFont()
+      if size then fs:SetFont(STANDARD_TEXT_FONT, size, flags) end
+    end
+  end
+end
+
+-- The secure button's own frame (Match theme, or Blizzard where its art is missing; the other looks draw their own).
+-- Only out of combat: it is the unit button's backdrop (ctx:Secure, through P:Paint).
+-- Queued once however many frames wait (P.backdropQueued, cleared on enable: teardown drops queued work).
+local backdropWaiting = {}
+local function backdrops()
+  P.backdropQueued = false
+  local W = P.ctx:UI()
+  for b in pairs(backdropWaiting) do
+    backdropWaiting[b] = nil
+    local p = P:Pieces(b)
+    if p.backdrop then W.Backdrop(b, "surface1", "borderSubtle", P:Opt(b.def, "bgAlpha"), "bar")
+    else W.Backdrop(b, "transparent", nil, nil, "bar") end
+  end
+end
+
+-- Paints a frame (UNITFRAMES §9.3): textures, colors and fonts from its look and settings, nothing moved or resized,
+-- so it runs in combat too (the layout switch at the start of a fight paints only). The unit button's own frame
+-- waits for combat to end.
+function P:Paint(b)
   local ctx = self.ctx
-  local Theme, W = ctx:Theme(), ctx:UI()
+  local Theme = ctx:Theme()
   local p = self:Pieces(b)
   local look = Model.Look(p.look)
-  -- Only Match theme (or Blizzard where its art is missing) keeps the theme's frame; the others draw their own.
-  if p.backdrop then W.Backdrop(b, "surface1", "borderSubtle", self:Opt(b.def, "bgAlpha"), "bar")
-  else W.Backdrop(b, "transparent", nil, nil, "bar") end
-  local texture = p.blizzardBars and Model.BLIZZARD_BAR_TEXTURE or Theme:Texture("statusbar")
-  local tr, tg, tb, ta = trackColor(Theme, p.track)
-  for _, sb in ipairs({ b.trail, b.health, b.power, b.heals.mine, b.heals.others, b.absorb }) do
-    sb:SetStatusBarTexture(texture)
-    if sb.track then sb.track:SetColorTexture(tr, tg, tb, ta) end
+  backdropWaiting[b] = true
+  if not self.backdropQueued then
+    self.backdropQueued = true
+    ctx:Secure(backdrops)
   end
+  -- Each bar's texture (Health bar texture, Power bar texture; unset: the look's). The health bar's covers what lines
+  -- up with it: the damage trail, incoming heals and shields. The tracks: the look's color, or with Bar background:
+  -- Bar texture, dimmed, the bar's own texture at a low opacity, tinted with the bar's color where the color is set
+  -- (Colors.lua: tintTrack; UpdateFrame follows every paint).
+  local health, power = self:BarTextures(b.def, p)
+  for _, sb in ipairs(healthBars(b)) do sb:SetStatusBarTexture(health) end
+  b.power:SetStatusBarTexture(power)
+  local tr, tg, tb, ta = trackColor(Theme, p.track)
+  local dim = Model.TrackDim(self:Opt(b.def, "barTrack"), self:Opt(b.def, "barTrackAlpha"))
+  paintTrack(b.trail.track, health, dim, tr, tg, tb, ta)
+  paintTrack(b.power.track, power, dim, tr, tg, tb, ta)
   -- Heal segments above the health fill: yours brighter, others' softer.
   local hr, hg, hb = Theme:C("success")
   b.heals.mine:SetStatusBarColor(hr + (1 - hr) * 0.35, hg + (1 - hg) * 0.35, hb + (1 - hb) * 0.35, 0.75)
@@ -586,24 +617,32 @@ function P:ApplyLook(b)
     b.portraitBg:SetColorTexture(sr, sg, sb, 1)
   end
 
-  -- Text on a bar fill: the overlay role (outlined); numbers in the number face. Blizzard and Tiles: names in the
-  -- game's own font (Blizzard's in gold).
+  -- Text on a bar fill: the overlay role (outlined); numbers in the number face. Font, style and color are the
+  -- name and value texts' (Options.lua), sizes the frame's (nameSize, valueSize). Blizzard and Tiles: names in the
+  -- game's own font until a font is picked; Blizzard's in gold until a color is. The level keeps the color of its
+  -- difficulty (Updates.lua).
   local nameSize, valueSize = self:Opt(b.def, "nameSize"), self:Opt(b.def, "valueSize")
   local powerSize = math.max(8, valueSize - 1)
   local levelSize = look.levelAtNameSize and nameSize or math.max(8, nameSize - 1)
-  local nameFont = look.gameFont and STANDARD_TEXT_FONT or nil
-  local style = self:TextStyleOf(b.def)
-  Theme:ApplyFont("overlay", nameSize, nameFont, true, style, b.name)
-  Theme:ApplyFont("overlay", levelSize, nameFont, true, style, b.level)
-  Theme:ApplyFont("overlay", powerSize, nil, true, style, b.tag)
-  Theme:ApplyFont("number", valueSize, nil, true, style, b.hp, b.pct)
-  Theme:ApplyFont("number", powerSize, nil, true, style, b.pp)
-  Theme:ApplyFont("number", math.max(8, valueSize - 2), nil, true, style, b.ppct)
-  local vr, vg, vb = Theme:Hud("value")
-  for _, fs in ipairs({ b.name, b.hp, b.pp, b.pct }) do fs:SetTextColor(vr, vg, vb) end
+  local name, nameColored = self:FrameText(b.def, "name", "overlay")
+  name.size = nameSize
+  Theme:ApplyText(name, b.name)
+  name.size, name.color = levelSize, nil
+  Theme:ApplyText(name, b.level)
+  if look.gameFont and not name.font then gameFont(b.name, b.level) end
+  if look.nameColor and not nameColored then b.name:SetTextColor(unpack(look.nameColor)) end
+  local value = self:FrameText(b.def, "value", "number")
+  value.size = valueSize
+  Theme:ApplyText(value, b.hp, b.pct)
+  value.size = powerSize
+  Theme:ApplyText(value, b.pp)
+  local vr, vg, vb = hexRGB(value.color or Theme:HudHex("value"))
+  value.size, value.color = math.max(8, valueSize - 2), nil
+  Theme:ApplyText(value, b.ppct)
   b.ppct:SetTextColor(vr * 0.8, vg * 0.8, vb * 0.85)
-  if look.nameColor then b.name:SetTextColor(unpack(look.nameColor)) end
-  b.tag:SetTextColor(hexRGB(ctx:Get("tappedColor")))
+  value.role, value.size = "overlay", powerSize
+  Theme:ApplyText(value, b.tag)
+  b.tag:SetTextColor(hexRGB(P:Get("tappedColor")))
 
   if b.pips then
     local er, eg, eb = Theme:C("surface0")
@@ -615,6 +654,17 @@ function P:ApplyLook(b)
     end
     b.pips.empty, b.pips.full = { er, eg, eb, 0.9 }, { fr, fg, fb, 1 }
   end
+  -- The pieces a look draws take their colors again where they are already placed: the bronze track's opacity,
+  -- the tiles' background, border and band.
+  local L = b.lookArt
+  if L and L.box and p.bevel then L.box:SetTrackAlpha(self:Opt(b.def, "bgAlpha")) end
+  self:PaintTiles(b)
+end
+
+-- The frame's layout (its look's, Model.LOOK) after its paint, then its values. Out of combat: the layout moves the
+-- regions of a secure button (callers outside combat, or P:Restyle, which holds the layout for combat's end).
+function P:ApplyLook(b)
+  self:Paint(b)
   self:LayoutFrame(b)
   self:UpdateFrame(b)
 end
@@ -625,3 +675,4 @@ U.Shared.bronzeBox = bronzeBox
 U.Shared.placeBox = placeBox
 U.Shared.hideBox = hideBox
 U.Shared.cropPortrait = cropPortrait
+U.Shared.barFile = barFile

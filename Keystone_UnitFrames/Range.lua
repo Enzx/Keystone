@@ -97,13 +97,13 @@ end
 function P:UpdateRange(b)
   -- A preview sets its own opacity (the test party shows one member out of range).
   if not b or b.unit == "player" or b.preview then return end
-  if not b.enabled or not self.ctx:Get("rangeFade") or not truthy(UnitExists(b.unit)) then
+  if not b.enabled or not self:Get("rangeFade") or not truthy(UnitExists(b.unit)) then
     b:SetAlpha(1)
     return
   end
   b.rangeSeen = b.rangeSeen or {}
   local r, c = inRange(b.unit, b.rangeSeen)
-  local out = self.ctx:Get("rangeAlpha")
+  local out = self:Get("rangeAlpha")
   local failed
   if isSecret(r) then
     local ok, err = pcall(b.SetAlphaFromBoolean, b, r, 1, out)

@@ -2,6 +2,7 @@
 -- combo points, pet happiness, the damage trail, incoming heals and shields.
 local _, U = ...
 local Model, P = U.Model, U.Plugin
+local K = LibStub("Keystone-1.0")
 local isSecret = U.Shared.isSecret
 local readable = U.Shared.readable
 local truthy = U.Shared.truthy
@@ -17,6 +18,8 @@ local scaleTo100 = U.Shared.scaleTo100
 local CLASS_ICONS = U.Shared.CLASS_ICONS
 local cropPortrait = U.Shared.cropPortrait
 
+local LEADER_ICON = "Interface\\GroupFrame\\UI-Group-LeaderIcon"
+local ASSIST_ICON = "Interface\\GroupFrame\\UI-Group-AssistantIcon"
 local SMOOTH = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
 
 -- Updates -------------------------------------------------------------------------------------------------------
@@ -155,9 +158,9 @@ function P:UpdateColors(b)
   end
   self:UpdatePlate(b)
 
-  local tr, tg, tb = hexRGB(ctx:Get("tappedColor"))
+  local tr, tg, tb = hexRGB(P:Get("tappedColor"))
   local tapped = UnitIsTapDenied and UnitIsTapDenied(unit)
-  local tagOn = ctx:Get("tappedTag")
+  local tagOn = P:Get("tappedTag")
   b.hBase, b.hTappedRGB = fill3(b.hBase, r, g, bl), fill3(b.hTappedRGB, tr, tg, tb)
   b.hRule, b.hPoints = rule, rule and rule.points
   if isSecret(tapped) then
@@ -190,6 +193,9 @@ function P:UpdateInfo(b)
     b.classification = readable(class) and class or nil
     self:UpdateBoss(b, b.classification)
   end
+  -- The elite mark in every look (Elite.lua): the classification as the game lets it be read.
+  b.classification = readable(class) and class or nil
+  self:UpdateElite(b)
   if b.level and b.level:IsShown() then
     local level = UnitLevel(unit)
     if readable(level, class) then
@@ -202,18 +208,71 @@ function P:UpdateInfo(b)
   end
 end
 
-function P:UpdatePortrait(b)
-  if not active(b) or not b.portrait or not b.portrait:IsShown() then return end
-  local unit = b.unit
+-- The 3D portrait: a model over the portrait's square, made the first time it is wanted. It takes the portrait's
+-- parent (the frame, or the portrait's tile in Tiles), one level up, so it sits in the same place in every look.
+local function portraitModel(b)
+  local m = b.model
+  if not m then
+    m = CreateFrame("PlayerModel", nil, b)
+    b.model = m
+  end
+  local parent = b.portrait:GetParent()
+  if m:GetParent() ~= parent then m:SetParent(parent) end
+  m:SetFrameLevel(parent:GetFrameLevel() + 1)
+  m:ClearAllPoints()
+  m:SetAllPoints(b.portrait)
+  return m
+end
+
+-- False only when the game says no, readably: a hidden answer (in combat) still tries the model.
+local function notNo(v) return not (readable(v) and not v) end
+
+local function hideModel(b)
+  if b.model then
+    b.model:Hide()
+    b.model.guid = nil
+  end
+  if b.portrait then b.portrait:SetAlpha(1) end
+end
+
+-- Draws a frame's portrait for unit (P:UpdatePortrait, and the samples with "player"). Portrait 3D shows the unit's
+-- model, facing the camera, head and shoulders; the round portrait of the Blizzard look (a model can't be cut round)
+-- and a unit too far away to have a model show the picture instead. The picture's texture stays shown, at no
+-- opacity, under a model, so the frame keeps its portrait slot. The model is loaded again only for another unit
+-- or when forced (the game says the model or portrait changed): a refresh leaves its idle animation running.
+function P:DrawPortrait(b, unit, force)
+  if not b.portrait or not b.portrait:IsShown() then return hideModel(b) end
+  local mode = self:Opt(b.def, "portrait")
+  if mode == "3d" and not b.ringOn and notNo(UnitIsVisible(unit)) and notNo(UnitIsConnected(unit)) then
+    local m = portraitModel(b)
+    local guid = UnitGUID(unit)
+    local same = readable(guid) and guid ~= nil and guid == m.guid
+    if force or not same or not m:IsShown() then
+      m.guid = readable(guid) and guid or nil
+      m:SetUnit(unit)
+      m:SetPortraitZoom(1)
+      m:SetCamDistanceScale(1)
+      m:SetPosition(0, 0, 0)
+    end
+    m:Show()
+    b.portrait:SetAlpha(0)
+    return
+  end
+  hideModel(b)
   local _, class = UnitClass(unit)
   local coords = CLASS_ICON_TCOORDS and readable(class) and class and CLASS_ICON_TCOORDS[class]
-  if self:Opt(b.def, "portrait") == "class" and truthy(UnitIsPlayer(unit)) and coords then
+  if mode == "class" and truthy(UnitIsPlayer(unit)) and coords then
     b.portrait:SetTexture(CLASS_ICONS)
     b.portrait:SetTexCoord(coords[1] + 0.015, coords[2] - 0.015, coords[3] + 0.015, coords[4] - 0.015)
   else
     SetPortraitTexture(b.portrait, unit)
     cropPortrait(b)
   end
+end
+
+function P:UpdatePortrait(b, force)
+  if not active(b) then return end
+  self:DrawPortrait(b, b.unit, force)
 end
 
 -- The raid marker of a readable index (1-8), or hidden.
@@ -232,10 +291,17 @@ function P:UpdateIcons(b)
   if not active(b) then return end
   local unit = b.unit
   if b.leader then
-    b.leader:SetShown(self:Opt(b.def, "leaderIcon") and IsInGroup() and truthy(UnitIsGroupLeader(unit)))
+    -- The leader's crown; in a raid an assistant's mark (the raid frames' "Leader and assist" too).
+    local kind
+    if self:Opt(b.def, "leaderIcon") and IsInGroup() then
+      if truthy(UnitIsGroupLeader(unit)) then kind = LEADER_ICON
+      elseif IsInRaid() and UnitIsGroupAssistant and truthy(UnitIsGroupAssistant(unit)) then kind = ASSIST_ICON end
+    end
+    if kind then b.leader:SetTexture(kind) end
+    b.leader:SetShown(kind ~= nil)
   end
   local index
-  if self:Opt(b.def, "raidIcon") then index = GetRaidTargetIndex(unit) end
+  if self:Opt(b.def, "raidMarker") then index = GetRaidTargetIndex(unit) end
   setRaidIcon(b.raid, index)
   self:UpdateFaction(b)
   self:UpdateCombat(b)
@@ -276,7 +342,7 @@ end
 function P:UpdateHappiness(b)
   if not b or not b.happy or b.preview then return end
   local happiness
-  if self.ctx:Get("petHappiness") and truthy(UnitExists("pet")) then happiness = petHappiness() end
+  if self:Get("petHappiness") and truthy(UnitExists("pet")) then happiness = petHappiness() end
   local h = readable(happiness) and happiness and Model.HAPPINESS[happiness]
   if h then
     b.happy:SetTexCoord(unpack(h.coords))
@@ -315,7 +381,7 @@ end
 
 function P:UpdateTrail(b, cur, maxV)
   local t = b.trail
-  if not self.ctx:Get("trail") then
+  if not self:Get("trail") then
     self:ResetTrail(b)
     t:SetMinMaxValues(0, 1)
     t:SetValue(0)
@@ -348,9 +414,9 @@ function P:UpdateTrail(b, cur, maxV)
 end
 
 -- Incoming heals ----------------------------------------------------------------------------------------------
--- The game's heal prediction calculator splits heals into yours and everyone else's and keeps them within the
--- missing health; its values may be secret, so they go straight into the two segments. Clients without it:
--- the plain incoming heal totals, clipped by the health bar.
+-- The host's heal prediction (K.HealPrediction: the game's calculator splits heals into yours and everyone else's
+-- and keeps them within the missing health; without it the plain totals, clipped by the health bar). Its values may
+-- be secret, so they go straight into the segments; nil where the client has neither.
 function P:HealSegment(parent)
   local seg = CreateFrame("StatusBar", nil, parent)
   seg:SetFrameLevel(parent:GetFrameLevel() + 1)
@@ -360,53 +426,21 @@ function P:HealSegment(parent)
   return seg
 end
 
-local calculator
-local function healCalculator()
-  if calculator == nil then
-    calculator = false
-    if CreateUnitHealPredictionCalculator and UnitGetDetailedHealPrediction then
-      local ok, c = pcall(CreateUnitHealPredictionCalculator)
-      if ok and c then
-        pcall(function() c:SetIncomingHealClampMode(Enum.UnitIncomingHealClampMode.MissingHealth) end)
-        calculator = c
-      end
-    end
-  end
-  return calculator or nil
+-- A segment at the game's values as they come (they may be secret: straight to the bar; pcall, as it may refuse).
+local function setSegment(seg, value, maxV)
+  seg:SetMinMaxValues(0, maxV)
+  seg:SetValue(value)
 end
-
--- The calculator's split into the two segments (pcall: its values may be refused).
-local function detailedHeals(unit, c, h)
-  UnitGetDetailedHealPrediction(unit, "player", c)
-  local maxV = c:GetMaximumHealth()
-  local _, mine, others = c:GetIncomingHeals()
-  h.mine:SetMinMaxValues(0, maxV)
-  h.mine:SetValue(mine)
-  h.others:SetMinMaxValues(0, maxV)
-  h.others:SetValue(others)
-end
-
--- Without the calculator: the plain totals.
-local function plainHeals(unit, h)
-  local maxV = UnitHealthMax(unit)
-  local all, mine = UnitGetIncomingHeals(unit), UnitGetIncomingHeals(unit, "player")
-  h.mine:SetMinMaxValues(0, maxV)
-  h.others:SetMinMaxValues(0, maxV)
-  if readable(all, mine) then
-    all, mine = all or 0, mine or 0
-    h.mine:SetValue(mine)
-    h.others:SetValue(math.max(0, all - mine))
-  else
-    h.mine:SetValue(0)
-    h.others:SetValue(all)
-  end
+local function setHeals(h, mine, others, maxV)
+  setSegment(h.mine, mine, maxV)
+  setSegment(h.others, others, maxV)
 end
 
 function P:UpdateHeals(b)
   local h = b and b.heals
   if not h or b.preview then return end
   self:UpdateAbsorbs(b)
-  if not self.ctx:Get("incomingHeals") or not active(b) then
+  if not self:Get("incomingHeals") or not active(b) then
     -- Zero, not only hidden: the shield segment hangs off the end of these.
     h.mine:SetValue(0)
     h.others:SetValue(0)
@@ -414,48 +448,24 @@ function P:UpdateHeals(b)
     h.others:Hide()
     return
   end
-  local unit = b.unit
-  local c = healCalculator()
-  local ok = c and pcall(detailedHeals, unit, c, h)
-  if not ok and UnitGetIncomingHeals then ok = pcall(plainHeals, unit, h) end
+  local mine, others, _, maxV = K.HealPrediction(b.unit)
+  local ok = type(maxV) ~= "nil" and pcall(setHeals, h, mine, others, maxV)
   h.mine:SetShown(ok and true or false)
   h.others:SetShown(ok and true or false)
 end
 
--- The calculator's damage absorbs into the segment; returns whether they are bigger than the missing health.
-local function detailedAbsorbs(unit, c, seg)
-  UnitGetDetailedHealPrediction(unit, "player", c)
-  local maxV = c:GetMaximumHealth()
-  local amount, more = c:GetDamageAbsorbs()
-  seg:SetMinMaxValues(0, maxV)
-  if type(amount) == "nil" then amount = 0 end
-  seg:SetValue(amount)
-  return more
-end
-
-local function plainAbsorbs(unit, seg)
-  seg:SetMinMaxValues(0, UnitHealthMax(unit))
-  local total = UnitGetTotalAbsorbs(unit)
-  if type(total) == "nil" then total = 0 end
-  seg:SetValue(total)
-end
-
--- Shields: damage absorbs from the same calculator (or the plain total), after the incoming heals and clipped by
+-- Shields: damage absorbs from the same prediction (or the plain total), after the incoming heals and clipped by
 -- the health bar; the bright edge says the shields are bigger than the missing health. Values may be secret.
 function P:UpdateAbsorbs(b)
   local seg, edge = b.absorb, b.overAbsorb
   if not seg or b.preview then return end
-  if not self.ctx:Get("absorbs") or not active(b) then
+  if not self:Get("absorbs") or not active(b) then
     seg:Hide()
     edge:Hide()
     return
   end
-  local unit = b.unit
-  local c = healCalculator()
-  local ok, over = false, nil
-  if c then ok, over = pcall(detailedAbsorbs, unit, c, seg) end
-  if not ok then over = nil end -- a failed pcall's second value is its error
-  if not ok and UnitGetTotalAbsorbs then ok = pcall(plainAbsorbs, unit, seg) end
+  local _, _, absorb, maxV, over = K.HealPrediction(b.unit)
+  local ok = type(maxV) ~= "nil" and pcall(setSegment, seg, absorb, maxV)
   seg:SetShown(ok and true or false)
   if ok and type(over) ~= "nil" then
     edge:Show()

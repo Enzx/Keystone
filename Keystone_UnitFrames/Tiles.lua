@@ -56,22 +56,35 @@ local function styleTile(t, r, def)
   t:SetBackdrop({ bgFile = WHITE, edgeFile = TILE_EDGE, edgeSize = edge, insets = { left = inset, right = inset, top = inset, bottom = inset } })
   t:SetBackdropColor(0.015, 0.015, 0.025, P:Opt(def, "bgAlpha"))
   t:SetBackdropBorderColor(hexRGB(P:Opt(def, "tileEdge")))
+  -- The band is placed whether it shows or not, so turning it on (P:PaintTiles, in combat too) moves nothing.
   local band = t.band
-  if P:Opt(def, "tileBand") then
-    band:ClearAllPoints()
-    band:SetPoint("TOPLEFT", t, "TOPLEFT", inset, -inset)
-    band:SetPoint("TOPRIGHT", t, "TOPRIGHT", -inset, -inset)
-    band:SetHeight(math.max(2, (r.h - inset * 2) * 0.6))
-    if band.SetGradient and CreateColor then
-      band:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.16))
-    else
-      band:SetVertexColor(1, 1, 1, 0.08)
-    end
-    band:Show()
+  band:ClearAllPoints()
+  band:SetPoint("TOPLEFT", t, "TOPLEFT", inset, -inset)
+  band:SetPoint("TOPRIGHT", t, "TOPRIGHT", -inset, -inset)
+  band:SetHeight(math.max(2, (r.h - inset * 2) * 0.6))
+  if band.SetGradient and CreateColor then
+    band:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.16))
   else
-    band:Hide()
+    band:SetVertexColor(1, 1, 1, 0.08)
   end
+  band:SetShown(P:Opt(def, "tileBand") and true or false)
   t:Show()
+end
+
+-- The tiles' colors again, nothing moved (P:Paint): the background opacity, the border color and the band.
+function P:PaintTiles(b)
+  local T = b.tileFrames
+  if not T then return end
+  local def = b.def
+  local alpha, band = P:Opt(def, "bgAlpha"), P:Opt(def, "tileBand") and true or false
+  local er, eg, eb = hexRGB(P:Opt(def, "tileEdge"))
+  for _, t in pairs(T) do
+    if t:IsShown() then
+      t:SetBackdropColor(0.015, 0.015, 0.025, alpha)
+      t:SetBackdropBorderColor(er, eg, eb)
+      t.band:SetShown(band)
+    end
+  end
 end
 
 -- The Tiles geometry of a frame, from its style.
@@ -96,11 +109,11 @@ function P:SideSlots(b)
   local def = b.def
   if Model.KindOf(def) == "small" or not self:Opt(def, "sideColumn") then return nil end
   local slots = {}
-  if b.faction and self:Opt(def, "factionIcon") ~= "off" and (self:Opt(def, "posFaction") or "default") == "default" then
+  if b.faction and self:Opt(def, "factionIcon") ~= "off" and (self:Opt(def, "factionIconPlace") or "default") == "default" then
     slots[#slots + 1] = "faction"
   end
   if b.level and self:Opt(def, "level") == "beside" then slots[#slots + 1] = "level" end
-  if b.cls and self:Opt(def, "classIcon") and (self:Opt(def, "posClass") or "default") == "default" then
+  if b.cls and self:Opt(def, "classIcon") and (self:Opt(def, "classIconPlace") or "default") == "default" then
     slots[#slots + 1] = "class"
   end
   if #slots == 0 then return nil end
@@ -242,15 +255,17 @@ function P:LayoutTiles(b, p)
     at(b.pct, "RIGHT", col.x + col.w - 2, col.y + col.h / 2)
     if pw and pw.h >= 8 then at(b.ppct, "RIGHT", col.x + col.w - 2, pw.y + pw.h / 2) end
   end
-  b.pct:SetShown(col ~= nil and self:Opt(def, "healthText") ~= "none")
+  b.pct:SetShown(col ~= nil and self:Opt(def, "healthText") ~= "off")
   b.ppct:SetShown(col ~= nil and pw ~= nil and pw.h >= 8)
   b.pp:ClearAllPoints()
   if pw then b.pp:SetPoint("CENTER", b.power, "CENTER", 0, 0) end
-  b.pp:SetShown(pw ~= nil and pw.h >= 9 and self:Opt(def, "powerText") ~= "none")
+  b.pp:SetShown(pw ~= nil and pw.h >= 9 and self:Opt(def, "powerText") ~= "off")
   b.tilesPercent = percent
 
   self:PlaceIcons(b, g, true)
   self:SyncSlotTiles(b)
+  self:UpdateBoss(b, b.classification) -- Blizzard's dragon off, the elite mark on the portrait tile (Elite.lua)
+  self:UpdateElite(b)
 end
 Model.LOOK.tiles.layout = P.LayoutTiles
 

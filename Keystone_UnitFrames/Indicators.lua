@@ -119,7 +119,7 @@ end
 
 function P:ColorGlow(b)
   local r, g, bl = self.ctx:Theme():C("danger")
-  local round = self.ctx:Get("combatGlowShape") ~= "square"
+  local round = self:Get("combatGlowShape") ~= "square"
   for _, ring in ipairs(b.glow.rings) do
     ring:SetBackdropBorderColor(r, g, bl, ring.alpha)
     ring:SetShown(round)
@@ -148,7 +148,7 @@ end
 function P:UpdateCombat(b)
   local holder = b and b.glowHolder
   if not holder or b.preview then return end
-  if not self.ctx:Get("combatGlow") or not active(b) then stopGlow(b) return end
+  if not self:Get("combatGlow") or not active(b) then stopGlow(b) return end
   local flag = UnitAffectingCombat(b.unit)
   if isSecret(flag) then
     holder:Show()
@@ -169,6 +169,7 @@ function P:UpdateCombat(b)
 end
 
 -- Tooltip -------------------------------------------------------------------------------------------------------
+-- The host's builder applies Tooltip and Tooltips in combat (Shift shows it anyway).
 function P:ShowTip(b)
   if b.preview then return end
   local tip = self.ctx:Tooltip(b, { unit = b.unit })
@@ -187,13 +188,13 @@ end
 -- Icons ----------------------------------------------------------------------------------------------------------
 -- Each icon's region on the frame, its size for an icon size s, and its place setting.
 local ICONS = {
-  { key = "class", field = "cls", pos = "posClass", size = function(s) return s, s end },
-  { key = "faction", field = "faction", pos = "posFaction", size = function(s) return s * 1.25, s * 1.25 end },
-  { key = "state", field = "state", pos = "posState", size = function(s) return s, s end },
-  { key = "leader", field = "leader", pos = "posLeader", size = function(s) return s * 0.75, s * 0.75 end },
-  { key = "role", field = "role", pos = "posRole", size = function(s) return s * 0.8, s * 0.8 end },
-  { key = "raid", field = "raid", pos = "posRaid", size = function(s) return s * 0.9, s * 0.9 end },
-  { key = "combo", field = "pips", pos = "posCombo", size = function(s) return math.max(40, s * 3.4), math.max(4, s * 0.3) end },
+  { key = "class", field = "cls", pos = "classIconPlace", size = function(s) return s, s end },
+  { key = "faction", field = "faction", pos = "factionIconPlace", size = function(s) return s * 1.25, s * 1.25 end },
+  { key = "state", field = "state", pos = "combatIconPlace", size = function(s) return s, s end },
+  { key = "leader", field = "leader", pos = "leaderIconPlace", size = function(s) return s * 0.75, s * 0.75 end },
+  { key = "role", field = "role", pos = "roleIconPlace", size = function(s) return s * 0.8, s * 0.8 end },
+  { key = "raid", field = "raid", pos = "raidMarkerPlace", size = function(s) return s * 0.9, s * 0.9 end },
+  { key = "combo", field = "pips", pos = "comboPointsPlace", size = function(s) return math.max(40, s * 3.4), math.max(4, s * 0.3) end },
 }
 
 -- Puts the frame's icons in their places. tiles: the Tiles geometry (every icon placed); otherwise only icons

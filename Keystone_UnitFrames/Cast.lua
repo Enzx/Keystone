@@ -15,6 +15,7 @@ local bronzeBox = U.Shared.bronzeBox
 local placeBox = U.Shared.placeBox
 local hideBox = U.Shared.hideBox
 local styleTile = U.Shared.styleTile
+local barFile = U.Shared.barFile
 
 -- Cast bars -----------------------------------------------------------------------------------------------------
 function P:BuildCast(def, f, ctx)
@@ -44,8 +45,8 @@ function P:BuildCast(def, f, ctx)
     if art == "theme" then return themeLook(o) end
     return art
   end
-  cb.box = bronzeBox(cb, "BACKGROUND")
-  cb.iconBox = bronzeBox(cb, "BACKGROUND")
+  cb.box = bronzeBox(cb.holder, cb, "BACKGROUND")
+  cb.iconBox = bronzeBox(cb.icon, cb, "BACKGROUND")
   local over = CreateFrame("Frame", nil, cb.holder)
   over:SetAllPoints()
   over:SetFrameLevel(cb.holder:GetFrameLevel() + 6)
@@ -60,6 +61,7 @@ function P:BuildCast(def, f, ctx)
   cb.shield:SetPoint("BOTTOMLEFT", cb.holder, "BOTTOMLEFT", 1, 1)
   cb.shield:SetPoint("BOTTOMRIGHT", cb.holder, "BOTTOMRIGHT", -1, 1)
   self.casts[def.id] = cb
+  self:BuildCastFX(cb) -- the spark and the bursts (CastFX.lua)
   self:LayoutCast(cb)
 end
 
@@ -73,7 +75,18 @@ function P:CastLook(cb)
   local holder = cb.holder
   local frame = L.castFrame
   W.Backdrop(holder, frame[1], frame[2], frame[3], "bar")
+  -- The fill: Cast bar texture, a LibSharedMedia name the bar kit draws itself (and keeps on its own restyles);
+  -- unset or not on this client, the look's (Model.BarTexture): the game's bar texture where the cast bar wears
+  -- Blizzard's art, else the theme's. The kit's own fill inside that art is a flat white: replaced here, after the
+  -- kit's restyle (on a theme change the plugin's restyle follows the kit's, UnitFrames.lua).
+  local picked = self:Opt(cb.def, "castTexture")
+  if picked and not barFile(picked) then picked = nil end
+  holder:SetLook(nil, picked)
   Theme:Restyle(holder)
+  if not picked then
+    local blizzard = Model.LookPieces(look).blizzardBars
+    cb.bar:SetStatusBarTexture(Model.BarTexture(nil, blizzard, nil, Theme:Texture("statusbar")))
+  end
   local inset = L.castInset
   if inset then
     cb.bar:ClearAllPoints()
@@ -87,16 +100,15 @@ function P:LayoutCast(cb)
   if not cb then return end
   -- Fonts first: texts are set while casting even before the bar has a size.
   local h = cb:GetHeight() or 0
+  -- The cast bar text (Options.lua): its size a share of the frame's value text, never taller than the bar.
   local Theme = self.ctx:Theme()
-  local size = self:Opt(cb.def, "valueSize")
+  local t = self:FrameText(cb.def, "castText", "overlay")
+  local size = Theme.TextSize(t.size, t.percent, self:Opt(cb.def, "valueSize"))
   if h > 0 then size = math.min(size, h - 3) end
-  size = math.max(8, size)
-  local style = self:TextStyleOf(cb.def)
-  Theme:ApplyFont("overlay", size, nil, true, style, cb.text)
-  Theme:ApplyFont("number", size, nil, true, style, cb.time)
-  local vr, vg, vb = Theme:Hud("value")
-  cb.text:SetTextColor(vr, vg, vb)
-  cb.time:SetTextColor(vr, vg, vb)
+  t.size, t.percent = math.max(8, size), nil
+  Theme:ApplyText(t, cb.text)
+  t.role = "number"
+  Theme:ApplyText(t, cb.time)
   local look = self:CastLook(cb)
   if h <= 0 then return end
   -- The icon as far inside as the fill (Bronze: each in a bronze edge).
@@ -121,12 +133,41 @@ function P:LayoutCast(cb)
   cb.text:SetPoint("RIGHT", cb.time, "LEFT", -4, 0)
   cb.time:ClearAllPoints()
   cb.time:SetPoint("RIGHT", cb.holder, "RIGHT", -5, 0)
+  self:CastBorder(cb)
+  self:LayoutCastFX(cb)
+end
+
+-- Cast bar border (castBorder, castBorderColor, castBorderAlpha, castBorderSize; own per frame). Unset: the look's
+-- own frame, as before. Set: that border around the bar in place of the look's (its edge, Bronze's rings, the
+-- Tiles tile), the fill inside it; Off: no border at all.
+function P:CastBorder(cb)
+  local holder = cb.holder
+  local value = self:Opt(cb.def, "castBorder")
+  if value == nil or value == "" then
+    if holder._ksBorder then
+      holder._ksBorder:Hide()
+      holder._ksBorderArgs = nil
+    end
+    return
+  end
+  local L = Model.Look(cb.look)
+  local frame = L.castFrame
+  self.ctx:UI().Backdrop(holder, frame[1], nil, frame[3], "bar")
+  hideBox(cb.box)
+  if cb.tile then cb.tile:Hide() end
+  local l, t, r, b = self.ctx:ApplyBorder("cast", holder, {
+    get = function(key) return P:Opt(cb.def, key) end, themeKind = "bar", level = 1,
+  })
+  local inset = L.castInset or 0
+  cb.bar:ClearAllPoints()
+  cb.bar:SetPoint("TOPLEFT", holder, "TOPLEFT", math.max(inset, l or 0), -math.max(inset, t or 0))
+  cb.bar:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -math.max(inset, r or 0), math.max(inset, b or 0))
 end
 
 -- Bronze: the bar and the icon each in a bronze edge.
 Model.LOOK.bronze.drawCast = function(self, cb, h, showIcon, inset)
-  placeBox(cb.box, cb.holder, 0, 0.95)
-  if showIcon then placeBox(cb.iconBox, cb.icon, inset, 1) end
+  placeBox(cb.box, 0, 0.95)
+  if showIcon then placeBox(cb.iconBox, inset, 1) end
 end
 
 -- The running cast bar, as its OnUpdate: the fill from the cast's start and end (cb.castFrom, cb.castTo, in seconds),
@@ -147,7 +188,7 @@ end
 local function runOnDuration(bar, durationFn, unit) bar:SetTimerDuration(durationFn(unit)) end
 
 local function castOn(self, id)
-  return CAST_KEY[id] and self.ctx:Get(CAST_KEY[id]) and self.ctx:Get(SHOW_KEY[id])
+  return CAST_KEY[id] and self:Get(CAST_KEY[id]) and self:Get(SHOW_KEY[id])
 end
 
 function P:CastStop(cb, interrupted)
@@ -156,6 +197,7 @@ function P:CastStop(cb, interrupted)
   cb.casting = nil
   if interrupted and cb:IsShown() then
     cb.flashing = true
+    self:CastFXInterrupt(cb)
     cb.holder:SetColorToken("danger")
     cb.bar:SetValue(1)
     cb.text:SetText("Interrupted")
@@ -230,6 +272,7 @@ function P:CastCheck(cb, keep, guid)
     if not ok then cb.bar:SetValue(0.5) end
   end
   cb:Show()
+  self:CastFXStart(cb, channel, notInterruptible)
 end
 
 -- Cost of your cast ------------------------------------------------------------------------------------------------
@@ -290,7 +333,7 @@ local plainCosts = {}
 function P:CostStart(guid, spellId)
   local b = self.buttons.player
   local c = b and b.costShadow
-  if not c or not self.ctx:Get("costPreview") then return end
+  if not c or not self:Get("costPreview") then return end
   if not b.power:IsShown() then self:CostTrace("skipped: the power bar is hidden") return end
   if isSecret(spellId) or not spellId then
     if self:CostTracing() then self:CostTrace("skipped: spell id " .. shown(spellId)) end
@@ -327,8 +370,8 @@ function P:CostStart(guid, spellId)
   c.fade:Stop()
   c:SetAlpha(1)
   c.flash:Hide()
-  local r, g, bl = K.HexToRGB(self.ctx:Get("costColor"))
-  c:SetStatusBarColor(r, g, bl, self.ctx:Get("costAlpha"))
+  local r, g, bl = K.HexToRGB(self:Get("costColor"))
+  c:SetStatusBarColor(r, g, bl, self:Get("costAlpha"))
   -- Anchored to the fill as it is now (the bar's texture is set, and may change, after the frame is built).
   local fill = b.power:GetStatusBarTexture()
   c:ClearAllPoints()
@@ -364,7 +407,7 @@ function P:PlaceCast(id)
   local cb, b = self.casts[id], self.buttons[id]
   if not cb or not b then return end
   local def = b.def
-  local pos = self:Opt(def, "castPos")
+  local pos = self:Opt(def, "castPlace")
   local g = b.geometry
   local look = self:LookOf(def)
   if pos == "name" and not look.castOnName then pos = "below" end -- the other looks keep the name on the health bar
@@ -412,6 +455,7 @@ end
 function P:CastColor(cb, key)
   local r, g, bl = hexRGB(self:Opt(cb.def, key))
   cb.holder:SetColor(r, g, bl)
+  self:CastFXColor(cb, r, g, bl)
 end
 
 -- The Tiles pieces of a cast bar come off (LayoutCast, before the look draws its own).

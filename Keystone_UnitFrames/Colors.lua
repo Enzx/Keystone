@@ -18,18 +18,11 @@ local GRAY = { 0.5, 0.5, 0.5 }
 -- Colors ------------------------------------------------------------------------------------------------------
 local function hexRGB(hex) return K.HexToRGB(hex) end
 
-local function classColor(unit)
-  local _, class = UnitClass(unit)
-  if not readable(class) or not class then return nil end
-  local colors = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
-  local c = colors and colors[class]
-  if c then return c.r, c.g, c.b end
-end
-
+-- A unit's class color, or a class's (the samples' "PRIEST"): the host's (K.ClassColor, CUSTOM_CLASS_COLORS first).
+local classColor = K.ClassColor
 local function sampleClassColor(class)
-  local colors = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
-  local c = colors and class and colors[class]
-  if c then return c.r, c.g, c.b end
+  if not class then return nil end
+  return K.ClassColor(class)
 end
 
 local function reactionColor(unit)
@@ -193,9 +186,21 @@ local function setTemplateText(fs, cur, maxV, pctFn, text, unit, ptype)
   if not pcall(hiddenTemplateText, fs, t, cur, maxV, pctFn, unit, ptype) then fs:SetText(F.MISSING) end
 end
 
+-- A format and its values (K.HiddenHealthText's), or nil: whether it could be shown.
+local function formatted(fs, fmt, ...)
+  if not fmt then return false end
+  fs:SetFormattedText(fmt, ...)
+  return true
+end
+
 local function hiddenValueText(fs, preset, cur, maxV, pctFn, unit, ptype)
   local abbr = AbbreviateNumbers or same
   local path = Model.HiddenPath(preset)
+  -- Health: the host's text for hidden health (the game's own percent, missing amount and abbreviations).
+  if ptype == nil and unit and path then
+    if not formatted(fs, K.HiddenHealthText(unit, preset)) then fs:SetText(F.MISSING) end
+    return
+  end
   if path == "raw" then
     if preset == "both" then fs:SetFormattedText("%s / %s", abbr(cur), abbr(maxV))
     elseif preset == "max" then fs:SetText(abbr(maxV))
@@ -224,6 +229,24 @@ end
 
 local function scaleTo100() return CurveConstants and CurveConstants.ScaleTo100 end
 
+-- The dimmed bar background (Bar background: Bar texture, dimmed): P:Paint gives the bar's track its texture and
+-- opacity (track.dim), and the track takes the bar's color wherever the bar's color is set. The health bar's track is
+-- the damage trail's. tintTrack: a color worked out here. tintTrackColor: a color object from a curve or a hidden
+-- flag, handed on as it is, never read; should the client refuse it, the track takes r, g, bl (the rule's base).
+local function tintTrack(sb, r, g, bl)
+  local t = sb.track
+  local a = t and t.dim
+  if a then t:SetVertexColor(r, g, bl, a) end
+end
+
+local function tintTrackColor(sb, color, r, g, bl)
+  local t = sb.track
+  local a = t and t.dim
+  if not a then return end
+  local cr, cg, cb = color:GetRGB()
+  if not pcall(t.SetVertexColor, t, cr, cg, cb, a) then t:SetVertexColor(r, g, bl, a) end
+end
+
 -- The power bar's color: the frame's Power color, and below the low power threshold its color (readable power
 -- worked out here, hidden power through a color curve).
 function P:PowerBase(def, unit, token)
@@ -251,11 +274,13 @@ function P:PaintPower(b, unit, ptype, cur, maxV)
       local c = cv and curveColor(UnitPowerPercent, unit, ptype, false, cv[1])
       if c then
         b.power:SetStatusBarColor(c:GetRGB())
+        tintTrackColor(b.power, c, r, g, bl)
         return
       end
     end
   end
   b.power:SetStatusBarColor(r, g, bl)
+  tintTrack(b.power, r, g, bl)
 end
 
 -- A hidden tapped flag picks between the tapped color and the bar's (color, dark: from a curve; else r, g, bl).
@@ -266,6 +291,7 @@ local function paintTapped(b, tapped, color, dark, r, g, bl)
   b.health:SetStatusBarColor(c:GetRGB())
   local t = C_CurveUtil.EvaluateColorFromBoolean(tapped, CreateColor(tr * d, tg * d, tb * d), dark or CreateColor(r * d, g * d, bl * d))
   b.trail:SetStatusBarColor(t:GetRGB())
+  tintTrackColor(b.trail, c, r, g, bl)
 end
 
 -- Paints the health bar and its trail: the base color, or the frame's color rule (health left, low health) at
@@ -297,10 +323,12 @@ function P:PaintHealth(b, cur, maxV)
   if color then
     b.health:SetStatusBarColor(color:GetRGB())
     b.trail:SetStatusBarColor(dark:GetRGB())
+    tintTrackColor(b.trail, color, r, g, bl)
     return
   end
   b.health:SetStatusBarColor(r, g, bl)
   b.trail:SetStatusBarColor(r * d, g * d, bl * d)
+  tintTrack(b.trail, r, g, bl)
 end
 
 -- Names --------------------------------------------------------------------------------------------------------------
@@ -345,5 +373,6 @@ U.Shared.healthPoints = healthPoints
 U.Shared.powerPoints = powerPoints
 U.Shared.levelColor = levelColor
 U.Shared.setBar = setBar
+U.Shared.tintTrack = tintTrack
 U.Shared.setValueText = setValueText
 U.Shared.scaleTo100 = scaleTo100

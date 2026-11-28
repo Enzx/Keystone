@@ -8,6 +8,7 @@ local hexRGB = U.Shared.hexRGB
 local classColor = U.Shared.classColor
 local sampleClassColor = U.Shared.sampleClassColor
 local TRAIL_DARK = U.Shared.TRAIL_DARK
+local tintTrack = U.Shared.tintTrack
 local healthPoints = U.Shared.healthPoints
 local powerPoints = U.Shared.powerPoints
 local levelColor = U.Shared.levelColor
@@ -48,17 +49,17 @@ end
 -- Whether a party pet or target frame is wanted (the party is on and that kind is turned on).
 function P:MiniWanted(def)
   local ctx = self.ctx
-  if not ctx:Get("showParty") then return false end
-  if def.mini == "pet" then return ctx:Get("partyPets") and true or false end
-  return ctx:Get("partyTargets") and true or false
+  if not P:Get("showParty") then return false end
+  if def.mini == "pet" then return P:Get("partyPets") and true or false end
+  return P:Get("partyTargets") and true or false
 end
 
 -- The holder's driver: hidden in a raid when asked; always shown while the test party is up.
 function P:PartyDriver()
   local holder = self.partyHolder
   if not holder then return end
-  local driver = Model.PartyDriver(self.ctx:Get("partyHideRaid"))
-  if driver and not self.partyPreviewOn then
+  local driver = Model.PartyDriver(self:Get("partyHideRaid"))
+  if driver and not self.previews.party then
     RegisterAttributeDriver(holder, "state-visibility", driver)
   else
     UnregisterAttributeDriver(holder, "state-visibility")
@@ -75,11 +76,11 @@ function P:LayoutParty()
   local panel = holder:GetParent()
   local w, h = panel:GetWidth(), panel:GetHeight()
   if not w or w <= 0 or not h or h <= 0 then return end
-  local ids = Model.PartyIds(ctx:Get("partySelf"))
+  local ids = Model.PartyIds(P:Get("partySelf"))
   local partyLayout = self:LookOf(Model.PARTY_BY_ID.party1).partyLayout
   if partyLayout then return partyLayout(self, ids) end
-  local slots = Model.PartySlots(w, h, #ids, ctx:Get("partyLayout"), ctx:Get("partySpacing"))
-  local pets, targets = ctx:Get("partyPets"), ctx:Get("partyTargets")
+  local slots = Model.PartySlots(w, h, #ids, P:Get("partyLayout"), P:Get("partySpacing"))
+  local pets, targets = P:Get("partyPets"), P:Get("partyTargets")
   local function place(f, s, part)
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", holder, "TOPLEFT", s.x + part.x, -(s.y + part.y))
@@ -104,12 +105,12 @@ end
 -- Creates the party panel when it's on, and turns the members on and off. Out of combat (secure frames).
 function P:ApplyParty()
   local ctx = self.ctx
-  local on = ctx:Get("showParty")
+  local on = P:Get("showParty")
   local pid = Model.PARTY_PANEL
   local rules, fade = self:Visibility()
   -- Sized for every slot; it follows the layout and "Show yourself" until the user places or resizes it.
-  local default = Model.PartyDefault(ctx:Get("partyLayout"), ctx:Get("partySelf"), ctx:Get("partySpacing"),
-    ctx:Get("partyPets"), ctx:Get("partyTargets"))
+  local default = Model.PartyDefault(P:Get("partyLayout"), P:Get("partySelf"), P:Get("partySpacing"),
+    P:Get("partyPets"), P:Get("partyTargets"))
   if on then
     self.made[pid] = true
     ctx:Panel(pid, {
@@ -120,13 +121,13 @@ function P:ApplyParty()
       onResize = function() ctx:Secure(function() P:LayoutParty() end) end,
       size = function() return P:PartySize() end,
       onSized = function(w) P:PartySized(w) end,
-      onMoverClick = function() P:OpenFrameSettings("party") end,
+      onMoverClick = function() P:OpenEditor("party", "frame", Model.LAYOUT_DEFAULT) end,
     })
     ctx:SetPanelDefault(pid, default)
   end
   if not self.made[pid] then return end
   ctx:SetPanelHidden(pid, not on)
-  local showSelf = ctx:Get("partySelf")
+  local showSelf = P:Get("partySelf")
   for _, b in ipairs(self.partyList or {}) do
     local wanted = on and (showSelf or not b.def.self) and true or false
     b.enabled = wanted
@@ -244,24 +245,27 @@ function P:FillPartyMember(b)
   local d = TRAIL_DARK
   self:ResetTrail(b)
   b.trail:SetMinMaxValues(0, 1)
-  b.trail:SetValue((ctx:Get("trail") and m.trail) or 0)
+  b.trail:SetValue((P:Get("trail") and m.trail) or 0)
   b.trail:SetStatusBarColor(r * d, g * d, bl * d)
-  local heals = not gone and ctx:Get("incomingHeals") and m.heals or nil
+  tintTrack(b.trail, r, g, bl)
+  local heals = not gone and P:Get("incomingHeals") and m.heals or nil
   b.heals.mine:SetMinMaxValues(0, 1)
   b.heals.others:SetMinMaxValues(0, 1)
   b.heals.mine:SetValue(heals and heals[1] or 0)
   b.heals.others:SetValue(heals and heals[2] or 0)
   b.heals.mine:SetShown(heals ~= nil)
   b.heals.others:SetShown(heals ~= nil)
-  local shield = not gone and ctx:Get("absorbs") and m.shield or nil
+  local shield = not gone and P:Get("absorbs") and m.shield or nil
   b.absorb:SetMinMaxValues(0, 1)
   b.absorb:SetValue(shield or 0)
   b.absorb:SetShown(shield ~= nil)
   b.overAbsorb:Hide()
-  b:SetAlpha((m.far and ctx:Get("rangeFade")) and ctx:Get("rangeAlpha") or 1)
+  b:SetAlpha((m.far and P:Get("rangeFade")) and P:Get("rangeAlpha") or 1)
   b.power:SetMinMaxValues(0, 1)
   b.power:SetValue(m.offline and 0 or (m.powerShare or 0))
-  b.power:SetStatusBarColor(self:SamplePowerColor(b.def, m.power, m.powerShare or 0))
+  local pr, pg, pb = self:SamplePowerColor(b.def, m.power, m.powerShare or 0)
+  b.power:SetStatusBarColor(pr, pg, pb)
+  tintTrack(b.power, pr, pg, pb)
   self:SetName(b, m.name, m.surname)
   b.name:SetAlpha(1)
   b.tag:SetText("")
@@ -285,14 +289,17 @@ function P:FillPartyMember(b)
     b.level:SetText(tostring(m.level))
     if m.self then b.level:SetTextColor(ctx:Theme():Hud("value")) else b.level:SetTextColor(levelColor(m.level)) end
   end
-  if b.leader then b.leader:SetShown((self:Opt(b.def, "leaderIcon") and m.leader) and true or false) end
-  setRaidIcon(b.raid, self:Opt(b.def, "raidIcon") and m.marker or nil)
+  if b.leader then
+    b.leader:SetTexture("Interface\\GroupFrame\\UI-Group-LeaderIcon")
+    b.leader:SetShown((self:Opt(b.def, "leaderIcon") and m.leader) and true or false)
+  end
+  setRaidIcon(b.raid, self:Opt(b.def, "raidMarker") and m.marker or nil)
 end
 
 function P:PartyPreview(on)
   if not self.partyHolder then return end
   on = on and true or false
-  self.partyPreviewOn = on
+  self.previews.party = on
   self:PartyDriver()
   for _, b in ipairs(self.partyList) do
     if on and b.enabled then
@@ -332,19 +339,17 @@ function P:PartyPreview(on)
   self:PartyDebuffPreview(on)
 end
 
--- The test party is up while the mover is open or "Test party" is on (and the party frames are). Out of combat.
+-- The test party is up while the frames show samples (the mover, the editor) or "Test party" is on, and the party
+-- frames are. Out of combat.
 function P:SyncPartyPreview()
-  local want = (self.moverOn or self.partyTest) and self.ctx:Get("showParty") and true or false
-  if not want and not self.partyPreviewOn then return end
+  local want = (self:PreviewOn() or self.previews.testParty) and self:Get("showParty") and true or false
+  if not want and not self.previews.party then return end
   self:PartyPreview(want)
 end
--- For ctx:Secure, made once.
-local function syncPartyPreview() P:SyncPartyPreview() end
-U.Shared.syncPartyPreview = syncPartyPreview
 
 function P:ToggleTestParty()
   local ctx = self.ctx
-  if not ctx:Get("showParty") then
+  if not P:Get("showParty") then
     ctx:Feedback("toast", { text = "Party frames are off", sub = "Turn on Party frames to test them", kind = "warning" })
     return
   end
@@ -352,13 +357,13 @@ function P:ToggleTestParty()
     ctx:Feedback("toast", { text = "Can't show the test party in combat", kind = "warning" })
     return
   end
-  self.partyTest = not self.partyTest
+  local on = not self.previews.testParty
   -- The button is on the settings page, so the window is open (it may have opened before the plugin was on, and
   -- so before its KS_SETTINGS_WINDOW): the test party lasts until it and the mover are closed.
-  if self.partyTest then self.settingsShown = true end
-  ctx:Secure(syncPartyPreview)
-  ctx:Feedback("toast", { text = self.partyTest and "Test party on" or "Test party off",
-    sub = self.partyTest and "Until you close the settings window and the mover" or nil, kind = "info", priority = "low" })
+  if on then self.previews.settings = true end
+  self:SetPreviewOwner("testParty", on)
+  ctx:Feedback("toast", { text = on and "Test party on" or "Test party off",
+    sub = on and "Until you close the settings window and the mover" or nil, kind = "info", priority = "low" })
 end
 
 -- Party in the Tiles look ----------------------------------------------------------------------------------------
@@ -374,10 +379,10 @@ function P:PartyParts()
   local ctx = self.ctx
   local member = totalOf(self, self.buttons.party1)
   if not member then return nil end
-  local target = ctx:Get("partyTargets") and totalOf(self, self.buttons.party1target) or nil
-  local pet = ctx:Get("partyPets") and totalOf(self, self.buttons.partypet1) or nil
-  local n = #Model.PartyIds(ctx:Get("partySelf"))
-  local slots, W, H = Model.PartyTiles(n, ctx:Get("partyLayout"), ctx:Get("partySpacing"), member, target, pet)
+  local target = P:Get("partyTargets") and totalOf(self, self.buttons.party1target) or nil
+  local pet = P:Get("partyPets") and totalOf(self, self.buttons.partypet1) or nil
+  local n = #Model.PartyIds(P:Get("partySelf"))
+  local slots, W, H = Model.PartyTiles(n, P:Get("partyLayout"), P:Get("partySpacing"), member, target, pet)
   return slots, W, H, member, target
 end
 
@@ -432,7 +437,7 @@ Model.LOOK.tiles.partySized = function(self, w)
   local ctx = self.ctx
   local n = #slots
   local slotW = w
-  if ctx:Get("partyLayout") == "horizontal" then slotW = (w - (n - 1) * ctx:Get("partySpacing")) / n end
+  if P:Get("partyLayout") == "horizontal" then slotW = (w - (n - 1) * P:Get("partySpacing")) / n end
   local memberW = slotW - (target and (4 + target[1]) or 0)
   local g = self:TilesGeometry(b)
   local width = math.max(70, math.min(320, math.floor(memberW - (g.total.w - g.name.w) + 0.5)))

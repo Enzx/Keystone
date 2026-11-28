@@ -10,14 +10,15 @@
 -- parts are in the files listed in Keystone_UnitFrames.toc.
 local _, U = ...
 local Model, P = U.Model, U.Plugin
+local K = LibStub("Keystone-1.0")
 local SHOW_KEY = U.Shared.SHOW_KEY
 local CAST_KEY = U.Shared.CAST_KEY
 local spellNames = U.Shared.spellNames
+local DEFAULT = Model.LAYOUT_DEFAULT
 
 -- Frames on and off -----------------------------------------------------------------------------------------
 function P:Visibility()
-  local ctx = self.ctx
-  return ctx:Get("visibility"), { idleAlpha = ctx:Get("idleAlpha"), delay = 4 }
+  return P:Get("visibility"), { idleAlpha = P:Get("idleAlpha"), delay = 4 }
 end
 
 -- Creates the panels of the frames that are on, and hides or shows the rest. Out of combat (secure frames).
@@ -25,7 +26,7 @@ function P:ApplyFrames()
   local ctx = self.ctx
   local rules, fade = self:Visibility()
   for _, def in ipairs(Model.FRAMES) do
-    local on = ctx:Get(SHOW_KEY[def.id])
+    local on = P:Get(SHOW_KEY[def.id])
     local pid = Model.PanelId(def.id)
     -- Asked again on every pass: a panel made in an earlier session joins this one (Layout re-binds it).
     if on then
@@ -38,7 +39,8 @@ function P:ApplyFrames()
         onResize = function() P:LayoutFrame(P.buttons[def.id]) P:UpdateFrame(P.buttons[def.id]) end,
         size = function() return P:FrameSize(def) end,
         onSized = function(w) P:FrameSized(def, w) end,
-        onMoverClick = function() P:OpenFrameSettings(def.id) end,
+        -- A click in the mover opens the frame editor at this frame, on Default (the layout the mover places).
+        onMoverClick = function() P:OpenEditor(def.id, "frame", DEFAULT) end,
       })
     end
     local b = self.buttons[def.id]
@@ -47,9 +49,9 @@ function P:ApplyFrames()
       if b then
         b.enabled = on and true or false
         if on then
-          -- Turned on while the mover is open: the sample values, as the mover's start gives the frames already on.
+          -- Turned on while the frames show samples: the sample values, as the mover's start gives the frames on.
           if not b.preview then
-            if self.moverOn then
+            if self:PreviewOn() then
               UnregisterUnitWatch(b)
               b.preview = true
               b:Show()
@@ -69,7 +71,7 @@ function P:ApplyFrames()
     end
     if def.cast then
       local cid = Model.CastPanelId(def.id)
-      local castWanted = on and ctx:Get(CAST_KEY[def.id])
+      local castWanted = on and P:Get(CAST_KEY[def.id])
       if castWanted then
         self.made[cid] = true
         ctx:Panel(cid, {
@@ -77,12 +79,12 @@ function P:ApplyFrames()
           minSize = { 60, 8 }, maxSize = { 600, 40 }, default = Model.CastDefault(def.id),
           build = function(f) if not P.casts[def.id] then P:BuildCast(def, f, ctx) end end,
           onResize = function() if P.casts[def.id] and not P.casts[def.id].attached then P:LayoutCast(P.casts[def.id]) end end,
-          onMoverClick = function() P:OpenFrameSettings(def.id, "cast") end,
+          onMoverClick = function() P:OpenEditor(def.id, "cast", DEFAULT) end,
         })
       end
       if self.made[cid] then
         -- The panel shows only when the cast bar is in a panel of its own; otherwise it rides on the frame.
-        ctx:SetPanelHidden(cid, not castWanted or self:Opt(def, "castPos") ~= "panel")
+        ctx:SetPanelHidden(cid, not castWanted or self:Opt(def, "castPlace") ~= "panel")
         self:PlaceCast(def.id)
         self:CastCheck(self.casts[def.id])
       end
@@ -101,7 +103,7 @@ function P:ApplyFrames()
           size = function() return P:AuraPanelSize(def) end,
           onSized = function(w, h) P:AuraPanelSized(def, w, h) end,
           onResize = function() ctx:Secure(function() P:ConfigureAuras(P.auras[def.id]) end) end,
-          onMoverClick = function() P:OpenFrameSettings(def.id, "auras") end,
+          onMoverClick = function() P:OpenEditor(def.id, "buffs", DEFAULT) end,
         })
       end
       if self.made[aid] then ctx:SetPanelHidden(aid, not panelWanted) end
@@ -123,14 +125,14 @@ function P:ApplyVisibility()
   local ctx = self.ctx
   local rules, fade = self:Visibility()
   for _, def in ipairs(Model.FRAMES) do
-    if self.made[Model.PanelId(def.id)] and ctx:Get(SHOW_KEY[def.id]) then
+    if self.made[Model.PanelId(def.id)] and P:Get(SHOW_KEY[def.id]) then
       ctx:SetPanelVisibility(Model.PanelId(def.id), rules, fade)
     end
     if self.made[Model.AuraPanelId(def.id)] and def.big and self:AuraPanelWanted(def) then
       ctx:SetPanelVisibility(Model.AuraPanelId(def.id), rules, fade)
     end
   end
-  if self.made[Model.PARTY_PANEL] and ctx:Get("showParty") then
+  if self.made[Model.PARTY_PANEL] and P:Get("showParty") then
     ctx:SetPanelVisibility(Model.PARTY_PANEL, rules, fade)
   end
 end
@@ -139,10 +141,9 @@ end
 local BASE_UNITS = { "player", "target", "focus", "pet", "party1", "party2", "party3", "party4",
   "partypet1", "partypet2", "partypet3", "partypet4" }
 
--- Whether the client has an event (not every one of these is on every client).
-local function eventValid(ev)
-  return C_EventUtils ~= nil and C_EventUtils.IsEventValid ~= nil and C_EventUtils.IsEventValid(ev) and true or false
-end
+-- Whether the client has an event (not every one of these is on every client). The host's check; when it can't say,
+-- the registration is tried and refused gracefully (ctx:RegisterEvent returns false and why).
+local function eventValid(ev) return K.EventValid(ev) ~= false end
 U.Shared.eventValid = eventValid
 
 -- Handlers made once, so no event makes a closure or a string: the frames a party member's pet and target events
@@ -153,7 +154,6 @@ for i = 1, 4 do
   PET_LATER[i] = function() P:UpdateUnit(PARTY_PET[i]) end
 end
 local function petLater() P:UpdateUnit("pet") end
-local syncPartyPreview = U.Shared.syncPartyPreview
 
 -- A unit's flags, faction or connection: the gray of the dead and offline, the tapped color, the health text, the
 -- faction badge and the combat glow.
@@ -202,8 +202,8 @@ function P:RegisterEvents(ctx)
       each(ev, function(b) P:UpdateAbsorbs(b) end)
     end
   end
-  each("UNIT_PORTRAIT_UPDATE", function(b) P:UpdatePortrait(b) end)
-  each("UNIT_MODEL_CHANGED", function(b) P:UpdatePortrait(b) end)
+  each("UNIT_PORTRAIT_UPDATE", function(b) P:UpdatePortrait(b, true) end)
+  each("UNIT_MODEL_CHANGED", function(b) P:UpdatePortrait(b, true) end)
   each("UNIT_TARGET", function(_, u)
     P:UpdateUnit(u == "target" and "targettarget" or "focustarget")
   end, { "target", "focus" })
@@ -234,6 +234,7 @@ function P:RegisterEvents(ctx)
     end
     ctx:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", unit, function(_, _, guid) P:CastEnded(P.casts[unit], guid, true) end)
   end
+  self:RegisterCastFX(ctx) -- a cast landing and a channel's stop, for the bursts (CastFX.lua)
 
   ctx:RegisterEvent("PLAYER_TARGET_CHANGED", function()
     P:UpdateUnit("target")
@@ -277,10 +278,7 @@ function P:RegisterEvents(ctx)
   -- The test party is for setting up, not for a fight: it ends as combat starts (this event comes just before
   -- the lockdown; if it is too late, it ends when combat does).
   ctx:RegisterEvent("PLAYER_REGEN_DISABLED", function()
-    if P.partyTest then
-      P.partyTest = false
-      ctx:Secure(syncPartyPreview)
-    end
+    if P.previews.testParty then P:SetPreviewOwner("testParty", false) end
   end)
   ctx:RegisterEvent("SPELLS_CHANGED", function() wipe(spellNames) end, { coalesce = 0.5 })
   ctx:RegisterEvent("PLAYER_ENTERING_WORLD", function()
@@ -292,25 +290,27 @@ function P:RegisterEvents(ctx)
     ctx:RegisterEvent(ev, function() P:UpdateAll() end)
   end
   -- The test party is for setting up the layout: it ends when the player is done, that is when neither the
-  -- settings window nor the mover is open any more (Model.TestPartyKept).
+  -- settings window nor the mover (nor the editor) is open any more (Model.TestPartyKept).
   ctx:Listen("KS_MOVER_MODE", function(_, on)
-    if P.partyTest and not Model.TestPartyKept(P.settingsShown, on) then P.partyTest = false end
-    ctx:Secure(function()
-      P.moverOn = on and true or false
-      P:Preview(on)
-      P:AuraPreview()
-      P:SyncPartyPreview()
-    end)
+    local pv = P.previews
+    if pv.testParty and not Model.TestPartyKept(pv.settings or pv.editor, on) then pv.testParty = false end
+    -- The mover places and sizes Default's frames: they show Default while it is on (Layouts.lua). The editor
+    -- closes; the mover keeps the samples on.
+    if on and P:EditorShown() then P:CloseEditor("mover") end
+    if not P:EditorShown() then P:PinLayout(on and DEFAULT or nil) end
+    P:SetPreviewOwner("mover", on)
   end)
   ctx:Listen("KS_SETTINGS_WINDOW", function(_, shown)
-    P.settingsShown = shown and true or false
-    if P.partyTest and not Model.TestPartyKept(P.settingsShown, ctx:InMoverMode()) then
-      P.partyTest = false
-      ctx:Secure(syncPartyPreview)
+    local pv = P.previews
+    pv.settings = shown and true or false
+    if pv.testParty and not Model.TestPartyKept(pv.settings or pv.editor, ctx:InMoverMode()) then
+      P:SetPreviewOwner("testParty", false)
     end
   end)
 
   -- Target of target, focus target and the party's targets get no events of their own: polled while shown.
+  self:RegisterLayoutEvents(ctx)
+
   ctx:Ticker(0.2, function()
     for _, def in ipairs(Model.FRAMES) do
       if def.polled then P:PollFrame(P.buttons[def.id]) end
@@ -327,6 +327,11 @@ function P:RegisterEvents(ctx)
 end
 
 -- Lifecycle -------------------------------------------------------------------------------------------------------
+-- /ks frames opens this page (the TOC's X-Keystone-Slash); /ks frames edit the frame editor.
+P.commands = {
+  edit = function() P:OpenEditor() end,
+}
+
 function P:OnEnable(ctx)
   self.ctx = ctx
   self:ClearCaches() -- settings may have changed while the plugin was off, unannounced
@@ -337,13 +342,15 @@ function P:OnEnable(ctx)
   self.partyAuras = self.partyAuras or {}
   self.restyleQueue = {}
   self.alphaWatched = {} -- teardown emptied the panels' alpha hooks (Auras.lua: WatchPanelAlpha)
+  -- Work queued for combat's end or the next frame went with the last teardown.
+  self.backdropQueued, self.layoutQueued, self.flushQueued = false, false, false
+  self.previews.mover = ctx:InMoverMode() and true or false
   self:RegisterEvents(ctx)
-  if self.fs then self:ListenFrameSettings() end
+  if self.editor then self:ListenEditor() end
   ctx:Themed(nil, function()
     -- Theme colors are the defaults of some settings (the cast bar colors) and the base of some color rules.
     P:ClearCaches()
-    for _, b in pairs(P.buttons) do P:ApplyLook(b) end
-    for _, cb in pairs(P.casts) do P:LayoutCast(cb) end
+    P:Restyle()
     for _, a in pairs(P.auras) do P:RestyleAuras(a) end
     for _, a in pairs(P.partyAuras) do P:RestyleAuras(a) end
   end)
@@ -359,6 +366,11 @@ function P:OnEnable(ctx)
 end
 
 function P:OnDisable(ctx)
+  if self.editor then self:CloseEditor("disable") end
+  -- The editor's pages go with the plugin (A11): made again when it opens next.
+  if self.editor and self.editor.pages then self.editor.pages:Release() end
+  local pv = self.previews
+  pv.mover, pv.editor, pv.testParty, pv.look = false, false, false, nil
   local function off()
     for _, b in pairs(P.buttons) do
       P:Unwatch(b)
@@ -366,7 +378,7 @@ function P:OnDisable(ctx)
       b:Hide()
     end
     if P.partyHolder then UnregisterAttributeDriver(P.partyHolder, "state-visibility") end
-    P.partyTest, P.partyPreviewOn, P.moverOn = false, false, false
+    P.previews.party = false
     for _, cb in pairs(P.casts) do
       cb:SetScript("OnUpdate", nil)
       cb:Hide()
@@ -378,17 +390,33 @@ function P:OnDisable(ctx)
   ctx:Secure(off)
 end
 
--- What a setting's change refreshes, from the option declarations (Options.lua): restyle, the keys whose change
--- re-applies the look (the options marked restyle, the own ones, every size); refresh, what else a key refreshes.
+-- Setting changes ---------------------------------------------------------------------------------------------------
+-- Which keys re-apply the look, from the option declarations (Options.lua): the options marked restyle, the own
+-- ones, every size.
 local FACTS = Model.OptionFacts({ P.options, Model.SIZE_OPTS })
-local LOOK_KEYS, REFRESH = FACTS.restyle, FACTS.refresh
+local LOOK_KEYS = FACTS.restyle
 
--- Re-applies the look to the frames a change concerns (Model.Concerns: scope and kind nil for every frame).
+-- Re-applies the look to the frames a change concerns (Model.Concerns: scope and kind nil for every frame): painted
+-- now, in combat too; laid out again out of combat (ctx:Secure), since a layout moves a secure button's regions.
+local layoutWaiting = {}
+local function layOut()
+  P.layoutQueued = false
+  for b in pairs(layoutWaiting) do
+    layoutWaiting[b] = nil
+    P:LayoutFrame(b)
+    P:UpdateFrame(b)
+    if b.preview then P:FillPreview(b) end
+  end
+  P:RefitAll()
+end
+
 function P:Restyle(scope, kind)
   for _, b in pairs(self.buttons) do
     if Model.Concerns(b.def, scope, kind) then
-      self:ApplyLook(b)
+      self:Paint(b)
+      self:UpdateFrame(b)
       if b.preview then self:FillPreview(b) end
+      layoutWaiting[b] = true
     end
   end
   for id, cb in pairs(self.casts) do
@@ -396,32 +424,77 @@ function P:Restyle(scope, kind)
       if cb.attached then self:PlaceCast(id) else self:LayoutCast(cb) end
     end
   end
-  self:RefitAll()
+  if not self.layoutQueued then
+    self.layoutQueued = true
+    self.ctx:Secure(layOut)
+  end
 end
 
-function P:OnSettingChanged(ctx, key)
-  self:ClearCaches()
-  -- "player.look", "all-big.width": the setting they stand for, and the frames they reach.
-  local base, scope, kind = Model.KeyScope(key)
-  local refresh = REFRESH[base]
-  if refresh == "frames" then
-    ctx:Secure(function() P:ApplyFrames() P:UpdateAll() end)
+-- What the changes since the last frame ask for (A10): a slider dragged reports a value a frame, Undo or an import
+-- many settings at once; each only marks what it needs here, and the next frame does it once. restyle: the scopes
+-- and kinds to re-apply the look to ("all", a scope, or "kind:<kind>").
+local wanted = { restyle = {} }
+local function applyFrames() P:ApplyFrames() P:UpdateAll() end
+local function reconfigureAuras()
+  for _, a in pairs(P.auras) do P:ReconfigureAuras(a) end
+  for _, a in pairs(P.partyAuras) do P:ConfigurePartyDebuffs(a) P:PartyAuraUnit(a) end
+end
+local function flush()
+  P.flushQueued = false
+  local ctx = P.ctx
+  if not (ctx and ctx.active) then return end
+  local w = wanted
+  wanted = { restyle = {} }
+  P:ClearCaches()
+  -- The layouts changed: everything again from the layout in use (Layouts.lua does all of the rest too).
+  if w.layouts then
+    P:LayoutsChanged()
+    return
   end
-  if LOOK_KEYS[base] then self:Restyle(scope, kind) end
-  if refresh == "auras" then
-    -- Size, filters and style of the aura rows; the icons' edge follows the look (restyled now, or once auras
-    -- aren't secret).
-    ctx:Secure(function()
-      for _, a in pairs(P.auras) do P:ReconfigureAuras(a) end
-      for _, a in pairs(P.partyAuras) do P:ConfigurePartyDebuffs(a) P:PartyAuraUnit(a) end
-    end)
-  elseif refresh == "visibility" then
-    self:ApplyVisibility()
-  elseif refresh == "range" then
-    for _, b in pairs(self.buttons) do
-      if b.preview then self:FillPreview(b) else self:UpdateRange(b) end
+  if w.frames then ctx:Secure(applyFrames) end
+  if w.restyle.all then
+    P:Restyle()
+  else
+    for at in pairs(w.restyle) do
+      local kind = at:match("^kind:(.+)$")
+      if kind then P:Restyle(nil, kind) else P:Restyle(at) end
     end
   end
+  if w.auras then ctx:Secure(reconfigureAuras) end
+  if w.visibility then P:ApplyVisibility() end
+  if w.range then P:RefreshRange() end
+end
+P.FlushChanges = flush -- the offline smoke runs it by hand
+
+-- Marks what a change needs and asks for the next frame, once.
+function P:Want(what, scope, kind)
+  if what == "restyle" then
+    wanted.restyle[scope or (kind and ("kind:" .. kind)) or "all"] = true
+  else
+    wanted[what] = true
+  end
+  if not self.flushQueued then
+    self.flushQueued = true
+    self.ctx:After(0, flush)
+  end
+end
+
+-- The caches go at once (a value read before the next frame is the new one); the look's re-apply waits for it.
+-- "player.look", "all-big.width": the setting they stand for, and the frames they reach.
+function P:OnSettingChanged(ctx, key)
+  self:ClearCaches()
+  local base, scope, kind = Model.KeyScope(key)
+  if LOOK_KEYS[base] then self:Want("restyle", scope, kind) end
+end
+
+-- What else a change does, by its option's refresh field (the host calls the route after OnSettingChanged; the
+-- names are Model.REFRESH's): "frames" turns the frames, cast bars and aura panels on and off again and updates
+-- them (out of combat); "auras" the aura rows' size, filters and style (the icons' edge follows the look: restyled
+-- now, or once auras aren't secret); "visibility" the panels' rules and idle fade; "range" the range fade;
+-- "layouts" every frame from the layout in use.
+P.routes = {}
+for name in pairs(Model.REFRESH) do
+  P.routes[name] = function(self) self:Want(name) end
 end
 
 -- Mover and sizes ------------------------------------------------------------------------------------------------
@@ -443,10 +516,4 @@ function P:RefitAll()
       if def.big and P.made[aid] and P:AuraPanelWanted(def) then ctx:RefitPanel(aid) end
     end
   end)
-end
-
--- Keystone's mover, from the settings page's button.
-function P:OpenMover()
-  self.ctx:OpenMover()
-  self.ctx:Feedback("toast", { text = "Click a frame for its settings", sub = "Sizes, layout, icons, cast bar and auras", kind = "info", priority = "low" })
 end

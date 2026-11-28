@@ -22,7 +22,7 @@ function P:ApplyBlizzard()
   self.parking = self.parking or CreateFrame("Frame", nil, UIParent)
   self.parking:Hide()
   self.parents = self.parents or {}
-  local on = ctx:Get("hideBlizzard")
+  local on = P:Get("hideBlizzard")
   local function apply(frame, hide)
     if not frame or not frame.SetParent then return end
     if not self.parents[frame] then
@@ -38,12 +38,12 @@ function P:ApplyBlizzard()
     end
   end
   for _, def in ipairs(Model.FRAMES) do
-    local hide = on and ctx:Get(SHOW_KEY[def.id])
+    local hide = on and P:Get(SHOW_KEY[def.id])
     for _, name in ipairs(BLIZZARD[def.id]) do apply(_G[name], hide) end
   end
   local hideCast = on and castOn(self, "player")
   for _, name in ipairs(BLIZZARD_CAST) do apply(_G[name], hideCast) end
-  local hideParty = on and ctx:Get("showParty")
+  local hideParty = on and P:Get("showParty")
   local partyFrame = _G.PartyFrame
   for _, name in ipairs(BLIZZARD_PARTY) do
     local frame = _G[name]
@@ -56,7 +56,7 @@ end
 -- it waits for the next roster change).
 function P:CatchBlizzardParty()
   local ctx = self.ctx
-  if InCombatLockdown() or not ctx:Get("hideBlizzard") or not ctx:Get("showParty") then return end
+  if InCombatLockdown() or not P:Get("hideBlizzard") or not P:Get("showParty") then return end
   for _, name in ipairs(BLIZZARD_PARTY) do
     local frame = _G[name]
     if frame and self.parents and not self.parents[frame] and (name == "PartyFrame" or frame:GetParent() ~= _G.PartyFrame) then
