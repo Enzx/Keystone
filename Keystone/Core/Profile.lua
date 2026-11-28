@@ -65,6 +65,8 @@ Profile.KEYS = {
       reducedMotion = false,
       sound = false,
       colorblind = false,
+      minimapButton = true,
+      minimapAngle = 225,   -- degrees around the map, 0 = right, counter-clockwise
     },
     check = function(V)
       local name64 = V.str(64)
@@ -77,6 +79,7 @@ Profile.KEYS = {
         alpha = V.num(0.5, 1),
         fontScale = V.num(0.8, 1.4),
         reducedMotion = V.bool(), sound = V.bool(), colorblind = V.bool(),
+        minimapButton = V.bool(), minimapAngle = V.num(0, 360),
         -- LibSharedMedia names, and for the panel border also a thin line, Off or one of the game's frames (texture
         -- values); a name that isn't installed here falls back to the theme's choice.
         panelBackground = V.texture("background", { "theme", "media" }), panelBorder = V.texture("border"),

@@ -60,6 +60,8 @@ Bus:RegisterEvent(nil, "PLAYER_LOGIN", function()
   ns.Manager:RegisterSettingsEntry()
   -- The first-run style prompt, once per account, when the player is in the world and out of combat.
   ns.Welcome:Init()
+  -- The minimap button (Appearance > Minimap button).
+  ns.MinimapButton:Init()
   Telemetry:Mark("ready")
 end)
 

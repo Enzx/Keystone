@@ -58,5 +58,6 @@ UI\ManagerShare.lua
 UI\Welcome.lua
 UI\ArtBrowser.lua
 UI\Slash.lua
+UI\MinimapButton.lua
 
 Core\Boot.lua

@@ -13,6 +13,7 @@ local Util, Theme, W, Storage, Feedback =
 local APPEARANCE_PAGE = "keystone.appearance"
 local THEME_KEYS = { "accentMode", "accent", "density", "fontScale" }
 local FEEDBACK_KEYS = { "intensity", "reducedMotion", "sound", "colorblind" }
+local ACCESS_KEYS = { "minimapButton" }
 local ADVANCED_KEYS = { "controls", "window", "alpha", "panelArt", "panelBackground", "panelBorder", "statusbar", "font",
   "textStyle" }
 -- Choices whose first value, "Theme default", is stored as nothing.
@@ -199,6 +200,16 @@ function Manager:CreateAppearancePage()
 
   main.section("Feedback and accessibility")
   main.options(FEEDBACK_KEYS)
+  -- A toast, the attention pulse and a number rising, at the intensity picked just above.
+  local testRow = CreateFrame("Frame", nil, host)
+  testRow:SetSize(600, 30)
+  main.block(testRow, 44)
+  local test = W.Button(testRow, "Test feedback", "default", function(b)
+    Feedback:Toast({ text = "This is a toast", sub = "With an Undo action", kind = "success", action = { label = "Undo", fn = function() end } })
+    Feedback:Attention(Manager.frame, "manager-test")
+    Feedback:Delta(b, math.random(100, 900), " XP")
+  end)
+  test:SetPoint("LEFT")
 
   main.section("Profile and layout")
   local profileRow = main.row("Profile", function(r)
@@ -278,6 +289,8 @@ function Manager:CreateAppearancePage()
   end)
   presetDelete:SetPoint("LEFT", presetBox, "RIGHT", 6, 0)
 
+  -- The ways into Keystone: its minimap button, then the mover and the import window.
+  main.options(ACCESS_KEYS)
   local buttons = CreateFrame("Frame", nil, host)
   buttons:SetSize(600, 30)
   main.block(buttons, 44)
@@ -286,14 +299,8 @@ function Manager:CreateAppearancePage()
     ns.Layout:SetMoverMode(true)
   end)
   mover:SetPoint("LEFT")
-  local test = W.Button(buttons, "Test feedback", "default", function(b)
-    Feedback:Toast({ text = "This is a toast", sub = "With an Undo action", kind = "success", action = { label = "Undo", fn = function() end } })
-    Feedback:Attention(Manager.frame, "manager-test")
-    Feedback:Delta(b, math.random(100, 900), " XP")
-  end)
-  test:SetPoint("LEFT", mover, "RIGHT", 8, 0)
   local share = W.Button(buttons, "Import / export", "default", function() Manager:ShowShare("export") end)
-  share:SetPoint("LEFT", test, "RIGHT", 8, 0)
+  share:SetPoint("LEFT", mover, "RIGHT", 8, 0)
 
   -- Advanced (collapsed by default; remembered per account) ---------------------------------------------
   local expander = W.Expander(host, "Advanced", function(open)
