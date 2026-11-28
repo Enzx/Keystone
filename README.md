@@ -26,7 +26,7 @@ Keystone is a plugin-based interface suite for WoW: Forever. The core addon load
 
 1. Download the latest release zip from the [Releases](../../releases) page.
 2. Extract it into `World of Warcraft/_forever_/Interface/AddOns/`, so the `Keystone` and `Keystone_*` folders sit directly in `AddOns`.
-3. Start the game, make sure Keystone is enabled in the addon list, and type `/ks` to open its settings. `/ks move` opens the mover.
+3. Start the game, make sure Keystone is enabled in the addon list, and open its settings with the Keystone button on the minimap (left-click) or `/ks`. Right-clicking the button, or `/ks move`, opens the mover.
 
 Plugins load only when they are turned on in Keystone's plugin page; turning one off undoes what it changed.
 

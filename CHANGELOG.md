@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Minimap button:** left-click opens the Keystone window (`/ks`), right-click the mover (`/ks move`); drag it around the map's edge. Appearance > Minimap button turns it off.
+- **Unit Frames:** Match theme, Bronze and Minimal frames (and the party in them) are sized from Bars width, Health height and Power height, as Tiles is; Minimal's power bar follows Power height. In the Blizzard look the two heights are greyed out: its art sets them.
+- **Settings review:** every plugin's settings page, the unit frame editor and the Appearance page reorganised into clearer sections and groups; no setting was renamed or reset.
+
 ## 0.1.0 beta (2026-11-28)
 
 The first public release, for the WoW: Forever client (interface 16001).
