@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 beta (2026-11-29)
+
+Keystone 0.1.1, Unit Frames 0.5.1; Action Bars, Chat, Combat Log, Minimap, Status Bar and XP Bar 0.1.1, Panes and Raid Frames 0.2.1, Classic Extras 0.3.1 (their settings pages were reorganised).
 
 - **Minimap button:** left-click opens the Keystone window (`/ks`), right-click the mover (`/ks move`); drag it around the map's edge. Appearance > Minimap button turns it off.
 - **Unit Frames:** Match theme, Bronze and Minimal frames (and the party in them) are sized from Bars width, Health height and Power height, as Tiles is; Minimal's power bar follows Power height. In the Blizzard look the two heights are greyed out: its art sets them.

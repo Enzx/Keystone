@@ -2,7 +2,7 @@
 ## Title: Keystone
 ## IconTexture: Interface\Icons\INV_Misc_Rune_01
 ## Notes: Plugin system: load-on-demand plugins, capability resolver, third-party adapters, theming and smart feedback.
-## Version: 0.1.0
+## Version: 0.1.1
 ## SavedVariables: KeystoneDB, KeystoneTelemetryDB
 ## OptionalDeps: BugGrabber
 ## X-Keystone-Role: core

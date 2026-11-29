@@ -2,11 +2,11 @@
 ## Title: Keystone - Combat Log
 ## IconTexture: Interface\Icons\INV_Sword_04
 ## Notes: An on-screen log of the fight: the game's icons and colors, repeats and ticks merged, a summary when the fight ends and a recap when you die. Shows the full combat log where this client gives it, else your own and your target's events.
-## Version: 0.1.0
+## Version: 0.1.1
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: combat.log
-## X-Keystone-Version: 0.1.0
+## X-Keystone-Version: 0.1.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Category: Combat
 ## X-Keystone-Slash: combat

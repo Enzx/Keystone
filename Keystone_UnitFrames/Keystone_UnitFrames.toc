@@ -2,11 +2,11 @@
 ## Title: Keystone - Unit Frames
 ## IconTexture: Interface\Icons\INV_Misc_Head_Human_01
 ## Notes: Player, Target, Target of target, Focus, Focus target, Pet and Party frames: looks (Tiles, Match theme, Blizzard, Bronze, Minimal), health and power colors, tapped mobs, cast bars, auras, party debuffs, combo points, pet happiness and a test party, placed in Keystone's mover; the frame editor, with layouts that switch by themselves (in combat, by role, where you are, your group).
-## Version: 0.5.0
+## Version: 0.5.1
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: unit.frames
-## X-Keystone-Version: 0.5.0
+## X-Keystone-Version: 0.5.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Provides: unit.frames@1
 ## X-Keystone-Category: Interface

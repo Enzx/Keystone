@@ -2,11 +2,11 @@
 ## Title: Keystone - Status Bar
 ## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## Notes: A row of readings along a screen edge: hearthstone, zone, coordinates, gold, free bag slots, durability, ammunition, latency, frame rate, volume, time; can hold the XP bar.
-## Version: 0.1.0
+## Version: 0.1.1
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: status.bar
-## X-Keystone-Version: 0.1.0
+## X-Keystone-Version: 0.1.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Optional: xp.display@^1
 ## X-Keystone-Category: Interface

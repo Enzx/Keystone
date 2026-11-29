@@ -2,11 +2,11 @@
 ## Title: Keystone - Classic Extras
 ## IconTexture: Interface\Icons\INV_Misc_PocketWatch_01
 ## Notes: A swing timer for main hand, off hand and ranged.
-## Version: 0.3.0
+## Version: 0.3.1
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: classic.extras
-## X-Keystone-Version: 0.3.0
+## X-Keystone-Version: 0.3.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Category: Combat
 ## X-Keystone-Slash: swing

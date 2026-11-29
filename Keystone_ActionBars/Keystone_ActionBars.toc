@@ -2,12 +2,12 @@
 ## Title: Keystone - Action Bars
 ## IconTexture: Interface\Icons\INV_Gauntlets_04
 ## Notes: The game's action bars in Keystone panels: thirteen bars placed and sized in the mover, each with its look, layout and paging in its popover; Show rules that hold in combat; Hotkey, Count and Macro name texts; Key bindings (hover a button, press a key); the Pet, Stance and Totem bars, the Bag bar, the Micro menu and the Group finder eye.
-## Version: 0.1.0
+## Version: 0.1.1
 ## Dependencies: Keystone
 ## OptionalDeps: Masque
 ## LoadOnDemand: 1
 ## X-Keystone-Id: action.bars
-## X-Keystone-Version: 0.1.0
+## X-Keystone-Version: 0.1.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Conflicts: addon:Bartender4, addon:Dominos, addon:ElvUI, addon:Neuron, addon:ButtonForge
 ## X-Keystone-Category: Interface

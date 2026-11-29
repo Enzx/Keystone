@@ -2,11 +2,11 @@
 ## Title: Keystone - Panes
 ## IconTexture: Interface\Icons\INV_Fabric_Silk_02
 ## Notes: Decorative panes drawn in the mover as backgrounds for other elements: free or along a screen edge, each a stack of layers (backgrounds, pictures and maps, gryphons at the corners); elements dropped inside move with them.
-## Version: 0.2.0
+## Version: 0.2.1
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: ui.panes
-## X-Keystone-Version: 0.2.0
+## X-Keystone-Version: 0.2.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Category: Interface
 ## X-Keystone-Slash: panes

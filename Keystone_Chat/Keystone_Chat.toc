@@ -2,11 +2,11 @@
 ## Title: Keystone - Chat
 ## IconTexture: Interface\Icons\INV_Letter_15
 ## Notes: Chat that sorts itself: views with counts, the game's chat colors on a stripe and a chip, class and link icons, repeats and channel noise folded, short loot, money and XP lines, mentions and whisper conversations. Lines the game hides in instances show as the game gives them.
-## Version: 0.1.0
+## Version: 0.1.1
 ## Dependencies: Keystone
 ## LoadOnDemand: 1
 ## X-Keystone-Id: chat
-## X-Keystone-Version: 0.1.0
+## X-Keystone-Version: 0.1.1
 ## X-Keystone-Api: ^1.0
 ## X-Keystone-Provides: chat.frame@1
 ## X-Keystone-Priority: 70
